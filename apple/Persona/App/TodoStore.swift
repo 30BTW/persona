@@ -29,19 +29,23 @@ final class TodoStore {
     var todos: [TodoItem] = [] {
         didSet {
             todosRevision &+= 1
-            guard !applyingPreparedDiskCache else { return }
-            byID = Self.index(todos)
-            listsEachTodoOnce = byID.count == todos.count
-            let q = QuietTasks(todos)
-            if q != quiet {
-                quiet = q // read by the badges and the Mac's menu bar: told only when it changes
-                if Self.sceneStore === self, Self.quietObserver.quiet != q {
-                    Self.quietObserver.quiet = q
-                }
-            }
-            let f = Self.taskFollowers(todos)
-            if f != taskFollowers { taskFollowers = f } // read by Move To…: told only when it changes (P5)
+            guard !applyingPreparedDiskCache, !applyingPreparedLanding else { return }
+            adoptDerived(index: Self.index(todos), quiet: QuietTasks(todos), taskFollowers: Self.taskFollowers(todos))
         }
+    }
+
+    /// Sets what is derived from `todos`, each only when it changed; worked out here on a change of `todos`, or off the
+    /// main actor before a read lands (`landPrepared`).
+    func adoptDerived(index: [String: TodoItem], quiet q: QuietTasks, taskFollowers f: Set<String>) {
+        byID = index
+        listsEachTodoOnce = index.count == todos.count
+        if q != quiet {
+            quiet = q // read by the badges and the Mac's menu bar: told only when it changes
+            if Self.sceneStore === self, Self.quietObserver.quiet != q {
+                Self.quietObserver.quiet = q
+            }
+        }
+        if f != taskFollowers { taskFollowers = f } // read by Move To…: told only when it changes (P5)
     }
     /// The Agents that follow their task (#11391, rule 1 of the placement): the active Agents of the open to-dos a
     /// conversation supervises (a direction's leader or the main conversation), as "machine/session". Move To… is not
@@ -170,8 +174,11 @@ final class TodoStore {
     /// scene leaves the front.
     @ObservationIgnored let viewSaver: Throttle
     /// The moments the rows' views change by time alone (their `next_change_at`), soonest first, parsed once per
-    /// change of the views while V1 is on (P4).
+    /// change of the views while V1 is on (P4): only those of the views the hub filed (`timedMoments`).
     @ObservationIgnored var changes: [Date] = []
+    /// The rows whose views the hub filed itself in the last read that landed (a legacy list's, not a Core Task's,
+    /// whose view is derived here); nil until one lands, when every row that is not a Core Task counts.
+    @ObservationIgnored var filedViews: Set<String>?
     @ObservationIgnored var changeTimer: Task<Void, Never>?
     @ObservationIgnored var timedFor: Date?
     /// The last moment the timer gave up on: its reads still said it (the hub's clock behind this one), so a push files it.
@@ -199,6 +206,9 @@ final class TodoStore {
     var isDiskCacheLoaded = false
     @ObservationIgnored var diskLoadTask: Task<Void, Never>?
     @ObservationIgnored var applyingPreparedDiskCache = false
+    /// A read's list lands with its index and sets worked out off the main actor (`landPrepared`): `todos`' didSet
+    /// works out nothing again.
+    @ObservationIgnored var applyingPreparedLanding = false
     nonisolated static let stateName = "todo-items"
     nonisolated static let viewStateName = "todo-view"
 
@@ -445,6 +455,13 @@ final class TodoStore {
         return ids
     }
 
+    /// Keeps a set worked out off the main actor for the list and views now held (`landPrepared`): the next ask reuses it
+    /// instead of working it out on the main actor while the owner types or scrolls.
+    func adoptSuperseded(_ prepared: PreparedLanding.Superseded) {
+        supersededMemo = SupersededMemo(todos: todosRevision, views: viewsRevision, from: prepared.from,
+                                        until: prepared.until, ids: prepared.ids)
+    }
+
     /// Whether `byID` holds every to-do of `todos` (no id twice): a set worked out from one is the other's too. Kept with
     /// the list and not observed: reading it from a view's `body` does not make the view follow `todos` as well as `byID`.
     @ObservationIgnored var listsEachTodoOnce = true
@@ -537,6 +554,7 @@ final class TodoStore {
         for task in missingEnsures.values { task.cancel() }
         missingEnsures = [:]
         coreDetailVersions = [:]
+        filedViews = nil
         activeReadRevision = nil
         loading = false
         changingSpaces = false
@@ -575,7 +593,7 @@ final class TodoStore {
     /// pages, without it): what only V1 reads is brought up to date from what the last read had, or let go.
     func v1Changed() {
         let on = v1.isOn()
-        changes = on ? Self.changeMoments(views) : []
+        changes = on ? timedMoments(views) : []
         armTimer()
         if on {
             recount()
@@ -598,12 +616,13 @@ final class TodoStore {
 
     /// The views and counts of a read, each set only when it changed. Kept while V1 is off too, so V1 coming on in this
     /// run has them; their moments are parsed, and they are written down, only while it is on.
-    func applyView(_ newViews: [String: TodoSummary], _ newCounts: TodoCounts?) {
-        let viewsChanged = newViews != views, countsChanged = newCounts != counts
+    /// `viewsUnchanged`: the caller already knows `newViews` equal the views held (compared off the main actor).
+    func applyView(_ newViews: [String: TodoSummary], _ newCounts: TodoCounts?, viewsUnchanged: Bool = false) {
+        let viewsChanged = !viewsUnchanged && newViews != views, countsChanged = newCounts != counts
         if viewsChanged { views = newViews }
         if countsChanged { counts = newCounts }
         guard v1.isOn() else { return }
-        if viewsChanged { changes = Self.changeMoments(newViews) }
+        if viewsChanged { changes = timedMoments(newViews) }
         if viewsChanged || countsChanged { persistView() }
         armTimer()
     }

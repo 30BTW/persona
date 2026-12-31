@@ -362,10 +362,11 @@ final class AppModel {
         if touched {
             allSessions = listed
             sessionsNow = listed
-            // The assistant's lists hold whole rows, newest first.
-            if updates.contains(where: { $0.new.assistant }) {
-                let lists = AssistantLists(listed, group: hub?.group ?? "", shown: assistantShown)
-                if lists != assistantLists { assistantLists = lists }
+            // The assistant's lists hold whole rows, newest first. The rows changed only where no list's membership is
+            // decided (`SessionIncrementalUpdate.canFastPath`): they are replaced where listed, and only a list a row
+            // moved in is ordered again, instead of filtering and sorting every session and comparing every list.
+            if updates.contains(where: { $0.new.assistant }), let lists = assistantLists.replacing(rows) {
+                assistantLists = lists
             }
         }
         for (_, new) in updates {
@@ -3681,6 +3682,8 @@ final class AppModel {
     @ObservationIgnored var machineRemovalRevision: [String: Int] = [:]
     @ObservationIgnored var namingAgents: Set<SessionKey> = []
     @ObservationIgnored var deletingConversations: Set<SessionKey> = []
+    /// The sidebar's delete answers for the rows drawn in this turn of the main actor (`sidebarConversationRemoval`).
+    @ObservationIgnored var conversationRemovalPass: AssistantConversationRemoval?
 }
 
 extension AppModel {

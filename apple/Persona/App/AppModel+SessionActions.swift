@@ -1091,17 +1091,50 @@ extension AppModel {
         return (mainID, backgroundID, isSpaceSup)
     }
 
+    /// Whether `row`, a Persona conversation, may be deleted here (the manager checks again). For several rows at once
+    /// (a list, a menu per row) ask one `AssistantConversationRemoval`: what protects a conversation (the main
+    /// conversation, leaders, pins, sidebar groups) is worked out once per assistant, not once per row.
     func canDeleteAssistantConversation(_ row: Session) -> Bool {
+        AssistantConversationRemoval(model: self).canDelete(row)
+    }
+
+    /// The delete answers the sidebar's rows share while they are drawn: one per turn of the main actor, so a pass that
+    /// draws fifty rows works out each assistant's protections once. Only for showing the item: the confirmation asks
+    /// `canDeleteAssistantConversation` again before anything is deleted.
+    func sidebarConversationRemoval() -> AssistantConversationRemoval {
+        if let pass = conversationRemovalPass { return pass }
+        let pass = AssistantConversationRemoval(model: self)
+        conversationRemovalPass = pass
+        Task { @MainActor [weak self] in
+            if self?.conversationRemovalPass === pass { self?.conversationRemovalPass = nil }
+        }
+        return pass
+    }
+
+    /// The row's own facts and this device's state, which need nothing worked out: most rows a menu asks about (a
+    /// working or waiting agent, one being deleted) stop here.
+    func conversationRemovalRowAllows(_ row: Session) -> Bool {
         let key = row.key
-        guard !row.isHealth || link(key.group)?.loadsHealth == true else { return false }
-        guard !deletingConversations.contains(key), !isDeletedConversation(key) else { return false }
-        let defaultState = assistantByGroup[key.group]
-        let owner = row.manager ?? assistantItemManagers[key]
-        let ownedState = owner.flatMap { assistantByManager[Self.managerKey(key.group, $0)] }
-        let settings = ownedState ?? heldAssistant(key.group) ?? defaultState
-        // A conversation may have moved computers since the assistant settings were read.
-        guard key.sessionID != defaultState?.main, key.sessionID != defaultState?.backgroundSupervisor else { return false }
-        let isShownScope = key.group == (hub?.group ?? "") && (owner == nil || owner == assistantManagerID)
+        guard RemovalRules.conversation(row, features: features(key.group), mainID: nil, backgroundSupervisor: nil),
+              !row.isHealth || link(key.group)?.loadsHealth == true,
+              !deletingConversations.contains(key), !isDeletedConversation(key) else { return false }
+        return true
+    }
+
+    /// Whose a conversation's protections are: its hub and the manager it is stamped with (or was listed under).
+    func conversationProtectionScope(of row: Session) -> ConversationProtection.Scope {
+        ConversationProtection.Scope(group: row.key.group, owner: row.manager ?? assistantItemManagers[row.key])
+    }
+
+    /// What protects the conversations of `scope` from deletion (`conversation_protected`, #45539): its assistant's main
+    /// conversation and background supervisor, and the default assistant's, which a conversation may have moved from;
+    /// its leaders, pins and sidebar groups, the shown assistant's as this device shows them (pending edits included).
+    func conversationProtection(_ scope: ConversationProtection.Scope) -> ConversationProtection {
+        let group = scope.group, owner = scope.owner
+        let defaultState = assistantByGroup[group]
+        let ownedState = owner.flatMap { assistantByManager[Self.managerKey(group, $0)] }
+        let settings = ownedState ?? heldAssistant(group) ?? defaultState
+        let isShownScope = group == (hub?.group ?? "") && (owner == nil || owner == assistantManagerID)
         var leaderIDs = Set((settings?.leaders ?? []).filter { !$0.isEmpty })
         if isShownScope {
             leaderIDs = Set(assistantLeaders)
@@ -1117,22 +1150,17 @@ extension AppModel {
                 pinnedIDs.formUnion(defaultPins.map(\.conversationId).filter { !$0.isEmpty })
             }
         }
-        let groups: [ConversationGroup]
-        if isShownScope {
-            groups = sidebarConversationGroups
-        } else {
-            groups = settings?.sidebarGroups ?? defaultState?.sidebarGroups ?? []
-        }
-        let effectiveTags = isShownScope
-            ? conversationGroupsPending.effectiveTags(row.tags, for: key.sessionID, in: conversationOrderScope)
-            : row.tags
-        var groupedIDs = Set<String>()
-        if row.archived != true, row.deleted != true, ConversationGroups.groupOf(effectiveTags, in: groups) != nil {
-            groupedIDs.insert(key.sessionID)
-        }
-        return RemovalRules.conversation(row, features: features(key.group), mainID: settings?.main,
-                                         backgroundSupervisor: settings?.backgroundSupervisor,
-                                         pinnedIDs: pinnedIDs, leaderIDs: leaderIDs, groupedIDs: groupedIDs)
+        let groups = isShownScope ? sidebarConversationGroups : (settings?.sidebarGroups ?? defaultState?.sidebarGroups ?? [])
+        return ConversationProtection(protectedIDs: [defaultState?.main, defaultState?.backgroundSupervisor, settings?.main,
+                                                     settings?.backgroundSupervisor].compactMap { $0 },
+                                      leaderIDs: leaderIDs, pinnedIDs: pinnedIDs, groups: groups,
+                                      tagScope: isShownScope ? conversationOrderScope : nil)
+    }
+
+    /// The tags a conversation is grouped by: in the shown assistant's scope, with this device's pending edits.
+    func conversationGroupingTags(_ row: Session, in tagScope: String?) -> [String]? {
+        guard let tagScope else { return row.tags }
+        return conversationGroupsPending.effectiveTags(row.tags, for: row.key.sessionID, in: tagScope)
     }
 
     func deleteAssistantConversation(_ row: Session) async throws {

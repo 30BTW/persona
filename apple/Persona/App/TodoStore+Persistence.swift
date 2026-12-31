@@ -30,7 +30,7 @@ extension TodoStore {
                 let viewCache = shouldLoadViews
                     ? (loadViewCache?(folder) ?? StateCache.load(TodoStore.viewStateName, as: TodoViewCache.self, in: folder))
                     : nil
-                let changes = viewCache.map { TodoStore.changeMoments($0.views) } ?? []
+                let changes = viewCache.map { TodoStore.changeMoments($0.views) { index[$0]?.corePhase == nil } } ?? []
                 return PreparedDiskCache(
                     todos: items,
                     index: index,
@@ -86,7 +86,7 @@ extension TodoStore {
         places = kept.places
         readAt = kept.readAt
         readAtKept = kept.readAt
-        changes = mine.count == kept.views.count ? (precomputedChanges ?? Self.changeMoments(mine)) : Self.changeMoments(mine)
+        changes = mine.count == kept.views.count ? (precomputedChanges ?? timedMoments(mine)) : timedMoments(mine)
         viewsRead = true
         // The numbers the last run showed, until this one counts (the current assistant is the app model's).
         countsSource.seed(kept.shownCounts, places: kept.shownPlaces)

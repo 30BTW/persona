@@ -48,10 +48,19 @@ private extension HubLink {
     /// before the separate counts request finishes (#13524).
     @ObservationIgnored private var unreadAtCounts: [String: (generation: UInt64, revision: String?, parents: [SessionKey: Session])] = [:]
     private var hintWindowLength: Duration { inSight.isEmpty ? HintWindow.length : HintWindow.inSight }
+    /// How far apart the sections' and the headings' counts read for hints while no Agents list is in sight. Only that
+    /// list shows them; the hub's list itself, which the Persona page's conversations and dock come from, keeps
+    /// `HintWindow.length`. With every expanded section and heading reading once a two-second window, a busy fleet's
+    /// hints kept the session requests going while the owner stayed on the Persona page. Coming into sight releases
+    /// them at once (`listInSight`).
+    nonisolated static let agentsOnlyOutOfSight: Duration = .seconds(10)
+    private var agentsOnlyWindowLength: Duration { inSight.isEmpty ? Self.agentsOnlyOutOfSight : HintWindow.inSight }
     /// Builds the hint windows of the lists, sections and counts here; a unit test builds them on a clock it moves.
     @ObservationIgnored var makeHintWindow: @MainActor (_ length: @escaping @MainActor () -> Duration) -> HintWindow = { HintWindow(length: $0) }
     /// A hint window whose length follows whether an Agents list is in sight.
     func hintWindow() -> HintWindow { makeHintWindow { [weak self] in self?.hintWindowLength ?? .zero } }
+    /// The hint window of what only the Agents list shows (its sections, its headings' counts).
+    func agentsOnlyHintWindow() -> HintWindow { makeHintWindow { [weak self] in self?.agentsOnlyWindowLength ?? .zero } }
 
     /// An Agents list came into sight or went out of it. Coming in, the reads waiting for their windows go at once: a
     /// page out of sight lands what came as soon as it is seen (docs/apple/ios-state.md "Timely").
@@ -353,7 +362,7 @@ private extension HubLink {
             }, counts: { [weak link] query in
                 guard let link else { throw CancellationError() }
                 return try await link.api.sessionListCounts(query)
-            }, hintWindow: hintWindow())
+            }, hintWindow: agentsOnlyHintWindow())
         page.changed = { [weak model, weak page] rows in
             guard let model, let page else { return }
             model.landSessionSummaries(rows, group: scope.hub)
@@ -407,7 +416,7 @@ private extension HubLink {
         if let held = countsHints[group] { countsHints[group] = held == nil || revision == nil ? .some(nil) : revision }
         else { countsHints[group] = .some(revision) }
         guard countsReads[group] == nil else { return }
-        let window = countsWindows[group] ?? hintWindow()
+        let window = countsWindows[group] ?? agentsOnlyHintWindow()
         countsWindows[group] = window
         countsReads[group] = Task { [weak self] in
             do { try await window.enter() } catch { return }

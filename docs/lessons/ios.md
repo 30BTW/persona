@@ -2,6 +2,22 @@
 
 Pitfalls, odd behavior and the decisions made at the time (formerly "Lessons" in `CLAUDE.md`; index in `docs/lessons/README.md`). Add new lessons to the relevant section, or create one if none fits.
 
+## What the Persona page read and landed while parked (#51159)
+
+A Core Task's to-do view is derived on the device (`CoreTaskViewBuilder`) and carries `next_change_at` over from an
+earlier view. The views' timer read the whole list at each such moment: three reads for each one already past, which
+no read could move, and the moments started over after every launch. With more than 1,000 to-dos each read is five or
+more pages. The timer now counts only views the hub filed itself (`TodoStore.timedMoments`).
+
+A landing of such a list rebuilt the index, the quiet set and the followers in `todos.didSet`, and the superseded starts
+on the next ask, all on the main actor. It is now prepared off it against the list held when it began, and only swapped
+in (`TodoStore.landPrepared`); a list or views changed meanwhile are prepared again on the main actor, as before.
+
+`.contextMenu` content runs in the body holding it, so a sidebar row's Delete… worked out every conversation
+protection for each row it drew. The menu and its preview are built by a view of their own (`SidebarDeferredContent`), and the rows drawn in one turn of the main actor
+share one `AssistantConversationRemoval`, which works the protections out once per assistant and only for a row whose
+own facts allow deletion; the confirmation asks `canDeleteAssistantConversation` again.
+
 ## Run History and Main Chat selection (#49815)
 
 The Assistant tab stays selected for every run conversation. Its selection alone cannot drive the drawer’s

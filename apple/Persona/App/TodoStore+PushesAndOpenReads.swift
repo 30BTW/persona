@@ -16,6 +16,12 @@ extension TodoStore {
         var cooldown: Duration = .zero
         /// How far apart pushed reads are within a `cooldown` after the owner's own read.
         var ownerFloor: Duration = .zero
+        /// A list held with at least this many rows is read in several pages, each decoded in full: on a busy hub a read
+        /// every `cooldown` kept two dozen list requests a minute going while the owner only looked at a conversation.
+        /// Its pushed reads wait `largeCooldown` instead. The owner's window, urgent pushes, a missing to-do's read and
+        /// the other reads are not affected.
+        var largeRows: Int = .max
+        var largeCooldown: Duration = .zero
         /// While no page that shows to-dos is in front (`shown`), a push waits for one to come back, at most this long,
         /// so the counts and widgets still catch up. Zero: no wait.
         var hiddenWait: Duration = .zero
@@ -34,7 +40,8 @@ extension TodoStore {
         static var immediate: Pushes { Pushes() }
         /// The app's.
         static var live: Pushes {
-            .init(cooldown: .seconds(10), ownerFloor: .seconds(2), hiddenWait: .seconds(30),
+            .init(cooldown: .seconds(10), ownerFloor: .seconds(2), largeRows: 400, largeCooldown: .seconds(30),
+                  hiddenWait: .seconds(30),
                   revisionListed: { AppModel.shared.hub?.hello.features.contains(TodoStore.revisionFeature) == true },
                   shown: { AppModel.shared.selectedTabNow == .assistant })
         }
@@ -70,6 +77,11 @@ extension TodoStore {
         guard let after = pushCoveredAfter, readNumber > after else { return }
         pushCoveredAfter = nil
         if !succeeded { pushed() }
+    }
+
+    /// How long after the last pushed read the next waits outside the owner's window: longer for a large list.
+    var pushCooldown: Duration {
+        todos.count >= pushes.largeRows ? max(pushes.cooldown, pushes.largeCooldown) : pushes.cooldown
     }
 
     /// Whether a pushed read now is within the owner's window (`ownerRead`).
@@ -167,7 +179,7 @@ extension TodoStore {
                 // The cooldown first, then the pages: a page that went behind meanwhile holds the read, and one that comes
                 // back ends either wait (`shownChanged`).
                 if !pushUrgent, let ended = listReadEnded {
-                    let left = (ownerWindow ? pushes.ownerFloor : pushes.cooldown) - (pushes.now() - ended)
+                    let left = (ownerWindow ? pushes.ownerFloor : pushCooldown) - (pushes.now() - ended)
                     if left > .zero {
                         let held = Task { [self] in _ = try? await pushes.sleep(left) }
                         cooldownWait = held

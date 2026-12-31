@@ -1,7 +1,7 @@
 import Foundation
 import PersonaWire
 
-private nonisolated struct CoreDetailTarget: Sendable {
+nonisolated struct CoreDetailTarget: Sendable {
     var item: TodoItem
     var client: APIClient
     var version: CoreDetailVersion
@@ -16,7 +16,7 @@ nonisolated struct CoreDetailVersion: Hashable, Sendable {
     var needs: CoreTaskNeeds?
 }
 
-private nonisolated struct CoreDetailOutcome: Sendable {
+nonisolated struct CoreDetailOutcome: Sendable {
     var item: TodoItem? = nil
     var permanentlyMissing = false
 }
@@ -70,38 +70,53 @@ extension TodoStore {
                 discarded()
                 return // a 304 to a tag this store did not send
             }
+            let list = page.list ?? []
+            let interactions = v1.interactions()
+            var routes: [String: TaskRouteFeatures] = [:]
+            for row in list {
+                routes[row.id] = api.manager(managers.naming(row.manager)).taskRouteFeatures
+            }
+            let routesByID = routes
+            // Merging, indexing and the derived sets of a list of a thousand rows took 25-35 ms of the main actor on
+            // every read: they are worked out off it, against the list and views held now, and only swapped in here.
+            let held = (todosRevision, viewsRevision), heldByID = byID, heldViews = views, heldTodos = todos
+            let pageViews = page.views
+            let preparedAt = v1.now()
+            var prepared = await Task.detached(priority: .userInitiated) {
+                let merged = TodoStore.prepareCoreRows(list, previousByID: heldByID, previousViews: heldViews,
+                                                       pageViews: pageViews, routesByID: routesByID, interactions: interactions)
+                return TodoStore.deriveLanding(merged.rows, views: merged.views, held: heldTodos, heldViews: heldViews,
+                                               pageViews: pageViews, now: preparedAt)
+            }.value
+            guard generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled else { discarded(); return }
+            if held != (todosRevision, viewsRevision) {
+                // Something else changed the list or the views while it was prepared (a detail opened, a run's card):
+                // prepared again here against them, as every read did before.
+                let merged = Self.prepareCoreRows(list, previousByID: byID, previousViews: views, pageViews: pageViews,
+                                                  routesByID: routesByID, interactions: interactions)
+                prepared = Self.deriveLanding(merged.rows, views: merged.views, held: todos, heldViews: views,
+                                              pageViews: pageViews, now: v1.now())
+            }
+            let previousViews = views
             // The revision these rows are current at: the answer's own, else one asked before this read began; none
             // when neither (the next push reads the list).
             let asked = revisionAsked.flatMap { readNumber > $0.readsBefore ? $0.tag : nil }
             revision = answer.revision ?? page.revision ?? asked
             if let writeSeq = answer.writeSeq { syncedWriteSeq = writeSeq }
             if asked != nil { revisionAsked = nil }
-            let list = page.list ?? []
             for row in list {
                 missingFirstSeen.removeValue(forKey: row.id)
                 legacyRefetchDone.remove(row.id)
             }
-            let previousByID = byID
-            let previousViews = views
-            let interactions = v1.interactions()
             runtimeInteractions = interactions
-            var routesByID: [String: TaskRouteFeatures] = [:]
-            for row in list {
-                routesByID[row.id] = api.manager(managers.naming(row.manager)).taskRouteFeatures
-            }
             let landing = SDKOperations.beginLanding("read", "todos")
             let revisionsBefore = (todosRevision, viewsRevision)
-            let prepared = Self.prepareCoreRows(list, previousByID: previousByID, previousViews: previousViews,
-                                                pageViews: page.views, routesByID: routesByID,
-                                                interactions: interactions)
             let rows = prepared.rows
-            let mergedViews = prepared.views
             isSupported = true
-            spacesSupported = TodosLogic.supportsSpaces(rows)
+            spacesSupported = prepared.supportsSpaces
             let at = v1.now()
             readAt = at
-            apply(rows, recounting: false)
-            applyView(mergedViews, page.counts)
+            landPrepared(prepared, counts: page.counts)
             if page.due != due { due = page.due }
             // When it was read is kept with the views, at least once a minute when nothing else changed: a relaunch while
             // offline says the time the hub last answered, not the last time a view changed.
@@ -121,29 +136,29 @@ extension TodoStore {
             if !targets.isEmpty {
                 let outcomes = await Self.fetchCoreDetails(targets)
                 if generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled {
-                    var updated = todos
-                    var updatedViews = mergedViews
-                    var changed = false
+                    // Only a successful read or a definitive missing-row 404 completes this version. A transient
+                    // network/5xx failure stays unmarked so the next refresh retries the same `updatedAt`.
                     for target in targets {
-                        guard let outcome = outcomes[target.item.id] else { continue }
-                        // Only a successful read or a definitive missing-row 404 completes this version. A transient
-                        // network/5xx failure stays unmarked so the next refresh retries the same `updatedAt`.
-                        if outcome.item != nil || outcome.permanentlyMissing {
-                            coreDetailVersions[target.item.id] = target.version
-                        }
-                        guard let detail = outcome.item,
-                              let idx = updated.firstIndex(where: { $0.id == target.item.id }),
-                              Self.coreDetailVersion(updated[idx]) == target.version else { continue }
-                        let merged = updated[idx].mergingCoreDetail(detail, routes: target.client.taskRouteFeatures)
-                        updated[idx] = merged
-                        let previousView = updatedViews[merged.id] ?? previousViews[merged.id]
-                        updatedViews[merged.id] = CoreTaskViewBuilder.view(for: merged, previous: previousView,
-                                                                           interactions: interactions)
-                        changed = true
+                        guard let outcome = outcomes[target.item.id], outcome.item != nil || outcome.permanentlyMissing else { continue }
+                        coreDetailVersions[target.item.id] = target.version
                     }
-                    if changed {
-                        apply(updated, recounting: false)
-                        applyView(updatedViews, page.counts)
+                    let held = (todosRevision, viewsRevision), heldTodos = todos, heldViews = views
+                    let filed = filedViews ?? []
+                    func merging(_ base: [TodoItem], _ baseViews: [String: TodoSummary]) -> PreparedLanding? {
+                        Self.mergingCoreDetails(targets, outcomes: outcomes, into: base, views: baseViews,
+                                                previousViews: previousViews, interactions: interactions)
+                            .map { Self.deriveLanding($0.rows, views: $0.views, held: base, heldViews: baseViews,
+                                                      filed: filed, now: at) }
+                    }
+                    let detailed = await Task.detached(priority: .userInitiated) {
+                        TodoStore.mergingCoreDetails(targets, outcomes: outcomes, into: heldTodos, views: heldViews,
+                                                     previousViews: previousViews, interactions: interactions)
+                            .map { TodoStore.deriveLanding($0.rows, views: $0.views, held: heldTodos, heldViews: heldViews,
+                                                           filed: filed, now: at) }
+                    }.value
+                    if generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled,
+                       let landed = held == (todosRevision, viewsRevision) ? detailed : merging(todos, views) {
+                        landPrepared(landed, counts: page.counts)
                         recount()
                     }
                 }
@@ -176,6 +191,103 @@ extension TodoStore {
             lastReadFailed = true
             coveredPushSettled(by: readNumber, succeeded: false) // a push it took over is read again
         }
+    }
+
+    /// A list ready to land (`landPrepared`): the rows and views, and what the main actor used to work out from them on
+    /// every landing, worked out off it against the list and views held when it began.
+    nonisolated struct PreparedLanding: Sendable {
+        var rows: [TodoItem]
+        var views: [String: TodoSummary]
+        var supportsSpaces: Bool
+        /// The rows' index and derived sets; nil when the rows equal the list held: `todos` is not set at all.
+        var derived: Derived?
+        /// The views equal the views held: `views` is not set.
+        var viewsUnchanged: Bool
+        /// The rows whose views the hub filed itself (`filedViews`).
+        var filed: Set<String>
+        var superseded: Superseded
+
+        nonisolated struct Derived: Sendable {
+            var index: [String: TodoItem]
+            var quiet: QuietTasks
+            var taskFollowers: Set<String>
+        }
+
+        /// `TodoTriageLogic.supersededFailedStarts` of the rows and views, and the moments it holds between.
+        nonisolated struct Superseded: Sendable {
+            var ids: Set<String>
+            var from: Date
+            var until: Date
+        }
+    }
+
+    /// `deriveLanding` for a read's answer: the hub filed the views it sent for rows that are not Core Tasks (a Core
+    /// Task's view is derived here, whatever the answer carried).
+    nonisolated static func deriveLanding(_ rows: [TodoItem], views: [String: TodoSummary], held: [TodoItem],
+                                          heldViews: [String: TodoSummary], pageViews: [String: TodoSummary],
+                                          now: Date) -> PreparedLanding {
+        let core = Set(rows.lazy.filter { $0.corePhase != nil }.map(\.id))
+        return deriveLanding(rows, views: views, held: held, heldViews: heldViews,
+                             filed: Set(pageViews.keys.lazy.filter { !core.contains($0) }), now: now)
+    }
+
+    /// Works out what landing `rows` and `views` sets, compared with the list and views held (`held`, `heldViews`).
+    nonisolated static func deriveLanding(_ rows: [TodoItem], views: [String: TodoSummary], held: [TodoItem],
+                                          heldViews: [String: TodoSummary], filed: Set<String>,
+                                          now: Date) -> PreparedLanding {
+        let derived = rows == held ? nil
+            : PreparedLanding.Derived(index: index(rows), quiet: QuietTasks(rows), taskFollowers: taskFollowers(rows))
+        let dates = rows.compactMap(\.somedayUntil)
+        let superseded = PreparedLanding.Superseded(
+            ids: TodoTriageLogic.supersededFailedStarts(rows, now: now, views: views),
+            from: dates.filter { $0 <= now }.max() ?? .distantPast,
+            until: dates.filter { $0 > now }.min() ?? .distantFuture)
+        return PreparedLanding(rows: rows, views: views, supportsSpaces: TodosLogic.supportsSpaces(rows), derived: derived,
+                               viewsUnchanged: views == heldViews, filed: filed, superseded: superseded)
+    }
+
+    /// Lands a list prepared off the main actor against the list and views held now: only swaps the prepared values in,
+    /// and sets nothing that did not change.
+    func landPrepared(_ prepared: PreparedLanding, counts newCounts: TodoCounts?) {
+        let before = (todosRevision, viewsRevision)
+        if let derived = prepared.derived {
+            applyingPreparedLanding = true
+            todos = prepared.rows
+            applyingPreparedLanding = false
+            adoptDerived(index: derived.index, quiet: derived.quiet, taskFollowers: derived.taskFollowers)
+            persist(prepared.rows)
+        }
+        let filedChanged = filedViews != prepared.filed
+        filedViews = prepared.filed
+        applyView(prepared.views, newCounts, viewsUnchanged: prepared.viewsUnchanged)
+        if filedChanged, prepared.viewsUnchanged, v1.isOn() {
+            changes = timedMoments(views)
+            armTimer()
+        }
+        // Nothing changed: a set already kept for this list stays, whatever moment it was worked out at.
+        if before != (todosRevision, viewsRevision) { adoptSuperseded(prepared.superseded) }
+    }
+
+    /// The detail rows fetched for `targets` merged into `rows` and their views rebuilt; nil when none merged.
+    nonisolated static func mergingCoreDetails(_ targets: [CoreDetailTarget], outcomes: [String: CoreDetailOutcome],
+                                               into rows: [TodoItem], views: [String: TodoSummary],
+                                               previousViews: [String: TodoSummary],
+                                               interactions: [Interaction]) -> (rows: [TodoItem], views: [String: TodoSummary])? {
+        var updated = rows
+        var updatedViews = views
+        var positions: [String: Int] = [:]
+        for (i, row) in rows.enumerated() where positions[row.id] == nil { positions[row.id] = i }
+        var changed = false
+        for target in targets {
+            guard let detail = outcomes[target.item.id]?.item, let idx = positions[target.item.id],
+                  coreDetailVersion(updated[idx]) == target.version else { continue }
+            let merged = updated[idx].mergingCoreDetail(detail, routes: target.client.taskRouteFeatures)
+            updated[idx] = merged
+            let previousView = updatedViews[merged.id] ?? previousViews[merged.id]
+            updatedViews[merged.id] = CoreTaskViewBuilder.view(for: merged, previous: previousView, interactions: interactions)
+            changed = true
+        }
+        return changed ? (updated, updatedViews) : nil
     }
 
     /// Merge a freshly read list with the rich rows already loaded and derive the Core Task views. A new Core summary
@@ -238,7 +350,7 @@ extension TodoStore {
     /// The detail-cache version: the row's update time plus its waiting-state fingerprint. A supervision review or a
     /// later decision round advances `phase`/`ask_pending`/`needs.since` without bumping `updated_at`, and the detail
     /// must be fetched again for that transition (#42750). Unchanged waiting state keeps the deduplication.
-    private nonisolated static func coreDetailVersion(_ item: TodoItem) -> CoreDetailVersion {
+    nonisolated static func coreDetailVersion(_ item: TodoItem) -> CoreDetailVersion {
         CoreDetailVersion(updatedAt: item.updatedAt, phase: item.corePhase,
                           askPending: item.askPending ?? false, needs: item.coreNeeds)
     }
@@ -377,8 +489,19 @@ extension TodoStore {
     // MARK: Rows that change by time alone (docs/apple/ios.md "The data")
 
     /// The `next_change_at` moments of `views`, soonest first.
-    nonisolated static func changeMoments(_ views: [String: TodoSummary]) -> [Date] {
-        views.values.compactMap { $0.nextChangeAt.flatMap(JSON.parseDate) }.sorted()
+    /// `counting`: whether a row's view is one the hub filed (`filedViews`); the others' moments are not read for.
+    nonisolated static func changeMoments(_ views: [String: TodoSummary],
+                                          counting: (String) -> Bool = { _ in true }) -> [Date] {
+        views.compactMap { counting($0.key) ? $0.value.nextChangeAt.flatMap(JSON.parseDate) : nil }.sorted()
+    }
+
+    /// The moments the timer reads the list at: those of the views the hub filed (`filedViews`). A view derived here
+    /// from a Core Task carries its moment over from an earlier view (`CoreTaskViewBuilder`), so reading the list again
+    /// could never move it: each such moment cost three reads of the whole list, again after every launch.
+    func timedMoments(_ views: [String: TodoSummary]) -> [Date] {
+        Self.changeMoments(views) { [filedViews, byID] id in
+            filedViews.map { $0.contains(id) } ?? (byID[id]?.corePhase == nil)
+        }
     }
 
     /// One timer, to the earliest moment a row's view changes by time alone, then the list is read again (coalesced
