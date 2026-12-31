@@ -200,4 +200,35 @@ describe("ChatView: a first page refused as not_loaded", () => {
     expect(loading()).toBe(false);
     expect(retry()).toBeDefined();
   });
+
+  it("renders a 2-row loading skeleton with a connecting dot and exposes timeout retry in embedded side panels", async () => {
+    hub = new LoadingHub(chat, "web");
+    hub.refuse = NOT_LOADED;
+    FakeSocket.hub = hub;
+    vi.stubGlobal("fetch", hub.serve);
+    store.connect();
+    await settle();
+    root = createRoot(host);
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} embedded />));
+    await settle(100);
+
+    const skeleton = host.querySelector('[data-testid="chat-loading-skeleton"]');
+    expect(skeleton).not.toBeNull();
+    expect(skeleton?.querySelectorAll("[data-skeleton-row]")).toHaveLength(2);
+    const dot = skeleton?.querySelector("[data-connecting-dot]");
+    expect(dot?.className).toContain("bg-status-needs");
+    expect(dot?.className).toContain("busy-motion");
+    expect(loading()).toBe(true);
+
+    // After 5s slow-load threshold, embedded panels keep the skeleton visible beneath the timeout retry banner.
+    await settle(5_100);
+    expect(host.querySelector('[data-testid="chat-loading-skeleton"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="chat-slow-load-notice"]')).not.toBeNull();
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-slow-load-retry"]')!;
+    expect(retryBtn).not.toBeNull();
+    const beforePages = hub.firstPages;
+    await act(async () => retryBtn.click());
+    await settle(100);
+    expect(hub.firstPages).toBeGreaterThan(beforePages);
+  });
 });

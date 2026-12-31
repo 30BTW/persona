@@ -29,7 +29,7 @@ import { invalidateOverviewPanel } from "../../../lib/use-shortcuts";
 import { escapeHint, runShortcut, useEscapeMode } from "../../../lib/shortcuts";
 import { useEscapeInterrupt } from "../../../lib/escape-interrupt";
 import { openLink } from "../../../lib/links";
-import { closePanel, directoryPanelKey, getPanel, openPanel, preloadSidePanel, togglePanel, usePanel, useSidePanelHeader, type Panel } from "../../../lib/panel";
+import { closePanel, directoryPanelKey, getPanel, openPanel, preloadSidePanel, togglePanel, usePanel, useReportSessionLoading, useSidePanelHeader, type Panel } from "../../../lib/panel";
 import { usePhoneNavMode } from "../../../lib/phone-nav";
 import { backgroundPanelOf, hasBackgroundWork, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, toggleBackgroundPanel, WORKFLOWS_COMMAND } from "../../../lib/background-panel";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
@@ -4367,7 +4367,10 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   // The hub refused the first page because the chat's computer is being updated (node_updating, #35788).
   const itemsUpdating = tr.pageErrorKind === "updating";
   // Keep empty-transcript "Loading chat" and inline "Processing…" mutually exclusive so at most one loader shows.
-  const loadingChat = tr.loading && !tr.items.length && !opening && !hasFeedback && !showItemsLoadError;
+  // In embedded side panels (where ItemsLoadErrorHint is omitted), keep the skeleton visible beneath the slow-load
+  // retry banner while the initial page is still in flight.
+  const loadingChat = tr.loading && !tr.items.length && !opening && !hasFeedback && (!showItemsLoadError || Boolean(embedded && slowFeedLoad && !itemsLoadError));
+  useReportSessionLoading(mid, sid, loadingChat || Boolean(slowFeedLoad && !itemsLoadError && !tr.items.length));
   // While the first transcript page is not anchored, restored failed bubbles wait for the transcript; in-flight sends
   // and failures from this page stay visible for immediate feedback.
   const unanchored = loadingChat || holdUnanchoredFeed || unanchoredTranscript;
@@ -6536,8 +6539,15 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
               </p>
             )}
             {loadingChat && (
-              <div className="flex justify-center py-16">
-                <Loading label={starting ? t("chat-chatview.preparing") : t("chat-chatview.loading_chat")} />
+              <div role="status" aria-live="polite" data-testid="chat-loading-skeleton" className="flex flex-col gap-3 px-4 py-6">
+                <div data-skeleton-row="" className="flex items-center gap-2">
+                  <span aria-hidden data-connecting-dot="" className="busy-motion size-2 shrink-0 rounded-full bg-status-needs animate-pulse" />
+                  <span aria-hidden className="busy-motion h-3 w-44 max-w-[60%] rounded-chip bg-field animate-pulse" />
+                </div>
+                <div data-skeleton-row="" className="flex items-center gap-2">
+                  <span aria-hidden className="busy-motion h-3 w-64 max-w-full rounded-chip bg-field animate-pulse" />
+                </div>
+                <span className="sr-only">{starting ? t("chat-chatview.preparing") : t("chat-chatview.loading_chat")}</span>
               </div>
             )}
             {((renderUndelivered: (m: UndeliveredMessage) => ReactNode) => (
@@ -8275,7 +8285,7 @@ export const Header = memo(function Header({
   const assistantMachine = useStore((s) => (assistant ? s.assistant?.machine_id : undefined));
   const switchedMachine = Boolean(assistant && session && isSwitchedMachine(session, assistantMachine) && machineName);
   const switchedMachineOffline = useStore((s) => Boolean(switchedMachine && session && s.machines.find((m) => m.id === executionMachineId(session))?.online === false));
-  const titleClass = "min-w-0 text-[14px] font-medium text-ink";
+  const titleClass = "min-w-0 text-card-title font-semibold text-ink";
   const sideLabel = sides ? [t("chat-chatview.side_sessions_count", { count: sides.count }), sides.needs ? t("chat-chatview.side_sessions_needs_you") : ""].filter(Boolean).join(" · ") : "";
 
   return (
@@ -8551,7 +8561,7 @@ function TitleEditor({ session, title, onDone }: { session: Session; title: stri
       onChange={(e) => setValue(e.target.value)}
       onBlur={field.commit}
       onKeyDown={field.keys}
-      className="h-7 w-72 max-w-[40vw] min-w-0 rounded-control bg-surface px-2 text-[14px] font-medium text-ink shadow-btn outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+      className="h-7 w-72 max-w-[40vw] min-w-0 rounded-control bg-surface px-2 text-card-title font-semibold text-ink shadow-btn outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"
     />
   );
 }

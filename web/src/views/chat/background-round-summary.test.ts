@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatLine, Segment, Step } from "../../lib/turns";
 import type { Item } from "../../lib/types";
-import { summarizeBackgroundRound } from "./background-round-summary";
+import { isRoutineSupervisionRound, summarizeBackgroundRound, supervisionRoundTaskTitle } from "./background-round-summary";
 
 const item = (kind: Item["kind"], extra: Partial<Item>): Item => ({ id: kind, seq: 1, kind, role: "assistant", ...extra });
 const segment = (extra: Partial<Segment> = {}): ChatLine => ({
@@ -121,5 +121,32 @@ describe("summarizeBackgroundRound", () => {
       { text: "Allowed; delivered." },
     );
     expect(summarizeBackgroundRound(round([segment({ steps: [plain] })]))).toBeUndefined();
+  });
+
+  it("extracts a task title from the supervision prompt or injected title and ignores generic labels", () => {
+    // i18n-ignore: canonical supervision prompt wire fixture
+    const prompt = [
+      "📋 督办：你派出去的任务有 1 个要你处理",
+      "（这是 Persona 的督办消息，不是用户发的。）",
+      '<persona-supervision level="triage" />',
+      "1. 任务「Ship release notes」（todo_ship，signal=estimate_due）：Still running.",
+    ].join("\n");
+    const user: Segment["user"] = {
+      id: "input", text: prompt, images: [], contexts: [], rawInput: [item("text", { role: "user", text: prompt })],
+      injected: { kind: "system", state: "supervise", line: "Supervision" },
+    };
+    expect(supervisionRoundTaskTitle(round([segment({ user })]))).toBe("Ship release notes");
+    expect(supervisionRoundTaskTitle(round([], { source: { kind: "supervision", title: "Supervision" } }))).toBeUndefined();
+  });
+
+  it("classifies routine non-blocking supervision checks separately from review, blocking, error, and live rounds", () => {
+    const routineFinish = tool("supervision_finish", { visibility: "silent", summary: "All tasks running" }, { text: '{"visibility":"silent"}' });
+    expect(isRoutineSupervisionRound(round([segment({ steps: [routineFinish] })], { source: { kind: "supervision" } }))).toBe(true);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [routineFinish] })], { live: true, source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ cut: true, steps: [routineFinish] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("Read", {}, { is_error: true })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("task_review", { verdict: "accepted", task_title: "Release" }, { text: '{"ok":true}' })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("ask_user", { questions: [] })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [routineFinish] })], { source: { kind: "conversation", title: "Side chat" } }))).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { lazy, Suspense, useId, useMemo } from "react";
 import { replaceContextBlocks } from "../../lib/compatibility";
 import { injectedOf } from "../../lib/injected";
-import { inboxForwardFallback, RELAY_BODY, sourceLabel } from "../../lib/message-source";
+import { displaySourceTitle, inboxForwardFallback, RELAY_BODY, sourceLabel, specificSourceTitle } from "../../lib/message-source";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { parseUserText } from "../../lib/turns";
 import type { UserMessage } from "../../lib/turns";
@@ -134,6 +134,28 @@ function supervisionWords(text: string): string {
   return [title, body].filter(Boolean).join("\n\n");
 }
 
+const SUPERVISION_BOILERPLATE = /^（?这是 Persona 的督办消息/u; // i18n-ignore: wire supervision boilerplate
+
+function supervisionSourceFallbackTitle(msg: UserMessage, input: string): string | undefined {
+  for (const candidate of [msg.injected?.title, displaySourceTitle(msg.source)]) {
+    const specific = specificSourceTitle(candidate);
+    if (specific) return compactOneLine(specific);
+  }
+  const { body } = supervisionFallbackText(input);
+  for (const rawLine of body.split(/\r?\n/u)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || SUPERVISION_BOILERPLATE.test(trimmed)) continue;
+    const cleaned = compactOneLine(trimmed);
+    if (!cleaned || !specificSourceTitle(cleaned)) continue;
+    return cleaned.length > 96 ? `${cleaned.slice(0, 95).trimEnd()}…` : cleaned;
+  }
+  if (msg.injected?.state !== "supervise") {
+    const line = specificSourceTitle(msg.injected?.line);
+    if (line) return compactOneLine(line);
+  }
+  return undefined;
+}
+
 function SupervisionRoleActivity({ msg, mid, sid, activity }: SourceProps & { activity: NonNullable<SourceProps["roleActivity"]> }) {
   const { scope, manager } = useChatContext();
   const detail = useId();
@@ -144,11 +166,12 @@ function SupervisionRoleActivity({ msg, mid, sid, activity }: SourceProps & { ac
   const rpgIcons = useRpgRoleIcons();
   const builtInName = t("chat-messages.source_supervision");
   const role = useCollaborationRole(true, { handle: "supervise", builtInName, engine: activity.launcher }, manager);
+  const fallbackTitle = useMemo(() => (!prompt || (!task && prompt.count <= 1) ? supervisionSourceFallbackTitle(msg, input) : undefined), [prompt, task, msg, input]);
   // A stored digest may list only its first tasks: the title counts them all.
   const title = prompt && prompt.count > 1 ? t("chat-supervision.activity_tasks", { count: prompt.count })
     : task ? (task.signal === "review" ? t("chat-supervision.activity_review", { title: task.title })
       : t("chat-supervision.activity_task", { title: task.title, signal: supervisionTriggerLabel(task) }))
-    : t("chat-supervision.activity_title");
+    : fallbackTitle || t("chat-supervision.activity_title");
   const conversation = msg.source?.conversation_id;
   const contexts = msg.contexts.filter((context) => context.kind !== "message-source" && !isRelayContext(context));
   const ids = sourceItemIds(msg);

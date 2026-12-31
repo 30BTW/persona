@@ -443,3 +443,32 @@ export function useSidePanelHost() {
 export function useSidePanelHosted(): boolean {
   return useSyncExternalStore(sub, hosted, hosted);
 }
+
+const loadingSessions = new Map<string, number>();
+
+/** Marks a chat session as actively loading its initial transcript so the side-panel picker can display a connecting
+ *  indicator instead of a hollow offline dot while the first page is in flight. */
+export function useReportSessionLoading(mid: string, sid: string, loading: boolean) {
+  useEffect(() => {
+    if (!loading || !mid || !sid) return;
+    const key = `${mid}/${sid}`;
+    const prev = loadingSessions.get(key) ?? 0;
+    loadingSessions.set(key, prev + 1);
+    if (prev === 0) emit();
+    return () => {
+      const cur = loadingSessions.get(key) ?? 0;
+      if (cur <= 1) {
+        loadingSessions.delete(key);
+        emit();
+      } else {
+        loadingSessions.set(key, cur - 1);
+      }
+    };
+  }, [mid, sid, loading]);
+}
+
+/** Whether any mounted chat view for `mid`/`sid` is currently loading its initial transcript. */
+export function useSessionLoading(mid?: string, sid?: string): boolean {
+  const key = mid && sid ? `${mid}/${sid}` : "";
+  return useSyncExternalStore(sub, () => Boolean(key && loadingSessions.has(key)), () => false);
+}

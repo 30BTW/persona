@@ -44,6 +44,8 @@ describe("the main conversation header identity", () => {
     expect(host.querySelector("[data-chat-face]")).toBeNull();
     const title = host.querySelector("h1[data-chat-title]")!;
     expect(title.textContent).toBe("Example assistant");
+    expect(title.className).toContain("text-card-title");
+    expect(title.className).toContain("font-semibold");
     expect(title.querySelector("button")).toBeNull();
     const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-chatview.more_actions")}"]`)!;
     expect(more.getAttribute("aria-haspopup")).toBe("menu");

@@ -31,7 +31,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { turnErrorHelp } from "../after-paint";
 import { OverlayBoundary } from "../LazyOverlay";
 import { CollaborationHeader, ROLE_ACTIVITY_SURFACE, roleActivityBinding } from "./CollaborationHeader";
-import { summarizeBackgroundRound } from "./background-round-summary";
+import { summarizeBackgroundRound, supervisionRoundTaskTitle } from "./background-round-summary";
 import { rowLoading } from "../../ui/row-loading";
 
 export const APIErrorDetails = lazyPage(() => import("./APIErrorDetails").then((m) => m.APIErrorDetails));
@@ -188,8 +188,17 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
   }, manager);
   const name = activity ? resolvedRole.name : sourceLabel(source);
   const binding = activity ? roleActivityBinding(resolvedRole.engine, last?.replyModel?.answered) : undefined;
-  const title = activity ? (summary?.kind === "review" ? t("chat-supervision.activity_review", { title: summary.title }) : t("chat-supervision.activity_title")) : undefined;
-  const meta = activity ? (summary || hasProgress ? status : clock(last?.answer?.ts ?? last?.user?.ts ?? line.start)) : undefined;
+  const taskTitle = useMemo(() => (activity && !summary ? supervisionRoundTaskTitle(line) : undefined), [activity, summary, line]);
+  const title = activity
+    ? (summary?.kind === "review"
+        ? t("chat-supervision.activity_review", { title: summary.title })
+        : summary?.text || taskTitle || t("chat-supervision.activity_title"))
+    : undefined;
+  const meta = activity
+    ? (summary?.kind === "review" || (!summary && hasProgress)
+        ? status
+        : clock(last?.answer?.ts ?? last?.user?.ts ?? line.start))
+    : undefined;
   useReveal(scope, ids, () => {
     if (open) return;
     setOpen(true);

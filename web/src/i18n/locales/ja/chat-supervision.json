@@ -6,6 +6,8 @@
   "activity_working": "処理中",
   "activity_done": "処理済み",
   "activity_error": "処理を停止",
+  "routine_checks_summary_other": "自動巡回 {count} 回 · {summary}",
+  "routine_checks_clear_other": "自動巡回 {count} 回 · 異常なし",
   "engine_agy": "Agy",
   "estimate_due_minutes": "進捗確認の目安に到達（{minutes} 分）",
   "open_session": "会話を開く",

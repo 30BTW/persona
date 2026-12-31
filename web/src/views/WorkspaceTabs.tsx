@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { stateOf } from "../lib/format";
 import { executionMachineId } from "../lib/mesh";
 import { outboxKey } from "../lib/outbox";
-import { getPanel, type Panel } from "../lib/panel";
+import { getPanel, useSessionLoading, type Panel } from "../lib/panel";
 import { PREVIEW_FEATURE } from "../lib/preview-link";
 import { useRoute } from "../lib/router";
 import { SCREEN_PAGE, showsScreen } from "../lib/screen-offer";
@@ -196,6 +196,9 @@ export function useWorkspaceRow(panel: Panel | null, narrow: boolean, sidebarExp
 
   // the Agent the tabs are about: an Agent chat's own, a Persona chat's subject
   const session = useStore((s) => (subject?.mid && subject.sid ? (s.sessions[subject.mid] ?? []).find((x) => x.session_id === subject.sid) : undefined));
+  const storeConnecting = useStore((s) => !s.loaded && s.conn === "connecting" && Object.keys(s.sessions).length === 0);
+  const subjectLoading = useSessionLoading(subject?.mid, subject?.sid);
+  const pickerLoading = Boolean(!session && (subjectLoading || storeConnecting));
   const screenMid = session ? executionMachineId(session) : "";
   const screenOffered = useStore((s) => offersScreen(s, screenMid));
   // what an Agent chat's header and ⋯ offer for its folder besides Files, for the New tab (#35847)
@@ -332,7 +335,7 @@ export function useWorkspaceRow(panel: Panel | null, narrow: boolean, sidebarExp
     (p.kind === "screen" && p.mid === screenMid)
   ));
   const pickerFor = persona && subject && agents.length
-    ? (p: Panel) => (belongs(p) ? <Suspense fallback={null}><SubjectPicker agents={agents} shown={followed} fallback={pickerFallback} onPick={pick} /></Suspense> : undefined)
+    ? (p: Panel) => (belongs(p) ? <Suspense fallback={null}><SubjectPicker agents={agents} shown={followed} fallback={pickerFallback} loading={pickerLoading} onPick={pick} /></Suspense> : undefined)
     : undefined;
   const closeTemp = !narrow && ws?.active === "temp"
     ? () => workspaceOf(page).active === "temp" && closeTempTab(page, (id) => own[id], false)

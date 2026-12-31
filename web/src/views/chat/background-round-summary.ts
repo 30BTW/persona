@@ -14,15 +14,15 @@ const SUPERVISION_MARKER = /^<persona-supervision level="(?:info|triage|user)"\s
 const SUPERVISION_ROUND_MARKER = /^<persona-supervision-round\s*\/>$/;
 const SUPERVISION_TITLE_ENTRY = /^\d+\. (?:任务)?「(?<title>.+?)」（(?<id>[\w:-]+)(?:，|）)/u; // i18n-ignore
 
-function findTitleInLines(lines: readonly string[], id: string): string | undefined {
+function findTitleInLines(lines: readonly string[], id?: string): string | undefined {
   for (const line of lines) {
     const groups = SUPERVISION_TITLE_ENTRY.exec(line)?.groups;
-    if (groups?.id === id && groups.title) return groups.title;
+    if (groups?.title && (!id || groups.id === id)) return groups.title;
   }
   return undefined;
 }
 
-function supervisionTaskTitleById(raw: string, id: string): string | undefined {
+function supervisionTaskTitle(raw: string, id?: string): string | undefined {
   const metadata = sourceMetadataKind(raw);
   if (metadata.found && metadata.kind !== "supervision") return undefined;
   const lines = stripLeadingContextBlocks(raw).trim().split(/\r?\n/u);
@@ -79,7 +79,7 @@ export function summarizeBackgroundRound(line: ChatLine): BackgroundSummary | un
       if (user?.injected?.todo_id === id && user.injected.title) return user.injected.title;
       if (user?.injected?.state !== "supervise") continue;
       for (const input of user.rawInput ?? []) {
-        const title = input.text && supervisionTaskTitleById(input.text, id);
+        const title = input.text && supervisionTaskTitle(input.text, id);
         if (title) return title;
       }
     }
@@ -126,4 +126,52 @@ export function summarizeBackgroundRound(line: ChatLine): BackgroundSummary | un
   }
   const text = summaryText(sourceTitle);
   if (text) return { kind: "text", text };
+}
+
+/** Extracts a specific task title from a supervision round when no completed summary text is available. */
+export function supervisionRoundTaskTitle(line: ChatLine): string | undefined {
+  if (line.kind !== "supervision") return undefined;
+  const segments = line.lines.flatMap((child) => (child.kind === "segment" ? [child.seg] : [])).reverse();
+  for (const segment of segments) {
+    const user = segment.user;
+    const injectedTitle = summaryText(specificSourceTitle(user?.injected?.title));
+    if (injectedTitle) return injectedTitle;
+    const candidates = [
+      user?.injected?.detail,
+      ...(user?.rawInput ?? []).map((input) => input.text),
+      user?.text,
+    ];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const taskTitle = summaryText(specificSourceTitle(supervisionTaskTitle(candidate)));
+      if (taskTitle) return taskTitle;
+    }
+  }
+  const sourceTitle = summaryText(specificSourceTitle(displaySourceTitle(line.source)));
+  return sourceTitle || undefined;
+}
+
+function isBlockingSupervisionTool(name: string | undefined): boolean {
+  return name === "task_review" || name === "ask_user" || name === "ask_escalate";
+}
+
+/** Whether a completed supervision round is a routine non-blocking check eligible for quiet consecutive folding. */
+export function isRoutineSupervisionRound(line: ChatLine): line is Extract<ChatLine, { kind: "supervision" }> {
+  if (line.kind !== "supervision" || line.live) return false;
+  if (line.foldCategory !== undefined && line.foldCategory !== "supervision") return false;
+  if (line.source?.kind !== undefined && line.source.kind !== "supervision") return false;
+  for (const child of line.lines) {
+    if (child.kind === "apiError") return false;
+    if (child.kind !== "segment") continue;
+    if (child.seg.cut || child.seg.emptyResponse || child.seg.answer?.is_error) return false;
+    for (const step of child.seg.steps) {
+      if (step.kind !== "tool") continue;
+      if (step.result?.is_error) return false;
+      const { bareName } = readPersonaToolCall(step.use);
+      if (isBlockingSupervisionTool(bareName)) return false;
+    }
+  }
+  const summary = summarizeBackgroundRound(line);
+  if (summary?.kind === "review") return false;
+  return true;
 }

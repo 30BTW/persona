@@ -13,7 +13,7 @@ import type { Item } from "../../lib/types";
 import { groupAssistantLines, isSettledDispatchedFeed, type BackgroundFoldEntry, type BackgroundFoldLine, type FoldGroupLines, type ServerBackgroundFoldLine } from "../assistant/Handoff";
 import type { Todo } from "../../lib/todos";
 import { ChatContext } from "./chat-context";
-import { BackgroundFoldGroup, countBackgroundGroup, summarizeBackgroundGroup } from "./BackgroundFoldGroup";
+import { BackgroundFoldGroup, countBackgroundGroup, isRoutineSupervisionGroup, summarizeBackgroundGroup, summarizeFoldGroup } from "./BackgroundFoldGroup";
 import type { ExpandedBackgroundFold } from "./useTranscript";
 import { forgetExpanded } from "./expanded";
 import { forgetReveals, revealItem, undoReveals } from "./search-reveal";
@@ -1166,4 +1166,76 @@ it("keeps settled dispatched task/plan cards outside when settled_dispatch is ou
     coalesceBackground: true, foldClasses: new Set(["settled_dispatch"]), insideFeedIds: new Set(), timelineVerdictIds: new Set(["task-locked-1"]), todos: [doneTodo],
   });
   expect(lockedOut.map((g) => g.kind)).toEqual(["background_group", "feed"]);
+});
+
+describe("consecutive routine supervision check folding", () => {
+  it("folds consecutive routine checks into a default-collapsed quiet inset strip across zh-Hans, en, and ja", async () => {
+    const routineItems: Item[] = [
+      supervisionInput("rs1-u#0", 1, at("2026-12-10T09:10:00Z")),
+      { id: "rs1-tu#0", seq: 2, ts: at("2026-12-10T09:10:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "rc1", tool_name: "supervision_finish", tool_input: { visibility: "silent", summary: "Build queue steady" } },
+      { id: "rs1-tr#0", seq: 3, ts: at("2026-12-10T09:10:03Z"), role: "user", kind: "tool_result", tool_use_id: "rc1", text: '{"visibility":"silent"}' },
+      supervisionInput("rs2-u#0", 4, at("2026-12-10T09:20:00Z")),
+      { id: "rs2-tu#0", seq: 5, ts: at("2026-12-10T09:20:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "rc2", tool_name: "supervision_finish", tool_input: { visibility: "silent", summary: "All tasks on track" } },
+      { id: "rs2-tr#0", seq: 6, ts: at("2026-12-10T09:20:03Z"), role: "user", kind: "tool_result", tool_use_id: "rc2", text: '{"visibility":"silent"}' },
+    ];
+    const lines = buildFoldLines(routineItems);
+    expect(lines).toHaveLength(2);
+    expect(isRoutineSupervisionGroup(lines)).toBe(true);
+
+    renderGroup(lines);
+    const section = host.querySelector('[data-routine-supervision-group="true"]');
+    expect(section).not.toBeNull();
+    const btn = toggleBtn();
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(btn.className).toContain("bg-inset");
+    expect(btn.textContent).toContain("已自动巡检 2 次 · All tasks on track");
+    expect(host.querySelector("[data-background-fold-body]")).toBeNull();
+
+    act(() => btn.click());
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll("[data-background-fold-item]")).toHaveLength(2);
+
+    await initI18n("en");
+    expect(summarizeFoldGroup(lines)).toBe("Auto-checked 2 times · All tasks on track");
+    await initI18n("ja");
+    expect(summarizeFoldGroup(lines)).toBe("自動巡回 2 回 · All tasks on track");
+
+    // Empty routine checks fall back to the localized no-issues label.
+    const emptyLines = buildFoldLines([
+      supervisionInput("re1-u#0", 1, at("2026-12-10T09:10:00Z")),
+      supervisionInput("re2-u#0", 2, at("2026-12-10T09:20:00Z")),
+    ]);
+    await initI18n("zh-Hans");
+    expect(summarizeFoldGroup(emptyLines)).toBe("已自动巡检 2 次 · 无异常");
+    await initI18n("en");
+    expect(summarizeFoldGroup(emptyLines)).toBe("Auto-checked 2 times · No issues");
+    await initI18n("ja");
+    expect(summarizeFoldGroup(emptyLines)).toBe("自動巡回 2 回 · 異常なし");
+  });
+
+  it("groups 2+ consecutive non-folded routine supervision rounds in groupAssistantLines while keeping review rounds separate", () => {
+    const routine1 = chatLines([
+      supervisionInput("nr1-u#0", 1, at("2026-12-10T09:10:00Z")),
+      { id: "nr1-tu#0", seq: 2, ts: at("2026-12-10T09:10:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "nrc1", tool_name: "supervision_finish", tool_input: { visibility: "silent", summary: "First check ok" } },
+      { id: "nr1-tr#0", seq: 3, ts: at("2026-12-10T09:10:03Z"), role: "user", kind: "tool_result", tool_use_id: "nrc1", text: '{"visibility":"silent"}' },
+    ], { main: false });
+    const routine2 = chatLines([
+      supervisionInput("nr2-u#0", 4, at("2026-12-10T09:20:00Z")),
+      { id: "nr2-tu#0", seq: 5, ts: at("2026-12-10T09:20:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "nrc2", tool_name: "supervision_finish", tool_input: { visibility: "silent", summary: "Second check ok" } },
+      { id: "nr2-tr#0", seq: 6, ts: at("2026-12-10T09:20:03Z"), role: "user", kind: "tool_result", tool_use_id: "nrc2", text: '{"visibility":"silent"}' },
+    ], { main: false });
+    const review = chatLines([
+      supervisionInput("nrv-u#0", 7, at("2026-12-10T09:30:00Z")),
+      { id: "nrv-tu#0", seq: 8, ts: at("2026-12-10T09:30:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "nrv1", tool_name: "task_review", tool_input: { verdict: "accepted", task_title: "Release" } },
+      { id: "nrv-tr#0", seq: 9, ts: at("2026-12-10T09:30:03Z"), role: "user", kind: "tool_result", tool_use_id: "nrv1", text: '{"background":true,"task_title":"Release"}' },
+    ], { main: false });
+    const input: DisplayLine[] = [
+      { kind: "chat", id: routine1[0]!.id, line: routine1[0]! },
+      { kind: "chat", id: routine2[0]!.id, line: routine2[0]! },
+      { kind: "chat", id: review[0]!.id, line: review[0]! },
+    ];
+    const grouped = groupAssistantLines(input);
+    expect(grouped.map((g) => g.kind)).toEqual(["background_group", "chat"]);
+    expect(grouped[0]!.kind === "background_group" && grouped[0]!.lines).toHaveLength(2);
+  });
 });

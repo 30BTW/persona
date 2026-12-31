@@ -63,8 +63,9 @@ export function WorkspaceTabRow({ items, value, onChange, onClose, onAdd, end, n
       closeLabel={t("side-question.close_tab")}
       after={add}
       end={end}
+      header
       data-workspace-tabs=""
-      className="shrink-0 flex-nowrap px-3 pt-2"
+      className="shrink-0 px-3"
     />
   );
 }
@@ -88,7 +89,7 @@ function WorkspaceSegments({ items, value, onChange, add, end }: {
     if (id && id !== value) onChange(id);
   };
   return (
-    <div data-workspace-tabs="" data-workspace-segments="" className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+    <div data-workspace-tabs="" data-workspace-segments="" className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
       <SegmentedTrack ref={row} role="radiogroup" label={t("sidepanel.workspace")} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto rounded-control p-0.5 scrollbar-none" thumbClassName="rounded-chip">
         {items.map((it, i) => {
           const on = it.id === value;
@@ -222,7 +223,7 @@ export type SubjectPickerFallback = { key: string; label: string; state: StatusM
  *  chat's Agents changes it, the tab shown staying. Open Workers come first; finished history follows under a heading
  *  with a divider and a status mark, capped to the recent few (#40267). A cancelled Agent is hidden unless it is the one
  *  explicitly shown, so an opened cancelled panel keeps its title and check. */
-export function SubjectPicker({ agents, shown, fallback, onPick }: { agents: readonly ChatAgent[]; shown?: ChatAgent; fallback?: SubjectPickerFallback; onPick: (a: ChatAgent) => void }) {
+export function SubjectPicker({ agents, shown, fallback, loading, onPick }: { agents: readonly ChatAgent[]; shown?: ChatAgent; fallback?: SubjectPickerFallback; loading?: boolean; onPick: (a: ChatAgent) => void }) {
   const menu = useMenu();
   const machines = useStore((s) => s.machines);
   const where = (mid: string) => machines.find((m) => m.id === mid)?.name || mid;
@@ -245,6 +246,7 @@ export function SubjectPicker({ agents, shown, fallback, onPick }: { agents: rea
     };
   });
   const shownState = shown ? pickerMark(shown) : fallback?.state;
+  const connecting = Boolean(loading && shownState === "offline" && shown?.closed !== "done" && shown?.closed !== "cancelled");
   const shownLabel = shown?.label ?? fallback?.label ?? "";
   const shownMid = shown?.mid ?? fallback?.mid;
   const subjectKey = shown?.key ?? fallback?.key ?? "";
@@ -259,7 +261,18 @@ export function SubjectPicker({ agents, shown, fallback, onPick }: { agents: rea
         onClick={menu.open}
         className="touch-hit -ml-1.5 flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-1.5 py-1 text-left hover:bg-hover"
       >
-        {shownState && <StatusMark state={shownState} size="sm" label={false} />}
+        {connecting ? (
+          <span
+            data-connecting-dot=""
+            data-state="connecting"
+            aria-hidden
+            className="flex size-3.5 shrink-0 items-center justify-center"
+          >
+            <span className="busy-motion size-1.5 rounded-full bg-status-needs animate-pulse" />
+          </span>
+        ) : (
+          shownState && <StatusMark state={shownState} size="sm" label={false} />
+        )}
         <span className={cx("min-w-0 truncate", PANEL_TITLE_TEXT)}>{shownLabel}</span>
         {shownMid && <span className="shrink-0 text-submeta text-ink-3">· {where(shownMid)}</span>}
         <Icon name="chevron" size={12} stroke={2.1} className="shrink-0 text-ink-3" />

@@ -58,11 +58,16 @@ export function nextEnabled(i: number, key: string, disabled: readonly boolean[]
 // The look in one place: an underline under the chosen tab, the owner's choice over a filled pill (#24539).
 const LOOK = {
   row: "flex w-full min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2",
+  headerRow: "flex h-14 w-full min-w-0 flex-nowrap items-stretch justify-between gap-x-4 border-b border-line",
   // the hairline under the tabs, beneath the row that scrolls, so the chosen tab's bar sits on it
   track: "relative min-w-0 flex-[1_1_16rem]",
+  headerTrack: "flex h-full min-w-0 flex-1 items-center gap-1",
   line: "pointer-events-none absolute inset-x-0 bottom-0 h-px bg-line",
   list: "relative flex items-end gap-4 overflow-x-auto scrollbar-none",
-  tab: "group/tab relative inline-flex h-9 shrink-0 items-center gap-1.5 px-0.5 text-meta font-medium whitespace-nowrap text-ink-3 transition-colors motion-reduce:transition-none enabled:hover:text-ink-2 disabled:opacity-50 aria-selected:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent pointer-coarse:h-11",
+  headerList: "relative flex h-full min-w-0 items-stretch gap-4 overflow-x-auto scrollbar-none",
+  tab: "group/tab relative inline-flex shrink-0 items-center gap-1.5 px-0.5 text-meta font-medium whitespace-nowrap text-ink-3 transition-colors motion-reduce:transition-none enabled:hover:text-ink-2 disabled:opacity-50 aria-selected:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+  tabHeight: "h-9 pointer-coarse:h-11",
+  headerTabHeight: "h-full",
   bar: "pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-ink opacity-0 group-aria-selected/tab:opacity-100",
   end: "ml-auto flex shrink-0 items-center gap-2",
   // a tab that can be closed: the tab and its ×, the chosen one's bar under both; its words are a name the user gave
@@ -73,7 +78,7 @@ const LOOK = {
   close: "touch-hit flex size-5 shrink-0 items-center justify-center rounded-control text-ink-3 transition-colors motion-reduce:transition-none hover:bg-hover hover:text-ink-2",
 };
 
-export function Tabs<T extends string>({ items, value, onChange, label, idBase, elementIds, end, after, onClose, closeLabel, className, ...rest }: {
+export function Tabs<T extends string>({ items, value, onChange, label, idBase, elementIds, end, after, onClose, closeLabel, header, className, ...rest }: {
   items: readonly TabItem<T>[];
   value: T;
   onChange: (id: T) => void;
@@ -93,6 +98,8 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   onClose?: (id: T) => void;
   /** The ×'s name ("Close tab"), with `onClose`. */
   closeLabel?: string;
+  /** Top-bar header mode: 56px (`h-14`) height with a full-width bottom hairline aligned with sibling view headers. */
+  header?: boolean;
   className?: string;
 } & Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onClose" | "className" | "role">) {
   const list = useRef<HTMLDivElement>(null);
@@ -135,9 +142,9 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   };
 
   const tabs = (
-    <div className={cx(LOOK.track, after ? "flex items-center gap-1" : undefined)}>
-      <span aria-hidden className={LOOK.line} />
-      <div ref={row} role="tablist" aria-label={label} aria-orientation="horizontal" className={cx(LOOK.list, after ? "min-w-0" : undefined)}>
+    <div className={header ? LOOK.headerTrack : cx(LOOK.track, after ? "flex items-center gap-1" : undefined)}>
+      {!header && <span aria-hidden className={LOOK.line} />}
+      <div ref={row} role="tablist" aria-label={label} aria-orientation="horizontal" className={header ? LOOK.headerList : cx(LOOK.list, after ? "min-w-0" : undefined)}>
         {items.map((it, i) => {
           const on = it.id === value;
           const closes = Boolean(onClose) && it.closable !== false;
@@ -157,7 +164,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
               data-testid={it.testId}
               onClick={() => { if (!on) onChange(it.id); }}
               onKeyDown={(e) => onKey(e, i)}
-              className={LOOK.tab}
+              className={cx(LOOK.tab, header ? LOOK.headerTabHeight : LOOK.tabHeight)}
             >
               {it.icon && <Icon name={it.icon} size={14} className="shrink-0" />}
               <span className={closes ? LOOK.closableWords : undefined}>{it.label}</span>
@@ -168,7 +175,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
           );
           if (!closes || !onClose) return tab;
           return (
-            <div key={it.id} role="presentation" data-tab-closable className={LOOK.closable}>
+            <div key={it.id} role="presentation" data-tab-closable className={cx(LOOK.closable, header && "h-full")}>
               {tab}
               <button type="button" tabIndex={-1} aria-label={closeLabel} title={closeLabel} onClick={() => onClose(it.id)} className={LOOK.close}>
                 <Icon name="x" size={12} />
@@ -182,7 +189,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
     </div>
   );
   return (
-    <div {...rest} data-tabs className={cx(LOOK.row, className)}>
+    <div {...rest} data-tabs className={cx(header ? LOOK.headerRow : LOOK.row, className)}>
       {tabs}
       {end && <div className={LOOK.end}>{end}</div>}
     </div>

@@ -94,8 +94,8 @@ describe("Header", () => {
     expect(html).not.toContain("status-mark");
     expect(html).not.toContain("MacBook ›");
     expect(html).not.toContain("text-[11.5px]");
-    // the title is cindy's 14 px medium
-    expect(html).toMatch(/<h1[^>]*class="[^"]*text-\[14px\] font-medium/);
+    // the title is 15px semibold (text-card-title font-semibold) matching Tasks/Meetings/Spaces headers
+    expect(html).toMatch(/<h1[^>]*class="[^"]*text-card-title font-semibold/);
   });
 
   it("says the computer is offline in the mark's words, and dims it", async () => {

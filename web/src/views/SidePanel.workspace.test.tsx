@@ -38,12 +38,12 @@ vi.mock("../core/module-host", async (importOriginal) => ({
 
 import { t } from "../i18n";
 import { setSidebarCollapsed } from "../lib/layout";
-import { closePanel, getPanel, openPanel, type Panel } from "../lib/panel";
+import { closePanel, getPanel, openPanel, useReportSessionLoading, type Panel } from "../lib/panel";
 import { currentPlatform } from "../lib/platform";
 import { getState } from "../lib/store";
 import type { Session } from "../lib/types";
 import { resetWorkspace, WORKSPACE_LAB_KEY } from "../lib/workspace";
-import { PanelHeader } from "../ui/PanelHeader";
+import { PANEL_TITLE_TEXT, PanelHeader } from "../ui/PanelHeader";
 import { parseAnsiRows } from "../lib/terminal-cells";
 import { TerminalPanel } from "./session/TerminalPanel";
 import { TerminalFeed } from "./session/terminal/feed";
@@ -887,5 +887,71 @@ it("freezes hidden TerminalPanel rows and layout, catches up on return and relea
     localStorage.removeItem("persona.terminal.keyBar");
     vi.restoreAllMocks();
     vi.useRealTimers();
+  }
+});
+
+it("aligns the right workspace tab header to h-14, slims compact PanelHeader to h-9 with text-meta, and shows a connecting dot while loading", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", "/persona");
+  const at = "2026-12-12T10:00:00Z";
+  const pending = { id: "t-load", title: "Loading worker", origin: "main", manager: "home", created_at: at, updated_at: at, agents: [{ machine_id: "m2", session_id: "load1", title: "Loading worker" }] };
+  function LoadingReporter({ mid, sid, active }: { mid: string; sid: string; active: boolean }) {
+    useReportSessionLoading(mid, sid, active);
+    return null;
+  }
+  try {
+    Object.assign(getState(), {
+      loaded: true,
+      conn: "online",
+      assistant: { machine_id: "hub", main: "main", manager: "home", conversations: [] },
+      todos: [pending],
+      sessions: {},
+      machines: [{ id: "m2", name: "Studio", online: true }],
+    });
+    act(() => openPanel({ kind: "task", todo: "t-load", manager: "home", agent: { mid: "m2", sid: "load1" } }));
+    await act(async () => {
+      root.render(
+        <>
+          <LoadingReporter mid="m2" sid="load1" active />
+          <SidePanel deps={{ closeOnBack: false, renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />
+        </>,
+      );
+      await import("./WorkspaceRow");
+    });
+
+    // Top tab header aligns to 56px (h-14) with a continuous bottom border and no pt-2 step offset.
+    const tabRow = host.querySelector<HTMLElement>("[data-workspace-tabs]")!;
+    expect(tabRow.className).toContain("h-14");
+    expect(tabRow.className).toContain("border-b");
+    expect(tabRow.className).not.toContain("pt-2");
+
+    // Compact secondary PanelHeader is 36px (h-9) and uses the standard 13px text-meta token (no 13.5px).
+    const compact = host.querySelector<HTMLElement>('[data-panel-header="compact"]')!;
+    expect(compact.className).toContain("h-9");
+    expect(PANEL_TITLE_TEXT).toContain("text-meta");
+    expect(PANEL_TITLE_TEXT).not.toContain("13.5px");
+
+    // While the embedded session is loading its first page, show a connecting status-needs dot instead of offline.
+    const picker = host.querySelector<HTMLButtonElement>("[data-workspace-subject]")!;
+    const dot = picker.querySelector('[data-connecting-dot][data-state="connecting"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.innerHTML).toContain("bg-status-needs");
+    expect(dot?.innerHTML).toContain("busy-motion");
+    expect(picker.querySelector('.status-mark[data-state="offline"]')).toBeNull();
+
+    // Once loading finishes without a live session, fall back cleanly to the offline status mark.
+    await act(async () => {
+      root.render(
+        <>
+          <LoadingReporter mid="m2" sid="load1" active={false} />
+          <SidePanel deps={{ closeOnBack: false, renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />
+        </>,
+      );
+      await import("./WorkspaceRow");
+    });
+    expect(picker.querySelector('[data-connecting-dot]')).toBeNull();
+    expect(picker.querySelector('.status-mark[data-state="offline"]')).not.toBeNull();
+  } finally {
+    Object.assign(getState(), { assistant: null, todos: [] });
   }
 });

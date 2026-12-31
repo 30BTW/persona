@@ -12,6 +12,7 @@ import { StatusMark } from "../../ui/StatusMark";
 import { isInboxAutoForward, type BackgroundFoldEntry, type FoldGroupLines, type InternalReviewLine, type ServerBackgroundFoldLine } from "../assistant/Handoff";
 import { FeedLineView } from "../assistant/Tasks";
 import { useChatContext } from "./chat-context";
+import { isRoutineSupervisionRound, summarizeBackgroundRound, supervisionRoundTaskTitle } from "./background-round-summary";
 import { useExpanded } from "./expanded";
 import { ChatLineView } from "./Lines";
 import { useReveal } from "./search-reveal";
@@ -108,7 +109,7 @@ function tallyBackgroundGroup(lines: FoldGroupLines, entries?: readonly Backgrou
   const counts = new Map<BackgroundSummaryCategory, number>();
   const bump = (cat: BackgroundSummaryCategory, n = 1) => counts.set(cat, (counts.get(cat) ?? 0) + n);
   const addLine = (line: FoldGroupLines[number]) => {
-    if (line.kind === "supervision") { bump(line.foldCategory); return 1; }
+    if (line.kind === "supervision") { bump(line.foldCategory ?? "supervision"); return 1; }
     if (line.kind === "background_fold") return addServerFoldCounts(line, counts);
     bump("internal_review");
     return 1;
@@ -163,12 +164,37 @@ export function summarizeReviewGroup(lines: readonly InternalReviewLine[]): stri
   return t("chat-delegate.review_group_mixed", { count });
 }
 
-/** Summary for any inline fold group: pure card-review runs keep their specialized review summary; all other
- *  homogeneous or heterogeneous background runs summarize total count and category breakdown. */
+/** Whether a fold group consists solely of two or more consecutive routine non-blocking supervision checks. */
+export function isRoutineSupervisionGroup(lines: FoldGroupLines, entries?: readonly BackgroundFoldEntry[]): boolean {
+  if (lines.length < 2) return false;
+  if (entries && !entries.every((entry) => entry.kind === "chat")) return false;
+  return lines.every((line) => isRoutineSupervisionRound(line));
+}
+
+function routineSupervisionBriefSummary(lines: FoldGroupLines): string | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const summary = summarizeBackgroundRound(lines[i]!);
+    if (summary?.kind === "text" && summary.text) return summary.text;
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const title = supervisionRoundTaskTitle(lines[i]!);
+    if (title) return title;
+  }
+  return undefined;
+}
+
+/** Summary for any inline fold group: pure card-review runs keep their specialized review summary; pure consecutive
+ *  routine supervision checks render as a quiet patrol strip; all other background runs show count and breakdown. */
 export function summarizeFoldGroup(lines: FoldGroupLines, entries?: readonly BackgroundFoldEntry[]): string {
   const pureReviews = (!entries || entries.every((entry) => entry.kind === "chat" && entry.line.kind === "segment"))
     && lines.length > 0 && lines.every((line): line is InternalReviewLine => line.kind === "segment");
   if (pureReviews) return summarizeReviewGroup(lines);
+  if (isRoutineSupervisionGroup(lines, entries)) {
+    const brief = routineSupervisionBriefSummary(lines);
+    return brief
+      ? t("chat-supervision.routine_checks_summary", { count: lines.length, summary: brief })
+      : t("chat-supervision.routine_checks_clear", { count: lines.length });
+  }
   return summarizeBackgroundGroup(lines, entries);
 }
 
@@ -204,6 +230,7 @@ export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
     return () => { if (activeRef.current.key === key && activeRef.current.gen === gen) setOpen(false); };
   });
   const count = useMemo(() => countBackgroundGroup(lines, entries), [lines, entries]);
+  const routineSupervision = useMemo(() => isRoutineSupervisionGroup(lines, entries), [lines, entries]);
   const summary = useMemo(() => summarizeFoldGroup(lines, entries), [lines, entries]);
   const timeLabel = useMemo(() => latestGroupTime(lines, feedByLine, entries), [lines, feedByLine, entries]);
   const renderFeed = (item: FeedItem, attrs: Record<string, string>) => (
@@ -234,9 +261,11 @@ export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
     );
   };
   return (
-    <section className="flex min-w-0 flex-col" data-background-fold-group={id} data-background-fold-count={count} data-background-fold-live={live ? "true" : "false"} data-background-fold-state={open ? "expanded" : "collapsed"}>
+    <section className="flex min-w-0 flex-col" data-background-fold-group={id} data-background-fold-count={count} data-background-fold-live={live ? "true" : "false"} data-background-fold-state={open ? "expanded" : "collapsed"} data-routine-supervision-group={routineSupervision ? "true" : undefined}>
       <DisclosureHeader open={open} onToggle={() => setOpen((o) => !o)} chevron="end" chevronSize={14} controls={open ? bodyId : undefined} testId="background-fold-toggle"
-        className="touch-hit flex w-full min-w-0 items-center gap-2 rounded-control py-1 text-[length:var(--chat-secondary)] text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11">
+        className={routineSupervision
+          ? "touch-hit flex w-full min-w-0 items-center gap-2 rounded-control bg-inset px-2.5 py-1.5 text-[length:var(--chat-secondary)] text-ink-2 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11"
+          : "touch-hit flex w-full min-w-0 items-center gap-2 rounded-control py-1 text-[length:var(--chat-secondary)] text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11"}>
         {live && <StatusMark state="working" size="sm" label={false} />}
         <span className="min-w-0 flex-1 truncate">{summary}</span>
         {timeLabel && <span className="ml-auto shrink-0 tabular-nums text-ink-3">{timeLabel}</span>}
