@@ -305,8 +305,8 @@ export function TaskWorkspaceCanvas({
       data-rail-collapsed={railCollapsed ? "true" : "false"}
       aria-label={scopeTitle}
     >
-      <header className="tw-canvas-header">
-        <div className="tw-canvas-title-row">
+      <div className="tw-canvas-header">
+        <header className="tw-canvas-title-row flex h-14 shrink-0 items-center justify-between gap-2.5 border-b border-line px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <Button tone="quiet" size="sm" icon="arrowLeft" testId="tw-canvas-back" onClick={onBack}>
@@ -371,7 +371,7 @@ export function TaskWorkspaceCanvas({
               )}
             </div>
           )}
-        </div>
+        </header>
 
         <div className="tw-canvas-nav-row">
           <Tabs
@@ -435,7 +435,7 @@ export function TaskWorkspaceCanvas({
             }
           />
         </div>
-      </header>
+      </div>
 
       <div className="tw-canvas-scroll" data-wide={showDirectionKanban ? "true" : "false"}>
         <TabPanel idBase={tabBase} id={activeTab} className={cx("tw-canvas-inner", showDirectionKanban && "tw-canvas-inner-board")}>

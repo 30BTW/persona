@@ -47,7 +47,7 @@ describe("the palette's command mode", () => {
   it("is the same search as ever without a `>`", () => {
     const html = render("");
     expect(html).toContain('aria-label="搜索会话"');
-    expect(html).toContain("搜索会话、收件箱、标签页、文件夹、空间、机器、页面…");
+    expect(html).toContain("搜索会话、设置、命令、收件箱、标签页、页面…");
     expect(html).not.toContain("命令面板");
   });
   it("hints at `>` in the search's footer", () => {
@@ -58,7 +58,7 @@ describe("the palette's command mode", () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const html = render(">");
     expect(html).toContain('aria-label="命令面板"');
-    expect(html).toContain("输入命令…");
+    expect(html).toContain("输入命令或设置…");
     expect(html).toContain("显示 / 隐藏右侧面板");
     expect(html).toMatch(/打开设置<\/span>.*?<kbd[^>]*>Ctrl<\/kbd><kbd[^>]*>,<\/kbd>/);
     expect(html).toMatch(/折叠侧边栏全部分组<\/span>.*?>Ctrl<\/kbd>.*?>Alt<\/kbd>.*?>Shift<\/kbd>.*?>↑<\/kbd>/);

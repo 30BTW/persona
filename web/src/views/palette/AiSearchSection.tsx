@@ -317,6 +317,7 @@ export function AiSearchHeaderControls({
         type="button"
         data-ai-search-trigger
         disabled={ai.status === "loading" || isCatalogLoading}
+        aria-label={t("palette-ai-search.trigger_title")}
         title={t("palette-ai-search.trigger_title")}
         onClick={(e) => {
           e.preventDefault();

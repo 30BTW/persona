@@ -713,4 +713,25 @@ describe("MeetingsPage wide live workbench, full captions, side chat, and smart 
     });
     clearRecording();
   });
+
+  it("renders a mobile sidebar toggle in the h-14 header when onToggleSidebar is provided", async () => {
+    const { MeetingsPage } = await import("./MeetingsPage");
+    const { t } = await import("../../../i18n");
+    const onToggleSidebar = vi.fn();
+
+    await act(async () => root.render(<MeetingsPage onToggleSidebar={onToggleSidebar} />));
+    const header = host.querySelector("header");
+    expect(header?.className).toContain("h-14");
+    const toggle = header?.querySelector<HTMLButtonElement>(`button[aria-label="${t("app.sidebar")}"]`);
+    expect(toggle).not.toBeNull();
+    expect(toggle?.className).toContain("lg:hidden");
+
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(<MeetingsPage />));
+    expect(host.querySelector(`header button[aria-label="${t("app.sidebar")}"]`)).toBeNull();
+  });
 });

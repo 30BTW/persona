@@ -22,6 +22,7 @@ import { replyMotionEnabled, setReplyMotionEnabled } from "../ui/stream/reply-mo
 import { Palette, type PaletteNavPage, type PaletteProps, type PaletteRuntimeSearch, type PaletteSavedSearches } from "./shell/overlays/Palette";
 import type { FileRow } from "./palette/FilesSection";
 import { QUICK_SETTING_ANCHORS, searchPaletteSettings } from "./palette/SettingsSectionBody";
+import { interfaceLayoutItemAnchor } from "./settings-v2/interface-layout-search";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -610,5 +611,70 @@ describe("Cmd+K Palette settings search & VS Code-style quick toggles", () => {
     expect(pill?.className).not.toContain("rounded-[");
     expect(gear?.className).toContain("rounded-chip");
     expect(gear?.className).not.toContain("rounded-[");
+  });
+
+  it("preloads settings search when the palette opens and finds granular Interface Layout controls in both jump and '>' command modes", async () => {
+    const originAnchor = interfaceLayoutItemAnchor("core/navigation.conversation-row-origin");
+    const expectedUrl = `/settings?tab=interface-layout#${originAnchor}`;
+
+    // Open with empty query so settingsSearchParts preloads before typing.
+    const onClose = vi.fn();
+    const onNavigateSetting = vi.fn();
+    await mount(makeProps({ query: "", onClose, onNavigateSetting }));
+
+    // Jump mode: Chinese query for Row Origin Mark
+    await mount(makeProps({ query: "行内来源", onClose, onNavigateSetting }));
+    const jumpRow = await waitForEl<HTMLButtonElement>(`[data-setting-anchor="${originAnchor}"]`);
+    expect(jumpRow.textContent).toContain("行内来源标记");
+    await act(async () => jumpRow.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onNavigateSetting).toHaveBeenCalledWith(expectedUrl);
+
+    // Command mode ('>'): finds the same Interface Layout control by zh-Hans, English alias, and placement ID
+    for (const [lang, q] of [
+      ["zh-Hans", ">行内来源"],
+      ["en", ">Inline origin"],
+      ["en", ">conversation-row-origin"],
+      ["ja", ">行ソース"],
+    ] as const) {
+      await initI18n(lang);
+      onClose.mockClear();
+      onNavigateSetting.mockClear();
+      await mount(makeProps({ query: q, commands: [], onClose, onNavigateSetting }));
+      const row = await waitForEl<HTMLButtonElement>(`[data-setting-anchor="${originAnchor}"]`);
+      await act(async () => row.click());
+      expect(onClose, `${lang}:${q}`).toHaveBeenCalledTimes(1);
+      expect(onNavigateSetting, `${lang}:${q}`).toHaveBeenCalledWith(expectedUrl);
+    }
+
+    // Command mode ('>') ranks matching commands ahead of settings hits
+    await initI18n("zh-Hans");
+    const openSettingsCmd = vi.fn();
+    const commands: PaletteCommand[] = [
+      { id: "app:open-settings", title: "打开设置", section: "全局", icon: "gear", keywords: "设置 settings", run: openSettingsCmd },
+    ];
+    await mount(makeProps({ query: ">设置", commands, onClose, onNavigateSetting }));
+    const allOpts = options();
+    const cmdIdx = allOpts.findIndex((el) => el.textContent?.includes("打开设置"));
+    const firstSettingIdx = allOpts.findIndex((el) => Boolean(el.dataset.settingAnchor));
+    expect(cmdIdx).toBe(0);
+    expect(firstSettingIdx).toBeGreaterThan(cmdIdx);
+  });
+
+  it("keeps palette search placeholders and AI search chat-only scope copy synced across en, zh-Hans, and ja", async () => {
+    for (const [lang, expectedPlaceholderBits, expectedAiScopeBit] of [
+      ["en", ["settings", "commands"], "chats only"],
+      ["zh-Hans", ["设置", "命令"], "仅限会话"],
+      ["ja", ["設定", "コマンド"], "チャットのみ"],
+    ] as const) {
+      await initI18n(lang);
+      const placeholder = t("palette.search_placeholder").toLowerCase();
+      for (const bit of expectedPlaceholderBits) {
+        expect(placeholder, `${lang} search_placeholder`).toContain(bit.toLowerCase());
+      }
+      expect(t("palette-ai-search.trigger_title").toLowerCase(), `${lang} ai trigger_title`).toContain(expectedAiScopeBit.toLowerCase());
+      expect(t("palette-ai-search.model_local_hint"), `${lang} model_local_hint`).toBeTruthy();
+      expect(t("palette-ai-search.no_matches"), `${lang} no_matches`).toBeTruthy();
+    }
   });
 });

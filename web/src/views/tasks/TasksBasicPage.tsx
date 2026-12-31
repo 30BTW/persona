@@ -727,7 +727,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
       data-rail-collapsed={isRailCollapsed ? "true" : "false"}
     >
       {!narrow && (
-        <header className="tasks-core-placeholder-bar" data-testid="tasks-placeholder-bar">
+        <header className="tasks-core-placeholder-bar flex h-14 shrink-0 items-center border-b border-line px-3 sm:px-4" data-testid="tasks-placeholder-bar">
           <TasksRailToggle
             collapsed={isRailCollapsed}
             onToggle={rail.toggle}
@@ -777,7 +777,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
         inert={isRailCollapsed || undefined}
         aria-label={t("tasks-core.title")}
       >
-        <header className="tasks-core-header">
+        <header className="tasks-core-header flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-line px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-1.5">
             {onToggleSidebar && (
               // keeps the sidebar reachable on narrow Tasks screens

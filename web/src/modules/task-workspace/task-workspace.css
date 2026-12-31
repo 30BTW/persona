@@ -86,15 +86,7 @@
 }
 
 .tw-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: 56px;
   box-sizing: border-box;
-  padding: 0 10px 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-  flex-shrink: 0;
   container-type: inline-size;
 }
 
@@ -1460,21 +1452,8 @@
 }
 
 .tw-canvas-title-row {
-  display: flex;
   flex-wrap: nowrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  height: 56px;
   box-sizing: border-box;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--line);
-}
-
-@container (min-width: 36rem) {
-  .tw-canvas-title-row {
-    padding-inline: 28px;
-  }
 }
 
 .tw-canvas-nav-row {

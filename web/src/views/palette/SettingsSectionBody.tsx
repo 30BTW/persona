@@ -413,7 +413,7 @@ export function searchPaletteSettings(
       category: item.category,
       anchor: item.anchor,
       title: item.title,
-      subtitle: categoryLabel(meta),
+      subtitle: item.subtitle ?? categoryLabel(meta),
       icon: meta.icon,
       to: settingsRoute(item.category, sub, item.anchor, explicitManager),
       // Give directly toggleable settings a tiny tie-break nudge over passive rows with identical text score.

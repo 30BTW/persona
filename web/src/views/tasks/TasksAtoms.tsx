@@ -132,7 +132,7 @@ export function TaskDetailBarShell({
   className?: string;
 }) {
   return (
-    <header className={cx("tasks-core-detail-bar", className)}>
+    <header className={cx("tasks-core-detail-bar flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3 sm:px-4", className)}>
       <div className="flex min-w-0 flex-1 items-center gap-x-2 overflow-hidden text-label text-ink-2">
         {leading}
       </div>

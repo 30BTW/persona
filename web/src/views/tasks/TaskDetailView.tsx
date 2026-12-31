@@ -1858,7 +1858,7 @@ export function TaskDetailView({
 
   const fallbackHeaderBar = (onBack || showRailToggle || showMobileSidebarToggle) && (
     <header
-      className={cx("tasks-core-detail-bar", !onBack && !showRailToggle && "lg:hidden")}
+      className={cx("tasks-core-detail-bar flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3 sm:px-4", !onBack && !showRailToggle && "lg:hidden")}
       data-testid="task-detail-fallback-bar"
     >
       <div className="flex min-w-0 items-center gap-2">
@@ -2286,7 +2286,7 @@ export function TaskDetailView({
         data-rail-collapsed={showRailToggle ? (railCollapsed ? "true" : "false") : undefined}
       >
         {/* Sticky v2-aligned top action bar: rail toggle + clean breadcrumb on left, primary CTA + ⋯ menu on right */}
-        <header className={cx("tasks-core-detail-bar", tabbed && "task-tabbed-bar")} data-testid="task-detail-sticky-bar">
+        <header className={cx("tasks-core-detail-bar flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3 sm:px-4", tabbed && "task-tabbed-bar")} data-testid="task-detail-sticky-bar">
           <div className="flex min-w-0 flex-1 items-center gap-x-2 overflow-hidden text-label text-ink-2">
             {showRailToggle && onToggleRail && (
               <TasksRailToggle

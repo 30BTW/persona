@@ -10,6 +10,7 @@
 // lark_meeting_join, Sound offers a Feishu meeting as before (LarkJoin.tsx), whose card takes the quick start's place
 // meanwhile.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { ModulePageProps } from "../../../core/module-host";
 import { formatDate, t } from "../../../i18n";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../../lib/api";
 import type { KBEntry, KBList } from "../../../lib/kb";
@@ -17,7 +18,7 @@ import { shownManager, useChosenManager, useKnownDefault } from "../../../lib/ma
 import { navigate } from "../../../lib/router";
 import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
 import { PHONE, useMedia } from "../../../lib/viewport";
-import { Button, cx, Dialog, Menu, Spinner, Switch, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
+import { Button, cx, Dialog, IconButton, Menu, Spinner, Switch, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { DictationWave } from "../../../views/chat/DictationWave";
 import { ONLINE_MEETINGS, projectOnlineMeetings } from "../../../views/meetings/online-meetings-placements";
@@ -85,7 +86,7 @@ function storedTranscribeMode(deviceSupported: boolean): MeetingTranscriptionMod
   return "device";
 }
 
-export function MeetingsPage() {
+export function MeetingsPage({ onToggleSidebar }: Partial<ModulePageProps> = {}) {
   const rec = useRecording();
   const [prefillTitle, setPrefillTitle] = useState<{ text: string; seq: number } | null>(null);
   const [initialExplainer, setInitialExplainer] = useState<MeetingExplainerStart | undefined>(undefined);
@@ -99,7 +100,15 @@ export function MeetingsPage() {
   const placed = useMemo(() => projectOnlineMeetings(placements, phone ? "compact" : "regular"), [placements, phone]);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-14 shrink-0 items-center border-b border-line px-3 sm:px-4">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
+        {onToggleSidebar && (
+          <IconButton
+            icon="sidebar"
+            label={t("app.sidebar")}
+            onClick={onToggleSidebar}
+            className="lg:hidden"
+          />
+        )}
         <h1 className="text-card-title font-semibold text-ink">{t("recording.meet_meetings_title")}</h1>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

@@ -98,21 +98,9 @@
 }
 
 .tasks-core-placeholder-bar {
-  display: flex;
   flex-wrap: nowrap;
-  align-items: center;
-  height: 56px;
   box-sizing: border-box;
-  padding: 0 20px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   background: transparent;
-  flex-shrink: 0;
-}
-
-@container (min-width: 36rem) {
-  .tasks-core-placeholder-bar {
-    padding-inline: 28px;
-  }
 }
 
 .tasks-split-splitter {
@@ -162,15 +150,7 @@
 }
 
 .tasks-core-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: 56px;
   box-sizing: border-box;
-  padding: 0 10px 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-  flex-shrink: 0;
   container-type: inline-size;
 }
 
@@ -490,24 +470,10 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  display: flex;
   flex-wrap: nowrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 56px;
   box-sizing: border-box;
-  padding: 0 20px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   background: color-mix(in srgb, var(--page) 92%, transparent);
   backdrop-filter: blur(8px);
-  flex-shrink: 0;
-}
-
-@container (min-width: 36rem) {
-  .tasks-core-detail-bar {
-    padding-inline: 28px;
-  }
 }
 
 .tasks-core-breadcrumb {

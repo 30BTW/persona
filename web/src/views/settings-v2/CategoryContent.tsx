@@ -53,6 +53,7 @@ export interface CategoryNavigationOptions {
 export interface CategoryContentProps {
   category: V2CategoryId;
   sub: string | null;
+  anchor?: string;
   isRecoverySubpage: boolean;
   isAdmissionSubpage?: boolean;
   modelsPage: ModelsPage;
@@ -76,6 +77,7 @@ export interface CategoryContentProps {
 function CategoryPage({
   category,
   sub,
+  anchor,
   isRecoverySubpage,
   isAdmissionSubpage = false,
   modelsPage,
@@ -105,6 +107,7 @@ function CategoryPage({
     case "interface-layout":
       return (
         <InterfaceLayoutPage
+          targetAnchor={anchor}
           onNavigate={(route: SettingsV2Route, opts) =>
             onNavigate(route.category, {
               sub: route.integrationSub,

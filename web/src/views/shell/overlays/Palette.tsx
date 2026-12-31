@@ -830,8 +830,24 @@ function PaletteView({
   const discoverOn = open && !managing && mode === "jump" && !operators && text.trim().length > 0 && (Boolean(controlledDiscoverExtensions) || !controlledScope);
   const extDiscoverMod = extensionDiscoverParts.useModule(discoverOn);
   const [extensionRows, setExtensionRows] = useState<ExtensionOfferRow[]>([]);
-  const settingsSearchOn = open && !managing && mode === "jump" && !operators && text.trim().length > 0 && (showSettingsSearch ?? !controlledScope);
-  const settingsMod = settingsSearchParts.useModule(settingsSearchOn);
+  const settingsPreloadOn = open && !managing && (showSettingsSearch ?? !controlledScope);
+  const settingsSearchOn = settingsPreloadOn && (mode === "jump" || mode === "command") && !operators && text.trim().length > 0;
+  const settingsMod = settingsSearchParts.useModule(settingsPreloadOn);
+  const [settingsLoadState, setSettingsLoadState] = useState<"idle" | "loading" | "error">("idle");
+  useEffect(() => {
+    if (!settingsPreloadOn || settingsMod) {
+      setSettingsLoadState("idle");
+      return;
+    }
+    let live = true;
+    setSettingsLoadState("loading");
+    void settingsSearchParts.load().then(
+      () => { if (live) setSettingsLoadState("idle"); },
+      () => { if (live) setSettingsLoadState("error"); },
+    );
+    return () => { live = false; };
+  }, [settingsPreloadOn, settingsMod]);
+  const settingsLoading = settingsSearchOn && !settingsMod && settingsLoadState === "loading";
   const extensionsEnabled = features.includes("extensions") || features.includes("plugins");
   const [detectedWebShells, setDetectedWebShells] = useState<{ scope: string; has: boolean }>({ scope: "", has: false });
   const watchWebShellsOn = open && !managing && !controlledScope && controlledHasWebShells === undefined && extensionsEnabled && Boolean(settingsMod);
@@ -1008,7 +1024,10 @@ function PaletteView({
     return filterCommands(all, text).map((cmd) => ({ kind: "command" as const, key: cmd.id, cmd }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `route` is parsed anew each render; its path says it all
   }, [open, mode, text, controlledCommands, controlledContextCommands, isCommandAvailable, onRunCommand, bindings, machines, machinePanes, homeOn, agentSearch, pane?.mid, pane?.sid, formatHref(route), onNewAgent, recentChats, sessions, assistant, preferTab, nodeCommandsToken, go, notify, resolveConversationRoute]);
-  const shown = useMemo(() => (mode === "command" ? commands : [...hits, ...(discoverOn && extDiscoverMod ? extensionRows : EMPTY_ROWS), ...files.rows]), [mode, commands, hits, discoverOn, extDiscoverMod, extensionRows, files.rows]);
+  const shown = useMemo(
+    () => (mode === "command" ? [...commands, ...settingGroup] : [...hits, ...(discoverOn && extDiscoverMod ? extensionRows : EMPTY_ROWS), ...files.rows]),
+    [mode, commands, settingGroup, hits, discoverOn, extDiscoverMod, extensionRows, files.rows],
+  );
 
   // Saved shortcuts can arrive or move while the palette is open. Keep the highlighted identity rather than
   // opening whichever row later happens to occupy that index; a removed choice waits for another arrow press.
@@ -1291,7 +1310,8 @@ function PaletteView({
             const option = { id: optionId(i), role: "option" as const, "aria-selected": i === active };
             if (r.kind === "command") {
               const c = r.cmd;
-              const heading = c.section && c.section !== (shown[i - 1] as Extract<Row, { kind: "command" }> | undefined)?.cmd.section;
+              const prevRow = shown[i - 1];
+              const heading = c.section && (prevRow?.kind !== "command" || c.section !== prevRow.cmd.section);
               return {
                 key: r.key,
                 heading: heading ? <GroupHeading asWritten={c.sectionAsWritten}>{c.section}</GroupHeading> : null,
@@ -1457,7 +1477,7 @@ function PaletteView({
           </div>
           </div>
           )}
-          {shown.length === 0 && command && (
+          {shown.length === 0 && command && !settingsLoading && (
             <div className="px-4 py-10 text-center">
               <p className="text-[13px] font-medium text-ink">{t("palette.no_commands")}</p>
               <p className="mt-0.5 text-[12px] text-ink-3">{t("palette.no_commands_hint")}</p>
@@ -1465,7 +1485,7 @@ function PaletteView({
           )}
           {!command && runtimeSearch.Notice && <runtimeSearch.Notice search={runtimeSearch} onReturnFocus={() => input.current?.focus({ preventScroll: true })} />}
           {!command && <FilesNotice status={files.status} text={text} count={files.rows.length} />}
-          {shown.length === 0 && !command && files.status !== "loading" && !runtimeSearch.loading && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
+          {shown.length === 0 && !command && !settingsLoading && files.status !== "loading" && !runtimeSearch.loading && !runtimeSearch.error && !runtimeSearch.moreError && saved.module &&
             !(aiState && (aiState.status === "loading" || (aiState.status === "done" && (aiState.result?.matches.length ?? 0) > 0))) &&
             <saved.module.EmptySearch query={q} onNewAgent={() => { onClose(); onNewAgent(); }} />}
         </div>
@@ -1479,13 +1499,17 @@ function PaletteView({
           </span>
           <span className="flex items-center gap-1">
             <Kbd>↵</Kbd>{" "}
-            {command || shown[active]?.kind === "command"
+            {shown[active]?.kind === "command"
               ? t("palette.run")
               : shown[active]?.kind === "setting" && shown[active].quick
                 ? shown[active].quick.kind === "toggle"
                   ? t("palette.toggle_setting")
                   : t("palette.cycle_setting")
-                : t("palette.open")}
+                : shown[active]?.kind === "setting" || shown[active]?.kind === "settings-more"
+                  ? t("palette.open")
+                  : command
+                    ? t("palette.run")
+                    : t("palette.open")}
           </span>
           {shown[active]?.kind === "setting" && shown[active].quick && (
             <span className="flex items-center gap-1">

@@ -1,10 +1,11 @@
 // Settings v2 › Interface Layout Workbench (#28869 Phase 10-5 / 12-2 / 12-3 / 12-6).
 // Thin lazy-loaded composition shell backed by layout-workbench controller hooks, modular views,
 // scene-lazy preview canvas, unified canvas drag context, single-edit undo toast, and modular stylesheets.
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { lazyPage } from "../../lib/lazy-page";
 import { useTheme } from "../theme";
+import { resolveInterfaceLayoutAnchor } from "./interface-layout-search";
 import { ControlFloatBar } from "./layout-workbench/ControlFloatBar";
 import type { LayoutTransferMode } from "./layout-workbench/LayoutTransferDialog";
 import { RegionQuickPopover } from "./layout-workbench/RegionQuickPopover";
@@ -44,7 +45,7 @@ const BackgroundTakeoverDialog = lazyPage(() =>
 
 export type { InterfaceLayoutPageProps } from "./layout-workbench/useWorkbenchNavigation";
 
-export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
+export function InterfaceLayoutPage({ onNavigate, targetAnchor }: InterfaceLayoutPageProps) {
   const controller = useWorkbenchController({ onNavigate });
   const [transferMode, setTransferMode] = useState<LayoutTransferMode | null>(null);
   const [templateDiffOpen, setTemplateDiffOpen] = useState(false);
@@ -60,12 +61,30 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
     setFloatBar,
     setRegionPopover,
     workbenchRef,
+    locateTarget,
     handleSelectZone,
     handleSelectItem,
   } = navigation;
   const { assistantName, regionsById, shownRegionsById, previewPinnedSavedPrompts } = layout;
   const { navArrangement } = sidebar;
   const { canWritePlacements } = status;
+
+  const lastLocatedAnchorRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!targetAnchor) {
+      lastLocatedAnchorRef.current = undefined;
+      return;
+    }
+    if (lastLocatedAnchorRef.current === targetAnchor) return;
+    const resolved = resolveInterfaceLayoutAnchor(targetAnchor);
+    if (!resolved) return;
+    lastLocatedAnchorRef.current = targetAnchor;
+    const region = regionsById.get(resolved.regionId);
+    const isHidden = resolved.itemId
+      ? region?.items.find((entry) => entry.item.id === resolved.itemId)?.visibility === "hidden"
+      : undefined;
+    locateTarget({ regionId: resolved.regionId, itemId: resolved.itemId, isHidden });
+  }, [locateTarget, regionsById, targetAnchor]);
 
   const liveTheme = useTheme();
   const previewDark =

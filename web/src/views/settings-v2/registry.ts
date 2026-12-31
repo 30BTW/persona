@@ -17,6 +17,7 @@ import {
 import type { IconName } from "../../ui/icons";
 import { tabInfo } from "../settings/nav";
 import { collectSearchableGroups, scoreSettingsMatch } from "../settings/search";
+import { searchInterfaceLayoutControls } from "./interface-layout-search";
 
 export type V2GroupId = keyof typeof SETTINGS_CATEGORY_GROUPS;
 export type V2CategoryId = SettingsCategoryId;
@@ -42,6 +43,7 @@ export interface V2SearchResult {
   integrationSub?: string;
   anchor?: string;
   title: string;
+  subtitle?: string;
   hint?: string;
   score?: number;
   target?: NamedFeatureSettingsTargetId;
@@ -181,6 +183,19 @@ export function searchV2Settings(
         score,
       });
     }
+  }
+
+  const layoutCat = categoryMeta("interface-layout");
+  for (const hit of searchInterfaceLayoutControls(q, categoryLabel(layoutCat), categoryHint(layoutCat))) {
+    push({
+      key: `interface-layout/${hit.anchor}/${hit.title}`,
+      category: "interface-layout",
+      anchor: hit.anchor,
+      title: hit.title,
+      subtitle: hit.subtitle,
+      hint: hit.hint,
+      score: hit.score,
+    });
   }
 
   // Resolve each shared entry's v2 destination category BEFORE matching category keywords so cross-category

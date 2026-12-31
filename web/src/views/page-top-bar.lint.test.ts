@@ -83,11 +83,18 @@ describe("page top bars (#16462)", () => {
     for (const page of [
       "views/TodosLinkPages.tsx", "views/inbox/Inbox.tsx", "views/assistant/Routines.tsx", "views/knowledge/KBList.tsx", "views/Home.tsx",
       "views/Machines.tsx", "views/StarredMessages.tsx", "views/WorkspaceBoard.tsx",
+      "modules/recording/meetings/MeetingsPage.tsx",
+      "views/tasks/TasksBasicPage.tsx", "views/tasks/TaskDetailView.tsx", "views/tasks/TasksAtoms.tsx",
+      "modules/task-workspace/TaskWorkspaceBoard.tsx", "modules/task-workspace/TaskWorkspaceCanvas.tsx",
     ]) {
       expect(read).toContain(page);
     }
     // the board's two bars: the board's own, and the one while there is no board to show
     expect(bars.filter((bar) => bar.file === "views/WorkspaceBoard.tsx")).toHaveLength(2);
+    expect(bars.filter((bar) => bar.file === "views/tasks/TasksBasicPage.tsx")).toHaveLength(2);
+    expect(bars.filter((bar) => bar.file === "views/tasks/TaskDetailView.tsx")).toHaveLength(2);
+    expect(bars.filter((bar) => bar.file === "modules/task-workspace/TaskWorkspaceBoard.tsx")).toHaveLength(1);
+    expect(bars.filter((bar) => bar.file === "modules/task-workspace/TaskWorkspaceCanvas.tsx")).toHaveLength(1);
     expect(bars.length).toBeGreaterThan(30);
     // every exemption still names a bar there, so the list cannot keep a stale entry
     for (const file of EXEMPT.keys()) expect(read).toContain(file);

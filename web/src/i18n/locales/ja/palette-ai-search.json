@@ -1,8 +1,8 @@
 {
   "trigger": "AI 検索",
-  "trigger_title": "クリックして AI セマンティック検索を実行",
+  "trigger_title": "チャットのみ AI セマンティック検索を実行（設定は対象外）",
   "searching": "AI 検索中…",
-  "heading": "AI セマンティック一致",
+  "heading": "AI セマンティック一致（チャット）",
   "rerun": "再検索",
   "model_label": "AI 検索モデル",
   "model_menu_title": "検索モデルを選択",
@@ -13,7 +13,7 @@
   "model_recommended": "推奨",
   "model_local": "ローカル検索",
   "model_local_option": "内蔵ローカルセマンティック",
-  "model_local_hint": "外部モデル不要",
+  "model_local_hint": "チャットのみ · 外部モデル不要",
   "fallback_local": "ローカルフォールバック",
   "fallback_model_unavailable": "選択モデルが利用不可のためローカル検索に切り替えました",
   "fallback_no_model": "利用可能な外部モデルが未設定のため内蔵ローカル検索を使用しました",
@@ -24,7 +24,7 @@
   "match_field_content": "会話内容",
   "match_field_workspace": "ワークスペース",
   "cached_badge": "キャッシュ",
-  "no_matches": "関連度の高いセッションが見つかりませんでした。",
+  "no_matches": "関連度の高いチャットが見つかりませんでした（AI 検索はチャットのみ対象です）。",
   "failed": "AI 検索に失敗しました: {error}",
   "open_in_split": "分割画面で開く"
 }

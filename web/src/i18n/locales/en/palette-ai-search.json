@@ -1,8 +1,8 @@
 {
   "trigger": "AI Search",
-  "trigger_title": "Run AI semantic search on this query",
+  "trigger_title": "Run AI semantic search across chats only",
   "searching": "AI searching…",
-  "heading": "AI semantic matches",
+  "heading": "AI semantic chat matches",
   "rerun": "Search again",
   "model_label": "AI search model",
   "model_menu_title": "Search model",
@@ -13,7 +13,7 @@
   "model_recommended": "Default",
   "model_local": "Local semantic",
   "model_local_option": "Built-in local semantic",
-  "model_local_hint": "No API key needed",
+  "model_local_hint": "Chats only · No API key needed",
   "fallback_local": "Local fallback",
   "fallback_model_unavailable": "Selected model unavailable — switched to local semantic ranking",
   "fallback_no_model": "No external model configured — using built-in local semantic ranking",
@@ -24,7 +24,7 @@
   "match_field_content": "content",
   "match_field_workspace": "workspace",
   "cached_badge": "Cached",
-  "no_matches": "No strong semantic matches for this query.",
+  "no_matches": "No strong semantic chat matches for this query (AI search covers chats only).",
   "failed": "AI search failed: {error}",
   "open_in_split": "Open in split stage"
 }

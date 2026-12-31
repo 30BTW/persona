@@ -1,6 +1,6 @@
 {
   "trigger": "AI 搜",
-  "trigger_title": "点击后使用 AI 对当前关键词进行语义匹配",
+  "trigger_title": "使用 AI 语义检索会话内容（仅限会话，不含设置）",
   "searching": "AI 检索中…",
   "heading": "AI 智能匹配会话",
   "rerun": "重新搜",
@@ -13,7 +13,7 @@
   "model_recommended": "推荐",
   "model_local": "本地语义",
   "model_local_option": "内置本地语义引擎",
-  "model_local_hint": "无需外部模型",
+  "model_local_hint": "仅搜会话 · 无需外部模型",
   "fallback_local": "本地语义降级",
   "fallback_model_unavailable": "所选模型暂不可用，已自动回退本地语义排序",
   "fallback_no_model": "未检测到外部可用模型，已使用内置本地语义排序",
@@ -24,7 +24,7 @@
   "match_field_content": "对话内容",
   "match_field_workspace": "工作区",
   "cached_badge": "缓存命中",
-  "no_matches": "未找到与该语义强相关的会话。",
+  "no_matches": "未找到与该语义强相关的会话（AI 搜仅检索会话内容）。",
   "failed": "AI 搜索失败：{error}",
   "open_in_split": "在分屏中打开"
 }

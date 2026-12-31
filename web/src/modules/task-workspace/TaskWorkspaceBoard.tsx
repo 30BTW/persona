@@ -1799,7 +1799,7 @@ export function TaskWorkspaceBoard({
             inert={isRailCollapsed || undefined}
             aria-label={t("task-workspace.title")}
           >
-            <header className="tw-header">
+            <header className="tw-header flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-line px-3 sm:px-4">
               <div className="flex min-w-0 items-center gap-1.5">
                 {onToggleSidebar && (
                   <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />

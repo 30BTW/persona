@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { resolveSettingsV2Route, type SettingsV2Route } from "../../lib/settings/compat-routes";
 import { LOCAL_SHORTCUTS, SHORTCUTS } from "../../lib/shortcut-catalog";
 import { MODULES } from "../../modules";
 import { requestedModelsPage } from "../settings/models-pages";
 import type { Tab } from "../settings/nav";
 import { SEARCH_INDEX, searchSettings, type SearchGroup } from "../settings/search";
+import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
+import {
+  interfaceLayoutItemAnchor,
+  interfaceLayoutRegionAnchor,
+  resolveInterfaceLayoutAnchor,
+} from "./interface-layout-search";
 import { detectModifiedCategories, searchV2Settings, V2_EXTRA_SEARCH } from "./registry";
 
 // The rendered owners in CategoryContent and its pages, independent of the compatibility map.
@@ -252,5 +258,52 @@ describe("Settings v2 search destinations", () => {
       idle_auto_compact_tokens: 300_000,
       idle_release_minutes: 20,
     }, false).has("automation")).toBe(false);
+  });
+
+  it("indexes granular Interface Layout regions and controls with unique compat-routes-safe anchors across locales", async () => {
+    const anchors = new Set<string>();
+    for (const region of WORKBENCH_REGIONS) {
+      const regionAnchor = interfaceLayoutRegionAnchor(region.id);
+      expect(anchors.has(regionAnchor), region.id).toBe(false);
+      anchors.add(regionAnchor);
+      expect(resolveSettingsV2Route(new URL(`/settings?tab=interface-layout#${regionAnchor}`, "https://example.invalid"))).toEqual({
+        category: "interface-layout",
+        anchor: regionAnchor,
+      });
+      expect(resolveInterfaceLayoutAnchor(regionAnchor)).toEqual({ regionId: region.id });
+
+      for (const item of region.items) {
+        if (item.hostProtected) continue;
+        const itemAnchor = interfaceLayoutItemAnchor(item.id);
+        expect(anchors.has(itemAnchor), item.id).toBe(false);
+        anchors.add(itemAnchor);
+        expect(resolveSettingsV2Route(new URL(`/settings?tab=interface-layout#${itemAnchor}`, "https://example.invalid"))).toEqual({
+          category: "interface-layout",
+          anchor: itemAnchor,
+        });
+        expect(resolveInterfaceLayoutAnchor(itemAnchor)).toEqual({ regionId: region.id, itemId: item.id });
+      }
+    }
+
+    const originAnchor = interfaceLayoutItemAnchor("core/navigation.conversation-row-origin");
+    try {
+      for (const [lang, query] of [
+        ["zh-Hans", "行内来源标记"],
+        ["en", "Inline origin"],
+        ["en", "Row Origin Mark"],
+        ["en", "conversation-row-origin"],
+        ["ja", "行ソースマーク"],
+      ] as const) {
+        await initI18n(lang);
+        expect(searchV2Settings(query).items, `${lang}:${query}`).toContainEqual(
+          expect.objectContaining({
+            category: "interface-layout",
+            anchor: originAnchor,
+          }),
+        );
+      }
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 });

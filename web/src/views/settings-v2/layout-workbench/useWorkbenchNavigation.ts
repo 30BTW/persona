@@ -33,6 +33,7 @@ import {
 } from "./selection";
 
 export interface InterfaceLayoutPageProps {
+  targetAnchor?: string;
   onNavigate?: (
     route: SettingsV2Route,
     opts?: { returnToLayout?: { sourceLabel: string } },
