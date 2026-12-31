@@ -2139,6 +2139,10 @@ A real sign-in attempt through ego lite ran into four walls in a row:
 - **Snapshot refs do not carry across `browser_run` calls.** ego-browser answers `Stale ref` for a ref taken in an earlier
   call, even when the page has not changed. Take `page.snapshot()` in the same call that uses its refs, or target by CSS
   or text (#30247).
+  The cause was Persona's own wrapper: it bound downloads through `page.cdp` before every script, and ego forgets a
+  page's refs after every `page.cdp` call. Downloads are now bound through `task.cdp` (the browser session, per call,
+  since each call is its own process), and the site guard takes the main frame from the page's `targetId`. With a site
+  allowlist, `Fetch.enable` on the page still resets refs, so those calls still snapshot in the same call (#30247).
 - **A secret fill is same-origin, not same-site.** A field in a frame of another origin was refused, even on the same site.
   Apple's web sign-in serves its form from its own sign-in host inside an iframe on every Apple site, so it could not be
   filled with `page.fill({secret})`. Since #30246 such a field is filled when the frame's own origin is on every item's

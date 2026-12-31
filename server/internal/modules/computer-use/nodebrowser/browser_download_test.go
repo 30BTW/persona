@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -103,7 +104,8 @@ func TestBrowserDownloadScriptConfiguresInitialAndNewPages(t *testing.T) {
 	run := browserScript("persona-1", "return 1;", false, false, false, "", dir, "", nil)
 	for _, want := range []string{
 		"const page = task.page(\"p1\");\nconst __dlDir = \"/tmp/dl\";",
-		`p.cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: __dlDir })`,
+		`task.cdp("Target.getTargets", {})`,
+		`task.cdp("Browser.setDownloadBehavior", params)`,
 		`p.cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: __dlDir })`,
 		"await __bindDl(page);",
 		"task.newPage.bind(task)",
@@ -121,6 +123,126 @@ func TestBrowserDownloadScriptConfiguresInitialAndNewPages(t *testing.T) {
 		if strings.Contains(look, forbid) {
 			t.Fatalf("look script contains %q:\n%s", forbid, look)
 		}
+	}
+}
+
+// runBrowserRefsScript runs a wrapped call in testdata/browser_page_refs.mjs, which forgets a page's snapshot refs on
+// every page.cdp call as ego does, and returns the call's result and the debugging-protocol calls it made.
+func runBrowserRefsScript(t *testing.T, scenario, script, policy string, sites []string) (map[string]any, browserRefsCalls) {
+	t.Helper()
+	node, err := osexec.LookPath("node")
+	if err != nil {
+		t.Skip("node is needed for the browser refs harness")
+	}
+	harness, err := filepath.Abs(filepath.Join("testdata", "browser_page_refs.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "wrapped.js")
+	if err := os.WriteFile(path, []byte(browserScript("refs-test", script, false, false, false, "", "/tmp/dl", policy, sites)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := osexec.Command(node, harness, path)
+	cmd.Env = append(os.Environ(), "PERSONA_BROWSER_REFS_SCENARIO="+scenario)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node harness: %v\n%s", err, out)
+	}
+	text, calls, ok := strings.Cut(string(out), "@@calls@@")
+	if !ok {
+		t.Fatalf("no calls line:\n%s", out)
+	}
+	_, result := splitBrowserOutput(text)
+	if result == nil {
+		t.Fatalf("no result line:\n%s", out)
+	}
+	var c browserRefsCalls
+	if err := json.Unmarshal([]byte(strings.TrimSpace(calls)), &c); err != nil {
+		t.Fatalf("calls %q: %v", calls, err)
+	}
+	return result, c
+}
+
+type browserRefsCall struct {
+	Target string         `json:"target"`
+	Method string         `json:"method"`
+	Params map[string]any `json:"params"`
+}
+
+type browserRefsCalls struct {
+	Page []browserRefsCall `json:"page"`
+	Task []browserRefsCall `json:"task"`
+}
+
+func (c browserRefsCalls) pageMethods() []string {
+	var out []string
+	for _, call := range c.Page {
+		out = append(out, call.Method)
+	}
+	return out
+}
+
+// TestBrowserRunKeepsRefsFromAnEarlierCall: a call right after browser_look clicks a ref from that look. The wrapper
+// binds downloads through task.cdp, so it sends nothing through page.cdp and the ref is still good (#30247); a page
+// opened in the call is bound too, and a browser context is bound once per call.
+func TestBrowserRunKeepsRefsFromAnEarlierCall(t *testing.T) {
+	result, calls := runBrowserRefsScript(t, "target", `await page.click("@3"); await task.newPage(); return "ok";`, "", nil)
+	if result["error"] != nil || result["value"] != "ok" {
+		t.Fatalf("result %v, page calls %v", result, calls.pageMethods())
+	}
+	if len(calls.Page) != 0 {
+		t.Fatalf("wrapper sent page.cdp %v", calls.pageMethods())
+	}
+	binds := 0
+	for _, call := range calls.Task {
+		if call.Method != "Browser.setDownloadBehavior" {
+			continue
+		}
+		binds++
+		if call.Params["downloadPath"] != "/tmp/dl" || call.Params["browserContextId"] != "C1" || call.Params["behavior"] != "allow" {
+			t.Errorf("download binding %v", call.Params)
+		}
+	}
+	if binds != 1 {
+		t.Fatalf("%d download bindings for one browser context, task calls %v", binds, calls.Task)
+	}
+}
+
+// TestBrowserRunBindsEveryCall: each call is its own ego-browser process, so a second call binds downloads again
+// rather than trusting an earlier call's binding, and still sends nothing through the page.
+func TestBrowserRunBindsEveryCall(t *testing.T) {
+	for i := 0; i < 2; i++ {
+		_, calls := runBrowserRefsScript(t, "target", `await page.click("@1");`, "", nil)
+		if len(calls.Page) != 0 || len(calls.Task) != 2 || calls.Task[1].Method != "Browser.setDownloadBehavior" {
+			t.Fatalf("call %d: page %v, task %v", i, calls.pageMethods(), calls.Task)
+		}
+	}
+}
+
+// TestBrowserRunFallsBackToPageDownloadBinding: when the page does not say its target, or the browser session refuses
+// the binding, downloads are still bound, through the page as before.
+func TestBrowserRunFallsBackToPageDownloadBinding(t *testing.T) {
+	for _, scenario := range []string{"no-target", "task-cdp-fails"} {
+		_, calls := runBrowserRefsScript(t, scenario, `return 1;`, "", nil)
+		if got := strings.Join(calls.pageMethods(), ","); got != "Browser.setDownloadBehavior,Page.setDownloadBehavior" {
+			t.Errorf("%s: page calls %s", scenario, got)
+		}
+	}
+}
+
+// TestBrowserRunSiteGuardSkipsFrameTree: with a site allowlist the guard still intercepts document loads through
+// Fetch on the page, but takes the main frame from the page's target instead of one more page.cdp call.
+func TestBrowserRunSiteGuardSkipsFrameTree(t *testing.T) {
+	result, calls := runBrowserRefsScript(t, "target", `return 1;`, "allowlist", []string{"https://allowed.example"})
+	if result["error"] != nil {
+		t.Fatalf("result %v", result)
+	}
+	if got := strings.Join(calls.pageMethods(), ","); got != "Fetch.enable,Fetch.disable" {
+		t.Fatalf("page calls %s", got)
+	}
+	_, calls = runBrowserRefsScript(t, "no-target", `return 1;`, "allowlist", []string{"https://allowed.example"})
+	if got := calls.pageMethods(); len(got) < 2 || got[0] != "Page.getFrameTree" || got[1] != "Fetch.enable" {
+		t.Fatalf("without a target id, page calls %v", got)
 	}
 }
 

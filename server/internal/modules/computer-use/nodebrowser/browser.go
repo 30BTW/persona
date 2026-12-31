@@ -951,8 +951,15 @@ function __personaBrowserSiteInit(policy, sites, session) {
     weakSet(pages, rawPage, state);
     states[states.length] = state;
     state.ready = (async () => {
-      const tree = await rawPage.cdp("Page.getFrameTree", {});
-      state.mainFrameId = tree && tree.frameTree && tree.frameTree.frame && tree.frameTree.frame.id || "";
+      // A page target's id is its main frame's id, so the frame tree is read (one more page.cdp, which costs the
+      // page its snapshot refs in ego, #30247) only when the page does not say its target.
+      const targetId = nativeGet(rawPage, "targetId", rawPage);
+      if (typeof targetId === "string" && targetId !== "") {
+        state.mainFrameId = targetId;
+      } else {
+        const tree = await rawPage.cdp("Page.getFrameTree", {});
+        state.mainFrameId = tree && tree.frameTree && tree.frameTree.frame && tree.frameTree.frame.id || "";
+      }
       await rawPage.cdp("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
       state.enabled = true;
       const current = await rawPage.url();
@@ -1283,8 +1290,32 @@ func browserScriptMode(session, script string, look, full, screenshot bool, shot
 	b.WriteString("const page = task.page(\"p1\");\n")
 	if !look && dlDir != "" {
 		b.WriteString("const __dlDir = " + jsString(dlDir) + ";\n")
-		b.WriteString(`const __bindDl = async (p) => {
-  if (!p || typeof p.cdp !== "function") return;
+		// Downloads are bound through task.cdp, the browser's own session: ego forgets a page's snapshot refs after
+		// every page.cdp call, so binding through the page made refs from browser_look or an earlier call stale before
+		// the script ran (#30247). The binding is per call, not cached across calls: each call is its own ego-browser
+		// process and session, and Chromium may drop a session's download behavior when it detaches. Only a page
+		// whose browser context cannot be found this way is bound through page.cdp, as before.
+		b.WriteString(`const __dlBound = new Set();
+const __bindDl = async (p) => {
+  if (!p) return;
+  let ctx = null;
+  try {
+    const id = p.targetId;
+    if (typeof id === "string" && id !== "" && typeof task.cdp === "function") {
+      const got = await task.cdp("Target.getTargets", {});
+      const infos = got && Array.isArray(got.targetInfos) ? got.targetInfos : [];
+      for (const info of infos) {
+        if (info && info.targetId === id) { ctx = typeof info.browserContextId === "string" ? info.browserContextId : ""; break; }
+      }
+    }
+  } catch (e) { ctx = null; }
+  if (ctx !== null) {
+    if (__dlBound.has(ctx)) return;
+    const params = { behavior: "allow", downloadPath: __dlDir };
+    if (ctx !== "") params.browserContextId = ctx;
+    try { await task.cdp("Browser.setDownloadBehavior", params); __dlBound.add(ctx); return; } catch (e) {}
+  }
+  if (typeof p.cdp !== "function") return;
   try { await p.cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: __dlDir }); } catch (e) {}
   try { await p.cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: __dlDir }); } catch (e) {}
 };
