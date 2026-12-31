@@ -202,7 +202,7 @@ func TestBotPostStripsImagesBeforeLinkStripAndFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("chains img strip then open_url strip before falling back to rich text", func(t *testing.T) {
+	t.Run("chains open_url strip then img strip on non-image rejection before falling back to rich text", func(t *testing.T) {
 		f := newFakeFallbackAPI(t, func(c fakeFallbackCall) (int, string) {
 			if c.msgType == botcard.TypeInteractive && (strings.Contains(c.content, `"tag":"img"`) || strings.Contains(c.content, `"open_url"`)) {
 				return 99992402, "field validation failed"
@@ -217,13 +217,13 @@ func TestBotPostStripsImagesBeforeLinkStripAndFallback(t *testing.T) {
 		}
 		calls := f.snapshot()
 		if len(calls) != 3 {
-			t.Fatalf("calls = %d, want 3 (orig, img-stripped, link-stripped): %+v", len(calls), calls)
+			t.Fatalf("calls = %d, want 3 (orig, link-stripped, both-stripped): %+v", len(calls), calls)
 		}
-		if calls[0].uuid != "k:vis-chain:c" || calls[1].uuid != "k:vis-chain:i" || calls[2].uuid != "k:vis-chain:s" {
-			t.Fatalf("uuids = [%s, %s, %s]", calls[0].uuid, calls[1].uuid, calls[2].uuid)
+		if calls[0].uuid != "k:vis-chain:c" || calls[1].uuid != "k:vis-chain:s" || calls[2].uuid != "k:vis-chain:b" {
+			t.Fatalf("uuids = [%s, %s, %s], want [k:vis-chain:c, k:vis-chain:s, k:vis-chain:b]", calls[0].uuid, calls[1].uuid, calls[2].uuid)
 		}
-		if strings.Contains(calls[2].content, `"tag":"img"`) || strings.Contains(calls[2].content, `"open_url"`) {
-			t.Fatalf("third card still had img or open_url: %s", calls[2].content)
+		if strings.Contains(calls[1].content, `"open_url"`) || !strings.Contains(calls[1].content, `"tag":"img"`) || strings.Contains(calls[2].content, `"tag":"img"`) || strings.Contains(calls[2].content, `"open_url"`) {
+			t.Fatalf("unexpected downgrade content: second=%s third=%s", calls[1].content, calls[2].content)
 		}
 		if !strings.Contains(calls[2].content, `"a":"accept"`) || !strings.Contains(calls[2].content, `"LCP"`) {
 			t.Fatalf("third card lost interactive button or metric rows: %s", calls[2].content)

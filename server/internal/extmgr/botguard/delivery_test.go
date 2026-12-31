@@ -388,6 +388,81 @@ func TestIsInvalidImageKeyError(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "230099 with lowercase errcode 200570",
+			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "errcode: 200570"},
+			want: true,
+		},
+		{
+			name: "230001 invalid image key",
+			err:  &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image key"},
+			want: true,
+		},
+		{
+			name: "230001 mixed-case invalid image key",
+			err:  &botcard.APIError{Op: "update card", Code: 230001, Msg: "Invalid Image Key in element"},
+			want: true,
+		},
+		{
+			name: "230001 invalid img_key",
+			err:  &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid img_key: img_v3_bad"},
+			want: true,
+		},
+		{
+			name: "230001 invalid image_key",
+			err:  &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image_key"},
+			want: true,
+		},
+		{
+			name: "230001 image key is invalid",
+			err:  &botcard.APIError{Op: "reply", Code: 230001, Msg: "image key is invalid"},
+			want: true,
+		},
+		{
+			name: "wrapped text error with 230001 invalid image key",
+			err:  errors.New("feishu update card: 230001 invalid image key"),
+			want: true,
+		},
+		{
+			name: "230001 This message is NOT a card rejected",
+			err:  &botcard.APIError{Op: "update card", Code: 230001, Msg: "This message is NOT a card"},
+			want: false,
+		},
+		{
+			name: "230001 Only interactive messages can be updated rejected",
+			err:  &botcard.APIError{Op: "update card", Code: 230001, Msg: "Only interactive messages can be updated"},
+			want: false,
+		},
+		{
+			name: "230001 NotCard wording takes precedence over invalid image key text",
+			err:  &botcard.APIError{Op: "update card", Code: 230001, Msg: "This message is NOT a card: invalid image key"},
+			want: false,
+		},
+		{
+			name: "230001 unrelated invalid receive_id rejected",
+			err:  &botcard.APIError{Op: "send", Code: 230001, Msg: "invalid receive_id"},
+			want: false,
+		},
+		{
+			name: "230001 unrelated invalid open_id rejected",
+			err:  &botcard.APIError{Op: "send", Code: 230001, Msg: "invalid open_id"},
+			want: false,
+		},
+		{
+			name: "230001 unrelated invalid chat_id rejected",
+			err:  &botcard.APIError{Op: "send", Code: 230001, Msg: "invalid chat_id"},
+			want: false,
+		},
+		{
+			name: "230001 unrelated invalid open_url rejected",
+			err:  &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid open_url"},
+			want: false,
+		},
+		{
+			name: "230001 generic invalid parameter rejected",
+			err:  &botcard.APIError{Op: "reply", Code: 230001, Msg: "Your request contains an invalid request parameter."},
+			want: false,
+		},
+		{
 			name: "230099 generic card creation error",
 			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"},
 			want: false,
@@ -410,6 +485,16 @@ func TestIsInvalidImageKeyError(t *testing.T) {
 		{
 			name: "230025 with invalid image keys message rejected",
 			err:  &botcard.APIError{Op: "reply", Code: 230025, Msg: "card contains invalid image keys"},
+			want: false,
+		},
+		{
+			name: "99992402 with invalid image key message rejected",
+			err:  &botcard.APIError{Op: "reply", Code: 99992402, Msg: "invalid image key"},
+			want: false,
+		},
+		{
+			name: "zero error code with invalid image key message rejected",
+			err:  errors.New("invalid image key"),
 			want: false,
 		},
 		{
@@ -474,6 +559,10 @@ func TestPostCardTargetedDowngradeOrder(t *testing.T) {
 	}{
 		{name: "230099 ErrCode 200570", err: errInvalidImgCode},
 		{name: "230099 invalid image keys phrase", err: errInvalidImgPhrase},
+		{name: "230001 invalid image key", err: &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image key"}},
+		{name: "230001 invalid img_key", err: &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid img_key"}},
+		{name: "230001 invalid image_key", err: &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image_key"}},
+		{name: "230001 image key is invalid", err: &botcard.APIError{Op: "reply", Code: 230001, Msg: "image key is invalid"}},
 	} {
 		t.Run("bad image plus valid link button on "+tc.name+" strips image first and preserves link button", func(t *testing.T) {
 			f := &fakeDeliverySender{
@@ -503,6 +592,87 @@ func TestPostCardTargetedDowngradeOrder(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("non-image 99992402 strips link button first and preserves image when retry 1 succeeds", func(t *testing.T) {
+		err99992402 := &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, "open_url") {
+					return err99992402
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "tgt-99992402", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %d, want 2 (c -> s): %+v", len(calls), calls)
+		}
+		if calls[0].uuid != "k:tgt-99992402:c" || calls[1].uuid != "k:tgt-99992402:s" {
+			t.Fatalf("uuids = [%s, %s], want [k:tgt-99992402:c, k:tgt-99992402:s]", calls[0].uuid, calls[1].uuid)
+		}
+		if strings.Contains(calls[1].content, "open_url") || !strings.Contains(calls[1].content, imgKey) {
+			t.Fatalf("retry should strip open_url and preserve image: %s", calls[1].content)
+		}
+	})
+
+	t.Run("non-image 99992402 chains link strip then image strip when both are rejected", func(t *testing.T) {
+		err99992402 := &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, "open_url") || strings.Contains(c.content, `"tag":"img"`) {
+					return err99992402
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "chain-99992402", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 3 {
+			t.Fatalf("calls = %d, want 3 (c -> s -> b): %+v", len(calls), calls)
+		}
+		wantUUIDs := []string{"k:chain-99992402:c", "k:chain-99992402:s", "k:chain-99992402:b"}
+		for i, want := range wantUUIDs {
+			if calls[i].uuid != want {
+				t.Fatalf("call[%d].uuid = %q, want %q", i, calls[i].uuid, want)
+			}
+		}
+		if strings.Contains(calls[1].content, "open_url") || !strings.Contains(calls[1].content, `"tag":"img"`) {
+			t.Fatalf("second attempt should strip links only: %s", calls[1].content)
+		}
+		if strings.Contains(calls[2].content, "open_url") || strings.Contains(calls[2].content, `"tag":"img"`) {
+			t.Fatalf("third attempt should strip both links and images: %s", calls[2].content)
+		}
+	})
+
+	t.Run("unrelated 230001 invalid open_id does not classify as invalid image key", func(t *testing.T) {
+		errOpenID := &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid open_id"}
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, "open_url") {
+					return errOpenID
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "open-id", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 2 || calls[1].uuid != "k:open-id:s" {
+			t.Fatalf("calls = %+v, want 2 calls with link-strip retry k:open-id:s", calls)
+		}
+		if !strings.Contains(calls[1].content, imgKey) {
+			t.Fatalf("unrelated 230001 open_id must preserve image on first retry: %s", calls[1].content)
+		}
+	})
 
 	t.Run("both bad image and bad link button on 200570 strips image then link button", func(t *testing.T) {
 		f := &fakeDeliverySender{
@@ -781,6 +951,7 @@ func TestPostCardNonContentErrorNoDowngrade(t *testing.T) {
 		{name: "rate limited 230020", err: &botcard.APIError{Op: "reply", Code: 230020, Msg: "too many requests"}},
 		{name: "missing permission 99991672", err: &botcard.APIError{Op: "reply", Code: 99991672, Msg: "no permission"}},
 		{name: "not a card 230001", err: &botcard.APIError{Op: "reply", Code: 230001, Msg: "This message is NOT a card"}},
+		{name: "invalid receive_id 230001", err: &botcard.APIError{Op: "send", Code: 230001, Msg: "invalid receive_id"}},
 		{name: "transport error", err: errors.New("dial tcp: connection reset by peer")},
 	}
 	for _, tc := range cases {

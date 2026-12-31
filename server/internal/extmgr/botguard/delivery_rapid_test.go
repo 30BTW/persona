@@ -70,10 +70,17 @@ func drawStepError(rt *rapid.T, idx int) (kind string, err error) {
 		"ok",
 		"200570_code",
 		"200570_phrase",
+		"230001_invalid_image_key",
+		"230001_invalid_img_key",
+		"230001_invalid_image_key_underscore",
+		"230001_image_key_is_invalid",
 		"card_rejected_230099",
 		"card_rejected_99992402",
 		"card_rejected_230025",
 		"card_rejected_230001",
+		"card_rejected_230001_open_id",
+		"not_card_230001",
+		"non_content_230001_receive_id",
 		"empty_403",
 		"non_content_230002",
 		"non_content_230020",
@@ -87,6 +94,14 @@ func drawStepError(rt *rapid.T, idx int) (kind string, err error) {
 		return kind, &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content, ext=ErrCode: 200570"}
 	case "200570_phrase":
 		return kind, &botcard.APIError{Op: "reply", Code: 230099, Msg: "Card Contains Invalid Image Keys"}
+	case "230001_invalid_image_key":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image key"}
+	case "230001_invalid_img_key":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid img_key"}
+	case "230001_invalid_image_key_underscore":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image_key"}
+	case "230001_image_key_is_invalid":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "image key is invalid"}
 	case "card_rejected_230099":
 		return kind, &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
 	case "card_rejected_99992402":
@@ -95,6 +110,12 @@ func drawStepError(rt *rapid.T, idx int) (kind string, err error) {
 		return kind, &botcard.APIError{Op: "reply", Code: 230025, Msg: "card size exceeded"}
 	case "card_rejected_230001":
 		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid open_url"}
+	case "card_rejected_230001_open_id":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid open_id"}
+	case "not_card_230001":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "This message is NOT a card"}
+	case "non_content_230001_receive_id":
+		return kind, &botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid receive_id"}
 	case "empty_403":
 		return kind, fakeHTTPStatusErr{status: http.StatusForbidden, msg: "feishu reply: HTTP 403"}
 	case "non_content_230002":
@@ -246,6 +267,20 @@ func TestPostCardDeliveryInvariantsRapid(t *testing.T) {
 			}
 		}
 
+		// Invariant 4b: on a card with both image and link buttons, the first interactive retry
+		// strips images iff isInvalidImageKeyError(err0), otherwise strips link buttons first.
+		if hasImage && hasLinkButtons && len(observedErrs) > 0 && botcard.CardRejected(observedErrs[0]) && len(calls) >= 2 && calls[1].msgType == botcard.TypeInteractive {
+			if isInvalidImageKeyError(observedErrs[0]) {
+				if strings.Contains(calls[1].content, `"tag":"img"`) || !strings.Contains(calls[1].content, "open_url") {
+					rt.Fatalf("invalid-image err %v dropped links before stripping images: %s", observedErrs[0], calls[1].content)
+				}
+			} else {
+				if strings.Contains(calls[1].content, "open_url") || !strings.Contains(calls[1].content, `"tag":"img"`) {
+					rt.Fatalf("non-image err %v dropped images before stripping links: %s", observedErrs[0], calls[1].content)
+				}
+			}
+		}
+
 		// Invariant 5: successful delivery records the final message kind.
 		if err == nil {
 			if id != "om_ok" {
@@ -260,10 +295,10 @@ func TestPostCardDeliveryInvariantsRapid(t *testing.T) {
 
 // TestPostCardTargetedPreservationRapid verifies both targeted preservation properties on
 // randomized cards containing both a valid image and link button(s):
-//   - Non-200570 link-button rejections strip link buttons first and preserve the original image.
-//   - 230099 invalid-image-key rejections strip images first and preserve the original link buttons.
+//   - Non-image rejections strip link buttons first and preserve the original image.
+//   - 230099/200570 and 230001 invalid-image-key rejections strip images first and preserve the original link buttons.
 func TestPostCardTargetedPreservationRapid(t *testing.T) {
-	t.Run("non-200570 link-button rejection preserves original image", func(t *testing.T) {
+	t.Run("non-image link-button rejection preserves original image", func(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			cardJSON, imgKey, _ := drawRandomizedCard(rt, true, true)
 			replyTo, key, inThread := drawUUIDInputs(rt)
@@ -272,9 +307,11 @@ func TestPostCardTargetedPreservationRapid(t *testing.T) {
 				&botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"},
 				&botcard.APIError{Op: "reply", Code: 230025, Msg: "card rejected"},
 				&botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid open_url"},
+				&botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid open_id"},
+				&botcard.APIError{Op: "reply", Code: 230001, Msg: "Your request contains an invalid request parameter."},
 				&botcard.APIError{Op: "reply", Code: 200621, Msg: "card schema rejected"},
 				&botcard.APIError{Op: "reply", Code: 200830, Msg: "card validation failed"},
-			}).Draw(rt, "non_200570_err")
+			}).Draw(rt, "non_image_err")
 
 			f := &fakeDeliverySender{
 				handler: func(c fakeDeliveryCall) error {
@@ -308,7 +345,7 @@ func TestPostCardTargetedPreservationRapid(t *testing.T) {
 		})
 	})
 
-	t.Run("230099 invalid image key rejection preserves original link button", func(t *testing.T) {
+	t.Run("invalid image key rejection preserves original link button", func(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			cardJSON, _, linkURL := drawRandomizedCard(rt, true, true)
 			replyTo, key, inThread := drawUUIDInputs(rt)
@@ -316,6 +353,10 @@ func TestPostCardTargetedPreservationRapid(t *testing.T) {
 				&botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content, ext=ErrCode: 200570"},
 				&botcard.APIError{Op: "send", Code: 230099, Msg: "ErrCode:200570"},
 				&botcard.APIError{Op: "reply", Code: 230099, Msg: "Card Contains Invalid Image Keys"},
+				&botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image key"},
+				&botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid img_key"},
+				&botcard.APIError{Op: "reply", Code: 230001, Msg: "invalid image_key"},
+				&botcard.APIError{Op: "reply", Code: 230001, Msg: "image key is invalid"},
 			}).Draw(rt, "invalid_img_err")
 
 			f := &fakeDeliverySender{

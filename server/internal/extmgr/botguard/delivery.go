@@ -12,19 +12,30 @@ import (
 // PlainTextFallbackMaxBytes caps the last-resort plain-text fallback when even rich text is refused.
 const PlainTextFallbackMaxBytes = 30000
 
-var invalidImageKeyErrCodeRe = lazyre.New(`\bErrCode:\s*200570\b`)
+var invalidImageKeyErrCodeRe = lazyre.New(`\berrcode:\s*200570\b`)
 
-// isInvalidImageKeyError reports whether err is a Feishu 230099 card creation failure specifically
-// caused by an invalid image key (ErrCode: 200570 or "card contains invalid image keys"). Only
-// those rejections prioritize StripImages ahead of StripLinkButtons so valid images survive
-// unrelated link-button rejections.
+// isInvalidImageKeyError reports whether err is a Feishu card rejection specifically caused by an
+// invalid image key: either 230099 with ErrCode 200570 / "card contains invalid image keys", or
+// 230001 (excluding target-type NotCard errors) with invalid-image-key phrasing. Only those
+// rejections prioritize StripImages ahead of StripLinkButtons so valid images survive unrelated
+// link-button or schema rejections.
 func isInvalidImageKeyError(err error) bool {
-	if botcard.ErrorCode(err) != 230099 {
+	if err == nil || botcard.NotCard(err) {
 		return false
 	}
-	msg := err.Error()
-	return invalidImageKeyErrCodeRe.MatchString(msg) ||
-		strings.Contains(strings.ToLower(msg), "card contains invalid image keys")
+	lower := strings.ToLower(err.Error())
+	switch botcard.ErrorCode(err) {
+	case 230099:
+		return invalidImageKeyErrCodeRe.MatchString(lower) ||
+			strings.Contains(lower, "card contains invalid image keys")
+	case 230001:
+		return strings.Contains(lower, "invalid image key") ||
+			strings.Contains(lower, "invalid img_key") ||
+			strings.Contains(lower, "invalid image_key") ||
+			strings.Contains(lower, "image key is invalid")
+	default:
+		return false
+	}
 }
 
 // MessageSender is the minimal send/reply surface needed for card and fallback delivery.
@@ -71,9 +82,9 @@ func ReplyOrSend(ctx context.Context, api MessageSender, chatID, replyTo, msgTyp
 }
 
 // PostCard delivers an interactive card with targeted content-rejection degradation (strip images first
-// only on invalid image key 230099/200570 rejections, otherwise strip link buttons first to preserve valid
-// images, then strip the other before falling back to rich text and neutralized plain text) and single-shot
-// recovery from gateway empty HTTP 403 rejections via QuoteInlineCode.
+// only on invalid image key 230099/200570 or 230001 rejections, otherwise strip link buttons first to
+// preserve valid images, then strip the other before falling back to rich text and neutralized plain text)
+// and single-shot recovery from gateway empty HTTP 403 rejections via QuoteInlineCode.
 func PostCard(
 	ctx context.Context,
 	api MessageSender,
