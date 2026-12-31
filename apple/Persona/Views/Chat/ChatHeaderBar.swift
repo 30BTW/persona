@@ -158,7 +158,9 @@ extension ChatView {
             style: style,
             backgroundActivity: backgroundActivity,
             sideBars: sideBars,
-            composerTyping: composerTyping,
+            // Read only where it counts (side bars): the header's room is read across the page, and reading the field's
+            // focus there made focusing it redraw the whole page.
+            composerTyping: sideBars && composerTyping,
             sideHeaderHeight: sideHeaderHeight,
             sideTopInset: sideHeaderTopInset,
             chromeHeight: chrome.height + lift,

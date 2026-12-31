@@ -76,6 +76,7 @@ final class AssistantDomainStore {
             let nextIntelligentUI = assistantConfig?.intelligentUIV1 == true
             if intelligentUIV1Enabled != nextIntelligentUI { intelligentUIV1Enabled = nextIntelligentUI }
             syncNarrowAssistantConfigProperties(scope: currentScopeProvider())
+            syncConfiguredConversationAssistant()
             DeviceFeatureChannel.record(assistantConfig?.featureDecisions)
             onAssistantConfigDidChange?(oldValue, assistantConfig)
         }
@@ -97,6 +98,13 @@ final class AssistantDomainStore {
     var savedAssistantLeadersCache: [String] = []
     /// Narrow main conversation session ID synced from `assistantConfig?.main` (P5).
     var assistantMainID: String?
+    /// Each configured conversation's `assistant` flag by session id, synced from `assistantConfig?.conversations` so
+    /// `isBackgroundFoldConversation` (read from `ChatView.body` on every scroll frame) looks it up instead of scanning
+    /// the list. The first entry for an id wins, as `first(where:)` did. Observed: a change still redraws the chat.
+    private(set) var configuredConversationAssistant: [String: Bool] = [:]
+    /// The leader set `leaderSet(in:)` built last and the inputs it was built from: the chat reads it on every frame,
+    /// and those inputs change only when the directions do.
+    @ObservationIgnored private var leaderSetMemo: (key: LeaderSetKey, set: Set<String>)?
     /// Confirmed by the current assistant; a cached snapshot does not start role requests.
     var collaborationRolesManager: String?
     var collaborationRolesEnabled: Bool { collaborationRolesManager != nil }
@@ -271,6 +279,52 @@ final class AssistantDomainStore {
 
     var savedAssistantLeaders: [String] {
         savedAssistantLeadersCache
+    }
+
+    func syncConfiguredConversationAssistant() {
+        var next: [String: Bool] = [:]
+        for conversation in assistantConfig?.conversations ?? [] where next[conversation.sessionID] == nil {
+            next[conversation.sessionID] = conversation.assistant
+        }
+        if configuredConversationAssistant != next { configuredConversationAssistant = next }
+    }
+
+    /// What `assistantLeaders(in:)` returns depends on: the saved leaders, a pending reorder in the scope, the pending
+    /// pin changes and the main conversation.
+    struct LeaderSetKey: Equatable {
+        var scope: String
+        var saved: [String]
+        var pendingOrder: [String]?
+        var pins: ConversationPinsPending
+        var main: String?
+    }
+
+    /// `Set(assistantLeaders(in: scope))`, built again only when one of its inputs changes. Reads the same observed
+    /// properties `assistantLeaders(in:)` does, so a view calling it from `body` still redraws when the leaders change.
+    func leaderSet(in scope: String) -> Set<String> {
+        let pending = LeaderOrderArrange.shared.pending
+        let key = LeaderSetKey(scope: scope, saved: savedAssistantLeadersCache,
+                               pendingOrder: pending?.scope == scope ? pending?.order : nil,
+                               pins: conversationPinsPending, main: assistantMainID)
+        if let memo = leaderSetMemo, memo.key == key { return memo.set }
+        let set = Set(assistantLeaders(in: scope))
+        leaderSetMemo = (key, set)
+        #if DEBUG
+        leaderSetBuildsForTests &+= 1
+        #endif
+        return set
+    }
+    #if DEBUG
+    /// How many times `leaderSet(in:)` built its set (tests).
+    @ObservationIgnored private(set) var leaderSetBuildsForTests = 0
+    #endif
+
+    /// The conversation's own `assistant` flag: the live session's, then the configured conversation's, then whether
+    /// it is the main conversation or a direction.
+    private func foldAssistantFlag(_ key: SessionKey, main: String?, leaders: Set<String>, in model: AppModel) -> Bool {
+        if let live = model.session(key)?.assistant { return live }
+        if let configured = configuredConversationAssistant[key.sessionID] { return configured }
+        return (main.map { !$0.isEmpty && key.sessionID == $0 } ?? false) || leaders.contains(key.sessionID)
     }
 
     func assistantLeaders(in scope: String) -> [String] {
@@ -944,12 +998,12 @@ final class AssistantDomainStore {
                                      assistant: assistantConfig?.backgroundFolded)
     }
 
+    /// Called from `ChatView.body` (`hubTimelinePolicy`) on every frame: dictionary and set lookups only, no scan of the
+    /// configured conversations and no new leader set unless the leaders changed.
     func isBackgroundFoldConversation(_ key: SessionKey, in model: AppModel) -> Bool {
-        let configured = assistantConfig?.conversations.first(where: { $0.sessionID == key.sessionID })?.assistant
         let mainID = model.assistantMain?.sessionID
-        let leaders = Set(assistantLeaders(in: model.conversationOrderScope))
-        let isFoldConversation = (mainID.map { !$0.isEmpty && key.sessionID == $0 } ?? false) || leaders.contains(key.sessionID)
-        let assistant = model.session(key)?.assistant ?? configured ?? isFoldConversation
+        let leaders = leaderSet(in: model.conversationOrderScope)
+        let assistant = foldAssistantFlag(key, main: mainID, leaders: leaders, in: model)
         return ChatLines.foldsBackground(assistant: assistant, conversation: key.sessionID,
                                          main: mainID, on: true, leaders: leaders)
     }
@@ -969,7 +1023,7 @@ final class AssistantDomainStore {
 
     func timelineFoldPolicy(for key: SessionKey, in model: AppModel) -> UIPlacementTimelinePolicy? {
         guard isBackgroundFoldConversation(key, in: model) else { return nil }
-        if key.sessionID == model.assistantMain?.sessionID, assistantConfig?.mainBackgroundToNotifications == true {
+        if key.sessionID == model.assistantMain?.sessionID, mainBackgroundToNotifications {
             return nil
         }
         guard let target = model.link(key.group) ?? model.hub else { return nil }
@@ -982,11 +1036,9 @@ final class AssistantDomainStore {
     }
 
     func requestsBackgroundFolds(_ key: SessionKey, in model: AppModel) -> Bool {
-        let configured = assistantConfig?.conversations.first(where: { $0.sessionID == key.sessionID })?.assistant
         let mainID = model.assistantMain?.sessionID
-        let leaders = Set(assistantLeaders(in: model.conversationOrderScope))
-        let isFoldConversation = (mainID.map { !$0.isEmpty && key.sessionID == $0 } ?? false) || leaders.contains(key.sessionID)
-        let assistant = model.session(key)?.assistant ?? configured ?? isFoldConversation
+        let leaders = leaderSet(in: model.conversationOrderScope)
+        let assistant = foldAssistantFlag(key, main: mainID, leaders: leaders, in: model)
         return ChatLines.foldsBackground(assistant: assistant, conversation: key.sessionID,
                                          main: mainID, on: backgroundFolded(for: key.group, in: model), leaders: leaders)
     }

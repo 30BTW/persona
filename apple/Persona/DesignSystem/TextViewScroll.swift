@@ -57,25 +57,53 @@ enum TextViewScroll {
         scheduleSettling(view, revealCaret: revealCaret)
     }
 
+    /// What a queued settle compares when it runs: the view as the newest request in the turn left it.
+    private struct Queued {
+        var revealCaret: Bool
+        var exceedsMaxLines: Bool
+        var offset: CGPoint
+        var selection: NSRange
+        /// The text's length in UTF-16 units, read from the text storage: copying `text` itself on every keystroke
+        /// (twice, to compare) cost time in proportion to the draft.
+        var length: Int
+        var focused: Bool
+    }
+
+    /// Text views with a settle already queued for the next main-queue turn. One keystroke can ask several times (the
+    /// edit, the field's update and its layout); the later requests in the same turn only update what the queued one
+    /// compares instead of queueing another forced layout and caret scroll each.
+    @MainActor private static var queued: [ObjectIdentifier: Queued] = [:]
+
+    /// Whether the text view with this identifier has a settle queued (tests).
+    @MainActor static func isQueued(_ id: ObjectIdentifier) -> Bool { queued[id] != nil }
+
     /// A later manual scroll or selection change wins over already queued edit work.
     @MainActor static func scheduleSettling(_ view: UITextView, revealCaret: Bool = false, exceedsMaxLines: Bool = false) {
         guard needsSettling(view, exceedsMaxLines: exceedsMaxLines) else { return }
-        let offset = view.contentOffset
-        let selection = view.selectedRange
-        let text = view.text
-        let focused = view.isFirstResponder
+        let id = ObjectIdentifier(view)
+        let wasQueued = queued[id] != nil
+        queued[id] = Queued(revealCaret: revealCaret || queued[id]?.revealCaret == true,
+                            exceedsMaxLines: exceedsMaxLines,
+                            offset: view.contentOffset,
+                            selection: view.selectedRange,
+                            length: view.textStorage.length,
+                            focused: view.isFirstResponder)
+        guard !wasQueued else { return }
         DispatchQueue.main.async { [weak view] in
-            guard let view, view.isFirstResponder == focused,
+            // Taken first, whatever happens next: a view gone meanwhile must not leave its identifier marked as queued.
+            guard let request = queued.removeValue(forKey: id), let view, view.isFirstResponder == request.focused,
                   !view.isTracking, !view.isDragging, !view.isDecelerating else { return }
+            let exceedsMaxLines = request.exceedsMaxLines
             guard needsSettling(view, exceedsMaxLines: exceedsMaxLines) else { return }
-            let followsEdit = revealCaret && view.contentOffset == offset && view.selectedRange == selection && view.text == text
+            let followsEdit = request.revealCaret && view.contentOffset == request.offset
+                && view.selectedRange == request.selection && view.textStorage.length == request.length
             // Avoid forcing synchronous layout while IME marked text is active on a non-overflowing draft;
             // UIKit tracks the active composition caret natively.
             let shouldRevealCaret = followsEdit && (exceedsMaxLines || view.markedTextRange == nil)
             if shouldRevealCaret { view.layoutIfNeeded() }
             settle(view)
-            if shouldRevealCaret, selection.location != NSNotFound {
-                view.scrollRangeToVisible(selection)
+            if shouldRevealCaret, request.selection.location != NSNotFound {
+                view.scrollRangeToVisible(request.selection)
             }
         }
     }

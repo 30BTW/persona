@@ -1,4 +1,5 @@
 import BeautifulUI
+import os
 import PersonaKit
 import PersonaWire
 import SwiftUI
@@ -273,35 +274,79 @@ private nonisolated struct WorkCardEdges: Shape {
 /// with the terminal at the end. Tap to list every step right here (tools, thoughts, notices, earlier replies); tap
 /// the same line again to fold.
 nonisolated struct WorkSummary: Equatable {
+    /// What the words are made from: the counts, the style and whether the line is minimal.
+    nonisolated struct Tally: Hashable, Sendable {
+        var calls = 0, thoughts = 0, notices = 0, texts = 0
+        var minimal = false
+        var beautiful = false
+    }
+
+    let tally: Tally
     let full: [String]
     let short: [String]
-    let steps: Int
+    var steps: Int { tally.calls + tally.thoughts + tally.notices + tally.texts }
+
+    /// The words for each tally made so far. `ChatView` makes a `WorkLine` for every work line it evaluates, many times
+    /// a second while the chat scrolls, and localizing these words each time took about 270 ms of the main thread in a
+    /// scroll on an iPhone. A chat has only a few distinct tallies, and the interface language does not change while
+    /// the app runs.
+    private static let words = OSAllocatedUnfairLock(initialState: [Tally: (full: [String], short: [String])]())
+    /// Past this many tallies the cache starts over, so a long session cannot grow it without bound.
+    static let wordsLimit = 512
 
     init(_ items: [WorkItem], minimal: Bool = false) {
-        var calls = 0, thoughts = 0, notices = 0, texts = 0
+        var tally = Tally()
         for item in items {
             switch item {
-            case .step(.call): calls += 1
+            case .step(.call): tally.calls += 1
             case .step(.planResult): break
             case .step(.folded(let f)): // work the page left out counts as what it stands for
-                calls += f.fold?.tools ?? 0
-                thoughts += f.fold?.thoughts ?? 0
+                tally.calls += f.fold?.tools ?? 0
+                tally.thoughts += f.fold?.thoughts ?? 0
             case .step(.thought(let thought)):
                 if thought.kind == .notice {
-                    if thought.wake == true { calls += 1 } else { notices += 1 }
-                } else { thoughts += 1 }
-            case .text: texts += 1
+                    if thought.wake == true { tally.calls += 1 } else { tally.notices += 1 }
+                } else { tally.thoughts += 1 }
+            case .text: tally.texts += 1
             }
         }
-        steps = calls + thoughts + notices + texts
-        if minimal {
+        tally.minimal = minimal
+        tally.beautiful = !minimal && StyleSpec.current.components == .beautiful
+        self.init(tally: tally)
+    }
+
+    init(tally: Tally) {
+        self.tally = tally
+        if tally.minimal {
             full = []
             short = []
             return
         }
+        if let cached = Self.words.withLock({ $0[tally] }) {
+            full = cached.full
+            short = cached.short
+            return
+        }
+        let made = Self.makeWords(tally)
+        Self.words.withLock { cache in
+            if cache.count >= Self.wordsLimit { cache.removeAll(keepingCapacity: true) }
+            cache[tally] = made
+        }
+        full = made.full
+        short = made.short
+    }
+
+    /// Equal tallies make equal words, so comparing the tallies is enough.
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.tally == rhs.tally }
+
+    /// Whether the words for `tally` are cached (tests).
+    static func hasCachedWords(for tally: Tally) -> Bool { words.withLock { $0[tally] != nil } }
+
+    private static func makeWords(_ tally: Tally) -> (full: [String], short: [String]) {
+        let calls = tally.calls, thoughts = tally.thoughts, notices = tally.notices, texts = tally.texts
         var full: [String] = []
         var short: [String] = []
-        if StyleSpec.current.components == .beautiful {
+        if tally.beautiful {
             // BeautifulUI's header words: "5 tool calls, 2 messages".
             if calls > 0 { full.append(String(localized: "\(calls) tool calls")); short.append(String(localized: "\(calls) tool calls")) }
             if thoughts > 0 { full.append(String(localized: "\(thoughts) thoughts")) }
@@ -315,8 +360,7 @@ nonisolated struct WorkSummary: Equatable {
             if full.isEmpty && notices > 0 { full.append(String(localized: "Background \(notices) [Chat View 999fb8]")) }
             if short.isEmpty && notices > 0 { short.append(String(localized: "Background \(notices) [Chat View 999fb8]")) }
         }
-        self.full = full
-        self.short = short
+        return (full, short)
     }
 }
 

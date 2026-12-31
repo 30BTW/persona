@@ -1294,7 +1294,7 @@ extension ChatView {
         var composer = Composer(key: key, status: status, placeholder: style == .assistant ? String(localized: "Ask \(model.assistantShownName)…") : String(localized: "Message \(session?.agentLabel ?? "Claude") [Chat View c6f021]"),
                                 covered: link != nil, assistantChrome: style == .assistant && viewing == nil, itemManager: itemManager,
                                 onCleared: { switchTo($0) }, onOpenSession: { switchTo($0) }, onFocus: { focused in
-                                    composerTyping = focused
+                                    if composerFocus.typing != focused { composerFocus.typing = focused }
                                     #if os(iOS)
                                     if !focused { settleCompactFloatingIfIdle() }
                                     #endif

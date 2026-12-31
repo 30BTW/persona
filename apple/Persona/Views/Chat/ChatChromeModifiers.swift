@@ -710,6 +710,13 @@ struct ChatWorkflowBarSlot: View {
 }
 
 
+/// Whether the chat's composer has the keyboard (`ChatView.composerTyping`). Set when the field's focus changes, read only
+/// by the views that change with it, so focusing the field does not evaluate the whole chat page again.
+@Observable
+final class ComposerTypingFocus {
+    var typing = false
+}
+
 /// How far the Agents header is folded (0 = open, maxCollapse = just the slim bar). Written on every scroll frame
 /// (`fold(to:animation:)`), read only by `ChromeHeader`, so following the finger redraws the header and nothing else.
 @Observable

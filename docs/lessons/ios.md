@@ -4065,3 +4065,14 @@ disallowed") that Swift cannot catch, and the app exits. `PhoneToolsTests.medica
   launch on iOS 18 in `dyld4::prepare` (`DYLD 4 Symbol missing`, #50041). Resolve the real `NSString` constants from
   `HealthKit.framework` at runtime with `dlsym` (`HealthKitMedicationStore.formSymbols` / `healthKitStringConstant`), and
   keep direct references out (`scripts/test/test_apple_compiler_traps.py`).
+
+## Work the chat repeated on the main thread while scrolling, switching and typing (2026-12-31, #51157)
+
+- Sentry writes each finished transaction, and its profile, to disk on the thread that finishes it. `SDKOperations.Live` finished
+  `chat.scroll` and `chat.switch` on the main thread, so every scroll that came to rest did file I/O there (`SentryFileIOTracker`
+  frames in the scroll's own profile). Finish transactions on a utility queue, as `app.data` already was.
+- An environment value is compared on every update of every view that reads it. A dictionary of structs with arrays compares
+  all of them; give such a value a revision and compare that (`ReplyUsageMap`).
+- Each Persona conversation is a new `ChatView` (`.id(visit)`), so per-page caches in `@State` start empty on every switch.
+  Projected lines that should survive a switch live outside the page (`ChatLinesSwitchCache`), keyed by everything the page's
+  own cache compares plus the store's identity.

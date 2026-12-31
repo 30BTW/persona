@@ -50,24 +50,34 @@ nonisolated enum ReportFold {
 
     /// Oldest first.
     private var ids: [String]
+    /// `ids` for lookups, kept with it by its only writers (`set`, `closeAll`): every folded report row asks while the
+    /// chat scrolls, and the list holds up to `kept` ids.
+    @ObservationIgnored private var lookup: Set<String>
     @ObservationIgnored private let persist: Bool
 
     init(persist: Bool = true) {
         self.persist = persist
-        ids = persist ? StateCache.load(Self.name, as: [String].self) ?? [] : []
+        let saved = persist ? StateCache.load(Self.name, as: [String].self) ?? [] : []
+        lookup = Set(saved)
+        ids = saved
     }
 
-    func isOpen(_ id: String) -> Bool { ids.contains(id) }
+    func isOpen(_ id: String) -> Bool {
+        _ = ids // observed through `ids`, looked up in the set
+        return lookup.contains(id)
+    }
 
     func set(_ id: String, _ open: Bool) {
         ids.removeAll { $0 == id }
         if open { ids.append(id) }
         if ids.count > Self.kept { ids.removeFirst(ids.count - Self.kept) }
+        lookup = Set(ids)
         if persist { StateCache.save(Self.name, ids) }
     }
 
     func closeAll() {
         ids = []
+        lookup = []
         if persist { StateCache.save(Self.name, ids) }
     }
 }

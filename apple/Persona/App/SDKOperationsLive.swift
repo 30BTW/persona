@@ -261,8 +261,19 @@ extension SDKOperations {
             data["status"] = cancelled ? "cancelled" : "ok"
             for (k, v) in SDKOperations.frameStats(op.intervals) { data[k] = v }
             if op.name == "composer.input" { for (k, v) in SDKOperations.keyStats(op.keys) { data[k] = v } }
-            for (k, v) in SDKOperations.sanitized(op.name, data) { op.tx.setData(value: v, key: k) }
-            op.tx.finish(status: cancelled ? .cancelled : .ok)
+            // Sentry writes each finished transaction (and its profile) to disk before sending it, on the thread that
+            // finishes it: finished here, that write ran on the main thread as every scroll came to rest and every switch
+            // drew its rows (`SentryFileIOTracker` frames in the chat.scroll profile). Ended on a utility queue as `send(_:)`
+            // ends `app.data`, at the time it ended here.
+            nonisolated(unsafe) let fields = SDKOperations.sanitized(op.name, data)
+            nonisolated(unsafe) let tx = op.tx
+            let end = Date()
+            let ok = !cancelled
+            DispatchQueue.global(qos: .utility).async {
+                for (k, v) in fields { tx.setData(value: v, key: k) }
+                tx.timestamp = end
+                tx.finish(status: ok ? .ok : .cancelled)
+            }
             frames(on: switching != nil || scrolling != nil)
         }
 
