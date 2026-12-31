@@ -176,19 +176,19 @@ type ControlBatch struct {
 
 // ControlBatch step kinds and limits. The limits are static and enforced by ControlBatch.Validate.
 const (
-	ControlBatchKindFind    = "find"
-	ControlBatchKindAct     = "act"
-	ControlBatchKindWait    = "wait"
-	ControlBatchKindAssert  = "assert"
-	ControlBatchKindRecover = "recover"
+	ControlBatchKindFind    ControlBatchStepKind = "find"
+	ControlBatchKindAct     ControlBatchStepKind = "act"
+	ControlBatchKindWait    ControlBatchStepKind = "wait"
+	ControlBatchKindAssert  ControlBatchStepKind = "assert"
+	ControlBatchKindRecover ControlBatchStepKind = "recover"
 
 	ControlBatchMaxSteps          = 32
 	ControlBatchMaxStepTimeoutMS  = 60000
 	ControlBatchMaxTotalTimeoutMS = 120000
 
-	ControlBatchStatusOK      = "ok"
-	ControlBatchStatusFailed  = "failed"
-	ControlBatchStatusSkipped = "skipped"
+	ControlBatchStatusOK      ControlBatchStepStatus = "ok"
+	ControlBatchStatusFailed  ControlBatchStepStatus = "failed"
+	ControlBatchStatusSkipped ControlBatchStepStatus = "skipped"
 )
 
 // ControlBatchStepID is a non-secret stable step label (wire "id").
@@ -197,21 +197,30 @@ type ControlBatchStepID string
 // ControlBatchTraceID identifies the source trace a candidate batch was distilled from.
 type ControlBatchTraceID string
 
+// ControlBatchStepKind is the closed set of typed batch step kinds (wire "kind").
+type ControlBatchStepKind string
+
+// ControlBatchStepStatus is the closed set of deterministic per-step receipt statuses (wire "status").
+type ControlBatchStepStatus string
+
+// ControlBatchElementRole is the accessibility element role a batch target lookup filters on (wire "role").
+type ControlBatchElementRole string
+
 // ControlBatchStep is one typed step. Kind selects the allowed fields; unknown kinds and mismatched fields are
 // rejected fail-closed by Validate.
 type ControlBatchStep struct {
 	// Kind: find | act | wait | assert | recover.
-	Kind string `json:"kind"`
+	Kind ControlBatchStepKind `json:"kind"`
 	// ID is an optional stable, non-secret step label echoed in the receipt and usable as a find binding.
 	ID ControlBatchStepID `json:"id,omitempty"`
 	// TimeoutMS bounds this step. 0 uses the remaining batch budget; wait and recover require > 0.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 	// Target lookup fields (find, and the element a wait/assert step refers to). Ref may be "$<find-step-id>" to use
 	// a ref bound by an earlier find step.
-	Ref   string `json:"ref,omitempty"`
-	Query string `json:"query,omitempty"`
-	Role  string `json:"role,omitempty"`
-	Title string `json:"title,omitempty"`
+	Ref   string                  `json:"ref,omitempty"`
+	Query string                  `json:"query,omitempty"`
+	Role  ControlBatchElementRole `json:"role,omitempty"`
+	Title string                  `json:"title,omitempty"`
 	// Action is the bounded primitive for an act step (click, double_click, right_click, fill, press, scroll, focus).
 	Action *PersonaControlAction `json:"action,omitempty"`
 	// Condition is the wait condition: element_exists | element_enabled | element_focused | tree_revision_changed.
@@ -229,17 +238,17 @@ type ControlBatchStep struct {
 // ControlBatchStepReceipt is the deterministic receipt for one batch step. ElapsedMS is measured by the node;
 // TreeRevision and LeaseEpoch are the last authoritative values observed when the step finished.
 type ControlBatchStepReceipt struct {
-	Index        int                `json:"index"`
-	ID           ControlBatchStepID `json:"id,omitempty"`
-	Kind         string             `json:"kind"`
-	Status       string             `json:"status"`
-	Code         string             `json:"code,omitempty"`
-	Reason       string             `json:"reason,omitempty"`
-	ElapsedMS    int64              `json:"elapsed_ms"`
-	TreeRevision int64              `json:"tree_revision,omitempty"`
-	LeaseEpoch   int64              `json:"lease_epoch,omitempty"`
-	ResolvedRef  string             `json:"resolved_ref,omitempty"`
-	RecoverUsed  bool               `json:"recover_used,omitempty"`
+	Index        int                    `json:"index"`
+	ID           ControlBatchStepID     `json:"id,omitempty"`
+	Kind         ControlBatchStepKind   `json:"kind"`
+	Status       ControlBatchStepStatus `json:"status"`
+	Code         string                 `json:"code,omitempty"`
+	Reason       string                 `json:"reason,omitempty"`
+	ElapsedMS    int64                  `json:"elapsed_ms"`
+	TreeRevision int64                  `json:"tree_revision,omitempty"`
+	LeaseEpoch   int64                  `json:"lease_epoch,omitempty"`
+	ResolvedRef  string                 `json:"resolved_ref,omitempty"`
+	RecoverUsed  bool                   `json:"recover_used,omitempty"`
 }
 
 // ControlBatchReceipt is the structured result of one ControlBatch execution: per-step receipts plus the terminal
@@ -487,7 +496,7 @@ func validateControlBatchStep(step ControlBatchStep, index int, fallback bool) e
 
 func controlBatchHasTarget(step ControlBatchStep) bool {
 	return strings.TrimSpace(step.Ref) != "" || strings.TrimSpace(step.Query) != "" ||
-		strings.TrimSpace(step.Role) != "" || strings.TrimSpace(step.Title) != ""
+		strings.TrimSpace(string(step.Role)) != "" || strings.TrimSpace(step.Title) != ""
 }
 
 func validateControlBatchAction(a *PersonaControlAction) error {
@@ -565,7 +574,7 @@ func validateControlBatchCandidateStep(step ControlBatchStep, index int) error {
 			}
 		}
 	}
-	for _, field := range []string{string(step.ID), step.Query, step.Role, step.Title, step.Expected} {
+	for _, field := range []string{string(step.ID), step.Query, string(step.Role), step.Title, step.Expected} {
 		if containsCredentialLike(field) {
 			return fmt.Errorf("step %d: candidate contains credential-like text", index)
 		}

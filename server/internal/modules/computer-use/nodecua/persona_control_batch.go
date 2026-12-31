@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -50,6 +51,16 @@ func (st *batchExecState) remainingTimeout(stepTimeoutMS int) time.Duration {
 		}
 	}
 	return remaining
+}
+
+// batchCallTimedOut reports whether a helper call failed because this step's deadline fired. The connection read
+// deadline can wake the caller before the context timer records ctx.Err(), so a transport timeout error counts too.
+func batchCallTimedOut(ctx context.Context, err error) bool {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // executeBatch validates and runs one typed ControlBatch, returning a PersonaControlResult carrying the structured
@@ -147,7 +158,16 @@ func (s *controlService) executeBatch(ctx context.Context, req proto.PersonaCont
 				continue
 			}
 			stepStart := time.Now()
-			out := s.executeBatchStep(ctx, state, *step.Fallback)
+			// The recover step's own timeout_ms bounds its fallback execution. Copy the fallback so the bound is
+			// applied to this execution only: an explicit shorter fallback timeout wins, otherwise the recover
+			// timeout is used; executeBatchStep still clamps both against the remaining batch budget.
+			fallback := *step.Fallback
+			if step.TimeoutMS > 0 {
+				if fallback.TimeoutMS <= 0 || fallback.TimeoutMS > step.TimeoutMS {
+					fallback.TimeoutMS = step.TimeoutMS
+				}
+			}
+			out := s.executeBatchStep(ctx, state, fallback)
 			status := proto.ControlBatchStatusOK
 			if !out.ok {
 				status = proto.ControlBatchStatusFailed
@@ -340,7 +360,7 @@ func (s *controlService) executeBatchStep(ctx context.Context, state *batchExecS
 	case proto.ControlBatchKindAssert:
 		return s.batchAssert(stepCtx, state, step)
 	default:
-		return batchStepOutcome{code: controlCodeInvalidRequest, reason: "unknown step kind " + step.Kind}
+		return batchStepOutcome{code: controlCodeInvalidRequest, reason: "unknown step kind " + string(step.Kind)}
 	}
 }
 func (s *controlService) batchReadTree(ctx context.Context, state *batchExecState) (*proto.PersonaControlTree, string, string) {
@@ -351,7 +371,7 @@ func (s *controlService) batchReadTree(ctx context.Context, state *batchExecStat
 	req.Batch = nil
 	resp, _, err := s.callHelper(ctx, req)
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if batchCallTimedOut(ctx, err) {
 			return nil, controlCodeTimeout, "step timed out reading the semantic tree"
 		}
 		return nil, controlCodeUnavailable, err.Error()
@@ -434,7 +454,7 @@ func (s *controlService) batchAct(ctx context.Context, state *batchExecState, st
 		if !hold {
 			s.arbiter.EndAction(state.req.LeaseEpoch, act.Modifiers, buttonsFor(act))
 		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if batchCallTimedOut(ctx, err) {
 			return batchStepOutcome{code: controlCodeTimeout, reason: "step timed out"}
 		}
 		return batchStepOutcome{code: controlCodeUnavailable, reason: err.Error()}
@@ -584,7 +604,7 @@ func controlBatchResolveTarget(step proto.ControlBatchStep, tree *proto.PersonaC
 		return "", nil, "element_not_found", "no semantic tree"
 	}
 	query := strings.ToLower(strings.TrimSpace(step.Query))
-	role := strings.ToLower(strings.TrimSpace(step.Role))
+	role := strings.ToLower(strings.TrimSpace(string(step.Role)))
 	title := strings.ToLower(strings.TrimSpace(step.Title))
 	if query == "" && role == "" && title == "" {
 		return "", nil, controlCodeInvalidRequest, "target lookup requires ref, query, role or title"

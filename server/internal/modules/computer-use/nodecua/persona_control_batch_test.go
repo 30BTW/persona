@@ -8,19 +8,22 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // batchFakeHelper is a configurable control helper over net.Pipe: it serves a semantic tree and can refuse selected
-// tree or act calls by stable code.
+// tree or act calls by stable code. blockActRemaining counts act calls that hang until the client closes the
+// connection (the node's step deadline), modeling an unresponsive helper.
 type batchFakeHelper struct {
-	mu       sync.Mutex
-	seen     []proto.PersonaControlRequest
-	tree     *proto.PersonaControlTree
-	treeCode string
-	actCodes []string
-	actCalls int
+	mu                sync.Mutex
+	seen              []proto.PersonaControlRequest
+	tree              *proto.PersonaControlTree
+	treeCode          string
+	actCodes          []string
+	actCalls          int
+	blockActRemaining int
 }
 
 func (h *batchFakeHelper) serve(conn net.Conn) {
@@ -56,6 +59,23 @@ func (h *batchFakeHelper) serve(conn net.Conn) {
 			if len(h.actCodes) > 0 {
 				code = h.actCodes[0]
 				h.actCodes = h.actCodes[1:]
+			}
+			if code == "" && h.blockActRemaining > 0 {
+				h.blockActRemaining--
+				h.mu.Unlock()
+				// Hold the response until the node deadline closes the connection; the watcher read detects that
+				// close without consuming another request (the scanner is blocked on the same pipe read).
+				closed := make(chan struct{})
+				go func() {
+					buf := make([]byte, 1)
+					_, _ = conn.Read(buf)
+					close(closed)
+				}()
+				select {
+				case <-closed:
+				case <-time.After(30 * time.Second):
+				}
+				return
 			}
 			if code != "" {
 				result.OK = false
@@ -134,7 +154,10 @@ func TestControlBatchTypedStepsAndReceipt(t *testing.T) {
 	if !r.OK || r.Halted || r.Executed != 4 || len(r.Steps) != 5 {
 		t.Fatalf("receipt = %+v", r)
 	}
-	wantStatus := []string{"ok", "ok", "ok", "ok", "skipped"}
+	wantStatus := []proto.ControlBatchStepStatus{
+		proto.ControlBatchStatusOK, proto.ControlBatchStatusOK, proto.ControlBatchStatusOK,
+		proto.ControlBatchStatusOK, proto.ControlBatchStatusSkipped,
+	}
 	for i, step := range r.Steps {
 		if step.Index != i || step.Status != wantStatus[i] {
 			t.Fatalf("step %d = %+v, want status %s", i, step, wantStatus[i])
@@ -189,6 +212,78 @@ func TestControlBatchRecoverRunsOnceOnFailure(t *testing.T) {
 	}
 	if res.Batch.Steps[1].Status != "ok" || !res.Batch.Steps[1].RecoverUsed {
 		t.Fatalf("recover step = %+v", res.Batch.Steps[1])
+	}
+}
+
+func TestControlBatchRecoverTimeoutBoundsFallback(t *testing.T) {
+	// The batch budget is deliberately large: a fallback that omits its own timeout must be cut off by the recover
+	// step's timeout_ms, not allowed to consume the whole remaining batch budget.
+	cases := []struct {
+		name              string
+		recoverTimeoutMS  int
+		fallbackTimeoutMS int
+		wantUpperMS       int64
+	}{
+		{name: "recover timeout caps an unset fallback timeout", recoverTimeoutMS: 300, fallbackTimeoutMS: 0, wantUpperMS: 2500},
+		{name: "explicit shorter fallback timeout wins", recoverTimeoutMS: 1000, fallbackTimeoutMS: 150, wantUpperMS: 1500},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &batchFakeHelper{
+				tree:              batchTestTree(),
+				actCodes:          []string{"element_unavailable"},
+				blockActRemaining: 1,
+			}
+			svc := newBatchTestService(t, h)
+			openBatchLease(t, svc, "TextEdit", 1)
+
+			fallback := proto.ControlBatchStep{
+				Kind:   proto.ControlBatchKindAct,
+				Action: &proto.PersonaControlAction{Op: "press", Key: "escape"},
+			}
+			if tc.fallbackTimeoutMS > 0 {
+				fallback.TimeoutMS = tc.fallbackTimeoutMS
+			}
+			batch := proto.ControlBatch{
+				ApprovalRevision: 1, LeaseEpoch: 1, TreeRevision: 7, TotalTimeoutMS: 10000,
+				Steps: []proto.ControlBatchStep{
+					{Kind: proto.ControlBatchKindAct, Action: &proto.PersonaControlAction{Op: "click", Ref: "e:1"}},
+					{Kind: proto.ControlBatchKindRecover, TimeoutMS: tc.recoverTimeoutMS, Fallback: &fallback},
+				},
+			}
+			start := time.Now()
+			res, err := svc.Control(context.Background(), proto.PersonaControlRequest{
+				Op: "batch", Session: "s", App: "TextEdit", Batch: &batch,
+			})
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("transport error: %v", err)
+			}
+			if res == nil || res.OK || res.Code != controlCodeTimeout || res.Batch == nil || !res.Batch.Halted {
+				t.Fatalf("batch = %+v, want halted %s", res, controlCodeTimeout)
+			}
+			if len(res.Batch.Steps) != 2 {
+				t.Fatalf("receipt = %+v", res.Batch)
+			}
+			failed := res.Batch.Steps[0]
+			recover := res.Batch.Steps[1]
+			if failed.Status != proto.ControlBatchStatusFailed || failed.Code != "element_unavailable" {
+				t.Fatalf("trigger step = %+v", failed)
+			}
+			if recover.Kind != proto.ControlBatchKindRecover ||
+				recover.Status != proto.ControlBatchStatusFailed ||
+				recover.Code != controlCodeTimeout || !recover.RecoverUsed {
+				t.Fatalf("recover receipt = %+v, want failed timeout with recover_used", recover)
+			}
+			if recover.ElapsedMS <= 0 || recover.ElapsedMS > tc.wantUpperMS {
+				t.Fatalf("recover elapsed %dms exceeds the bound %dms (batch budget 10000ms): %+v",
+					recover.ElapsedMS, tc.wantUpperMS, recover)
+			}
+			if elapsed > time.Duration(tc.wantUpperMS)*time.Millisecond {
+				t.Fatalf("batch elapsed %s exceeds the recover bound %dms; the fallback waited for the batch budget",
+					elapsed, tc.wantUpperMS)
+			}
+		})
 	}
 }
 
