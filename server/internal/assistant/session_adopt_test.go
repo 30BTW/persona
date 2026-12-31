@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -241,5 +243,106 @@ func TestAdoptOldNodeFallbackCanTakeAnUnlinkedManualSession(t *testing.T) {
 	got, ok := s.adoptStartedSession(context.Background(), dev, "claude-code", "/code/app", "id-the-old-node-ignored", known)
 	if !ok || got.SessionID != "manual-1" {
 		t.Fatalf("got %+v ok=%v: the old-node fallback keeps adopting an unlinked same-shaped session", got, ok)
+	}
+}
+
+type allCapsDevices struct{ Devices }
+
+func (allCapsDevices) NodeAnnounced(_, _ string) bool { return true }
+
+// First-time visitor conversations on Kiro and OpenCode call origins().Begin(rawID) + noteOrigin(rawID)
+// before Service.call invokes KeepStart. Service.call must pass rawID as prebound to knownBefore on
+// DeviceAssistantSend so the start's own fresh origin does not reject it, while non-fresh origins,
+// open-todo sessions, and the owner's main session remain rejected.
+func TestVisitorKnownBeforeFreshOriginForPrefixedConversation(t *testing.T) {
+	ctx := t.Context()
+	for _, rt := range []string{"kiro", "opencode"} {
+		t.Run(rt, func(t *testing.T) {
+			s, f := newTaskServiceOn(t, &memStore{})
+			f.devices = []Device{{ID: "box", Online: true}}
+			f.setSessions("box")
+			f.launcherList = []proto.Launcher{{Name: rt, Agent: rt, Source: rt, Assistant: true, PromptOptional: true}}
+			s.devs = allCapsDevices{Devices: newFleetDevs()}
+
+			var dispatchedID string
+			f.beforeNodeCalls = map[string]func(context.Context, DeviceCall) error{
+				DeviceAssistantSend: func(_ context.Context, c DeviceCall) error {
+					var p map[string]any
+					_ = json.Unmarshal(c.Params, &p)
+					dispatchedID, _ = p["new_session_id"].(string)
+					return nil
+				},
+			}
+
+			// 1. Fresh origin created by this very start must NOT reject first-time Kiro/OpenCode dispatch.
+			rawID := "fresh-" + rt + "-1"
+			s.origins().Begin(rawID)
+			if err := s.noteOrigin(ctx, rawID, origins.New("box", "lark_dm", "oc_1").HeldBy(true, "root")); err != nil {
+				t.Fatal(err)
+			}
+			vctx := requestrole.WithVisitor(ctx, "root")
+			var out map[string]any
+			if err := s.call(vctx, "box", DeviceAssistantSend, map[string]any{"launcher": rt, "new_session_id": rawID, "text": "hello"}, &out); err != nil {
+				t.Fatalf("%s first-time visitor start rejected despite fresh origin: %v", rt, err)
+			}
+			if dispatchedID != rt+"-"+rawID {
+				t.Fatalf("%s dispatched id = %q, want %q", rt, dispatchedID, rt+"-"+rawID)
+			}
+
+			// 1b. Lost-answer retry (Answered(rawID, false) -> Release keeps persisted origin, Fresh becomes false):
+			// same-root retry under the same raw ID MUST still succeed, while another visitor or cross-launcher
+			// reuse of rawID MUST be rejected.
+			s.origins().Answered(rawID, false)
+			s.origins().Release(ctx, rawID)
+			if s.origins().Fresh(rawID) {
+				t.Fatalf("%s origin %q unexpectedly remained Fresh after Answered(false)+Release", rt, rawID)
+			}
+			dispatchedID = ""
+			s.origins().Begin(rawID)
+			t.Cleanup(func() { s.origins().Release(context.Background(), rawID) })
+			if err := s.call(vctx, "box", DeviceAssistantSend, map[string]any{"launcher": rt, "new_session_id": rawID, "text": "retry"}, &out); err != nil {
+				t.Fatalf("%s lost-answer same-root retry rejected after Answered(false)+Release: %v", rt, err)
+			}
+			if dispatchedID != rt+"-"+rawID {
+				t.Fatalf("%s retry dispatched id = %q, want %q", rt, dispatchedID, rt+"-"+rawID)
+			}
+			// Another visitor root MUST NOT reuse rawID.
+			dispatchedID = ""
+			otherCtx := requestrole.WithVisitor(ctx, "other-root")
+			if err := s.call(otherCtx, "box", DeviceAssistantSend, map[string]any{"launcher": rt, "new_session_id": rawID, "text": "hijack"}, &out); err == nil || dispatchedID != "" {
+				t.Fatalf("%s allowed another visitor root to reuse %q (err=%v dispatched=%q)", rt, rawID, err, dispatchedID)
+			}
+			// Same visitor MUST NOT reuse rawID on a direct (non-prefixed) launcher like claude.
+			dispatchedID = ""
+			if err := s.call(vctx, "box", DeviceAssistantSend, map[string]any{"launcher": "claude", "new_session_id": rawID, "text": "switch"}, &out); err == nil || dispatchedID != "" {
+				t.Fatalf("%s allowed claude to reuse raw alias %q (err=%v dispatched=%q)", rt, rawID, err, dispatchedID)
+			}
+
+			// 2. Non-fresh pre-existing origin (already released / historical) MUST still be rejected.
+			dispatchedID = ""
+			staleID := "stale-" + rt + "-1"
+			if err := s.noteOrigin(ctx, staleID, origins.New("box", "user", "")); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.call(vctx, "box", DeviceAssistantSend, map[string]any{"launcher": rt, "new_session_id": staleID, "text": "hello"}, &out); err == nil || dispatchedID != "" {
+				t.Fatalf("%s accepted non-fresh origin id %q (err=%v dispatched=%q)", rt, staleID, err, dispatchedID)
+			}
+
+			// 3. Existing open-todo session id MUST still be rejected even if Fresh were set.
+			dispatchedID = ""
+			todoID := "todo-sess-" + rt
+			todo, err := s.createTodo(ctx, "owner task", "desc", "conv1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.linkTodoAgent(ctx, todo.ID, "box", todoID, "agent", "/code/app", "claude"); err != nil {
+				t.Fatal(err)
+			}
+			s.origins().Begin(todoID)
+			t.Cleanup(func() { s.origins().Release(context.Background(), todoID) })
+			if err := s.call(vctx, "box", DeviceAssistantSend, map[string]any{"launcher": rt, "new_session_id": todoID, "text": "hello"}, &out); err == nil || dispatchedID != "" {
+				t.Fatalf("%s accepted open-todo session id %q (err=%v dispatched=%q)", rt, todoID, err, dispatchedID)
+			}
+		})
 	}
 }

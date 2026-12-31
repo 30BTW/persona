@@ -371,6 +371,15 @@ func (f *FailingSettings) PutSetting(ctx context.Context, key string, v any) err
 	return f.DB.PutSetting(ctx, key, v)
 }
 
+func (f *FailingSettings) PutSettings(ctx context.Context, values map[string]any) error {
+	for key := range values {
+		if slices.Contains(f.Unwritable, key) {
+			return errors.New("the database cannot write " + key)
+		}
+	}
+	return f.DB.PutSettings(ctx, values)
+}
+
 // VisitorLiveState is the connectors' live state of the owner's own life: an unread Lark chat that names them, a meeting
 // in their calendar soon after at.
 func VisitorLiveState(at time.Time) connectorwire.SnapshotData {

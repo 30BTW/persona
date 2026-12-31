@@ -321,6 +321,17 @@ func (s *toggled) PutSetting(ctx context.Context, key string, v any) error {
 	return s.DB.PutSetting(ctx, key, v)
 }
 
+func (s *toggled) PutSettings(ctx context.Context, values map[string]any) error {
+	if s.unsaved.Load() {
+		for key := range values {
+			if slices.Contains(s.keys, key) {
+				return fmt.Errorf("the database cannot write %s", key)
+			}
+		}
+	}
+	return s.DB.PutSettings(ctx, values)
+}
+
 // outage is a toggled database whose custody records cannot be written either.
 type outage struct{ *toggled }
 

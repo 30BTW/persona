@@ -68,3 +68,14 @@ func methodNames(t reflect.Type) []string {
 	}
 	return out
 }
+
+func TestFailingSettingsPutSettingsRejectsWholeBatch(t *testing.T) {
+	f := &platformtest.FailingSettings{Unwritable: []string{"assistant.larkx_dm_visitor_starts"}}
+	err := f.PutSettings(t.Context(), map[string]any{
+		"assistant.larkx_dm_visitor_starts": map[string]string{"s1": "root"},
+		"assistant.larkx_dm_owner_starts":   map[string]any{"next": 1},
+	})
+	if err == nil {
+		t.Fatal("FailingSettings.PutSettings bypassed Unwritable key")
+	}
+}

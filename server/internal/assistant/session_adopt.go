@@ -45,15 +45,21 @@ func (s *Service) knownTodoSessionIDs(ctx context.Context, machine string) (map[
 }
 
 // knownBefore supplies the manager's snapshots to both visitor attestation and answer checks.
-func (s *Service) knownBefore(ctx context.Context, machine, prebound string) (func(string) (bool, error), error) {
+func (s *Service) knownBefore(ctx context.Context, machine, prebound, visitorRoot string) (func(string) (bool, error), error) {
 	m, at, cfg := s.canonical(machine), time.Now(), s.settings(ctx)
 	todos, read := s.knownTodoSessionIDs(ctx, m)
 	opened, noted := s.origins().All(context.Background())
 	return larkxComponent(s).KnownBefore(todos, read, noted, func() ([]proto.Session, bool, bool) {
 		return nodeSessionsSnapshot(s, m, nil, false)
 	}, func(id string) (bool, error) {
-		_, known := opened[id]
-		known = known && !(prebound == id && s.origins().Fresh(id))
+		o, known := opened[id]
+		if known && prebound == id {
+			if s.origins().Fresh(id) {
+				known = false
+			} else if visitorRoot != "" && o.VisitorTree() == visitorRoot && larkxComponent(s).VisitorAllowsRawRetry(ctx, visitorRoot, id) {
+				known = false
+			}
+		}
 		known = known || id == cfg.Main || id == cfg.BackgroundSupervisor || s.isRoom(id)
 		if st := s.custodyStore(); st != nil {
 			r, err := st.Custody(ctx, m, id)

@@ -27,11 +27,14 @@ func piLauncher(p map[string]any) bool {
 func (b *visitorStarts) reservePi(ctx context.Context, h Host, root, id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.load(ctx, h) != nil || b.readOwners(h) != nil || b.book[id] != "" ||
-		time.Since(b.Given[id]) <= givenFor || time.Since(b.Stopped[id]) <= givenFor {
+	if b.load(ctx, h) != nil || b.readOwners(h) != nil {
 		return ErrOwnershipUnavailable
 	}
-	if err := b.keep(ctx, h, root, id); err != nil {
+	now := time.Now()
+	if reserved, _ := b.isReservedLocked(now, id); reserved || b.isNoRetryLocked(id) || b.visitorOwnsIDLocked(id) {
+		return ErrOwnershipUnavailable
+	}
+	if err := b.commitBooksLocked(ctx, h, root, id, now, []string{id}, true, "", ""); err != nil {
 		return refusedAs(ErrOwnershipUnavailable.Code, "a visitor's start is kept as theirs before it is made, and it could not be (%v); nothing was started", err)
 	}
 	return nil
