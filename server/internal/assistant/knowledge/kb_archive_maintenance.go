@@ -69,7 +69,7 @@ func (c *Component) kbArchiveMaintenanceAllowed(r *Rounds, now time.Time) bool {
 			c.host.Logf("INFO kb: archive lane: non-urgent maintenance resumed (normal)")
 		}
 	}
-	if policy.paused {
+	if policy.paused || c.archiveControl.paused() {
 		return false
 	}
 	if policy.interval > 0 && !r.maintenanceAt.IsZero() && now.Sub(r.maintenanceAt) < policy.interval {

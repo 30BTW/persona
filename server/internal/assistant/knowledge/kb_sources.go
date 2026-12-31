@@ -105,17 +105,17 @@ func (c *Component) Connectors(ctx context.Context, e *kb.Engine) []string {
 // they are tagged too.
 func (c *Component) CollectItems(ctx context.Context, e *kb.Engine, more bool) bool {
 	r := &Rounds{tagMore: more}
-	c.collectItems(ctx, e, r, true)
+	c.collectItems(ctx, e, r, true, nil)
 	return r.tagMore
 }
 
-func (c *Component) collectItems(ctx context.Context, e *kb.Engine, r *Rounds, full bool) {
+func (c *Component) collectItems(ctx context.Context, e *kb.Engine, r *Rounds, full bool, yield func() bool) {
 	c.kb.sourceWrites.Lock()
 	defer c.kb.sourceWrites.Unlock()
 	if full {
 		r.items = time.Time{} // until discovery succeeds, even a consumed kick still needs a full round
 	}
-	if !c.Writable(ctx) {
+	if yield != nil && yield() || !c.Writable(ctx) {
 		return
 	}
 	var list assistantwire.Archives
@@ -128,7 +128,15 @@ func (c *Component) collectItems(ctx context.Context, e *kb.Engine, r *Rounds, f
 	if full {
 		r.items = time.Now()
 	}
+	// Only a scheduled pull has a yield check. Finish the current source
+	// before releasing sourceWrites and leave an interrupted full poll due.
 	for _, id := range list.Items {
+		if yield != nil && yield() {
+			if full {
+				r.items = time.Time{}
+			}
+			return
+		}
 		if retry, failed := r.itemFailures[id]; !full && !failed || !retry.ready(time.Now()) {
 			continue
 		}
@@ -155,7 +163,7 @@ func (c *Component) collectItems(ctx context.Context, e *kb.Engine, r *Rounds, f
 		// need the item ingestion lock (its own read-modify-write goes through the store's atomic item writes).
 		e.FillCollectDocTitles(ctx, src, id)
 	}
-	r.tagMore = c.tagItems(ctx, e)
+	r.tagMore = (yield != nil && yield()) || c.tagItems(ctx, e)
 }
 
 // kbTagItems goes on tagging the items a round before left, without reading the connectors again; more as
@@ -163,7 +171,7 @@ func (c *Component) collectItems(ctx context.Context, e *kb.Engine, r *Rounds, f
 func (c *Component) kbTagItems(ctx context.Context, e *kb.Engine, more bool) bool {
 	c.kb.sourceWrites.Lock()
 	defer c.kb.sourceWrites.Unlock()
-	if !c.Writable(ctx) {
+	if c.archiveControl.paused() || !c.Writable(ctx) {
 		return more
 	}
 	return c.tagItems(ctx, e)

@@ -353,6 +353,26 @@ caller's cancellation between files, and honor that cancellation while waiting f
 its read budget with a partial marker instead of continuing after the caller's deadline. One-time open maintenance also runs from the
 archive lane after the engine is published, so a cold open does not hold the first search behind project and index-file housekeeping.
 
+**Temporary archive maintenance pause for operators.** Before a planned service switch, use the manager's
+`/api/v1/kb/archive-maintenance` control ([protocol](../protocol/protocol.md#knowledge-base-api)) to reduce disk work.
+A pause lasts at most one hour and ends on expiry, explicit resume or manager restart. The status distinguishes
+runtime and environment pauses, reports the source, pause start, expiry, remaining seconds and latest operation, and
+warns when the environment policy still prevents a resume. The manager logs pause, resume and expiry events with the
+optional reason. No file or database row stores this override. Both the hub and the manager must support the route.
+Check the returned state and disk activity before switching. An accepted pause lets an admitted write finish and does
+not certify that all disk work has drained.
+
+The manager checks for a pause between archive steps, startup passes, item sources, chat compressions and project
+maintenance steps. Legacy metadata and summary receipt scans use their existing cancellation checkpoints. The
+archive and chat-compression lanes become due on resume, subject to their usual limits. The manager keeps
+archiving connector messages, updating the time zone and sweeping live rooms and audio jobs. Interactive reads,
+writes, search, task scheduling and unrelated lanes never wait for the pause to end.
+
+`PERSONA_KB_ARCHIVE_MAINTENANCE` remains the underlying policy. Empty, `normal`, `on`, `true` and `1` allow
+maintenance. A value of `pause`, `paused`, `off`, `false` or `0` keeps it paused even after the temporary pause ends.
+A positive Go duration such as `15m` limits each lane independently. Paused rounds leave both clocks unchanged.
+Invalid values fall back to normal with an archive-lane warning.
+
 Heavy disk work also coordinates with host tools that load the same disk, such as a scheduled backup of the data directory (#39909).
 Before it touches the disk, it takes the data directory's heavy-disk lock (`<data dir>/.heavy-disk.lock`, or the path in
 `PERSONA_HEAVY_DISK_LOCK`) with `flock(2)` `LOCK_EX | LOCK_NB`. This covers the one-time open maintenance, the archive lane's

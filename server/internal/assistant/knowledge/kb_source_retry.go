@@ -48,7 +48,7 @@ func (s *Component) collectDueItems(ctx context.Context, e *kb.Engine, r *Rounds
 	if r.itemListing.ready(now) {
 		full := s.kbItemsDue(r.items)
 		if full || r.itemFailures.due(now, available) {
-			s.collectItems(ctx, e, r, full)
+			s.collectItems(ctx, e, r, full, s.archiveControl.paused)
 			return
 		}
 	}

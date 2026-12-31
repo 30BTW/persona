@@ -46,6 +46,10 @@ func (m Module) Register(k seam.Kernel) {
 	}
 	m.c.kernel = &k
 	m.c.routes()
+	// Control traffic does not read the archive. Keep it out of the
+	// foreground counters that protect interactive reads and searches.
+	k.Route(seam.NewRoute(assistantwire.RouteKBArchiveMaintenance, m.c.archiveMaintenanceRoute))
+	k.Route(seam.NewRoute(assistantwire.RouteKBArchiveMaintenanceChange, m.c.archiveMaintenanceRoute))
 	m.c.bus(k)
 	k.Loop(seam.NewLoopName("knowledge-archive"), m.c.loop)        // archiving, compressing and keeping it up (kb.go)
 	k.Loop(seam.NewLoopName("knowledge-history"), m.c.historyLoop) // importing chats' older history, off by default

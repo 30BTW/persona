@@ -148,7 +148,8 @@ type Component struct {
 	recordingNowConnections func(context.Context) (map[string]bool, error)
 	broadcastEvent          func(context.Context, any)
 	// heavyDisk is the data directory's heavy-disk lock shared with host tools (kb_heavy_disk.go).
-	heavyDisk kbHeavyDisk
+	heavyDisk      kbHeavyDisk
+	archiveControl archiveControl
 }
 
 // searchContext applies the interactive KB read budget while preserving the caller's cancellation and deadline.
@@ -166,6 +167,7 @@ func New(h Host, o Options) *Component {
 	c.kbPressure.sample = c.readKBResources
 	c.kb.kick = make(chan struct{}, 1)
 	c.kb.wake = make(chan struct{}, 1)
+	c.archiveControl.resume = make(chan struct{}, 1)
 	c.kb.chatCompression.writer = &chatCompressionWriter{builtin: true}
 	c.kbHistoryInit()
 	c.kb.dir, c.kb.keyDir = o.Dir, o.KeyDir

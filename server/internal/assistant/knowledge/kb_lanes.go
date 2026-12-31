@@ -89,6 +89,16 @@ func (k *kbLanes) tick() {
 	}
 }
 
+// A maintenance resume leaves the other lanes on their own schedules. As
+// with tick, a busy lane keeps the request until its current run finishes.
+func (k *kbLanes) resumeArchive() {
+	for _, l := range k.lanes {
+		if l.name == "archive" || l.name == "chat-compression" {
+			l.due = true
+		}
+	}
+}
+
 // busy: some lane is still running (it holds the engine it started with).
 func (k *kbLanes) busy() bool {
 	for _, l := range k.lanes {
@@ -193,7 +203,7 @@ type kbScanMaintenance struct {
 func (c *Component) kbMaintainScans(ctx context.Context, e *kb.Engine, scans *kbScanMaintenance) {
 	policy, _ := parseKBArchiveMaintenance(os.Getenv(kbArchiveMaintenanceEnv)) // archive lane logs invalid settings
 	now := time.Now()
-	if policy.paused || (policy.interval > 0 && now.Sub(scans.last) < policy.interval) {
+	if c.archiveControl.paused() || policy.paused || (policy.interval > 0 && now.Sub(scans.last) < policy.interval) {
 		return
 	}
 	scans.last = now
@@ -201,13 +211,19 @@ func (c *Component) kbMaintainScans(ctx context.Context, e *kb.Engine, scans *kb
 	// cadence, before either pressure gate, while still yielding to backups and snapshots.
 	if scans.summaries.IsZero() || now.Sub(scans.summaries) >= kbScanEvery {
 		c.guarded(ctx, func() {
-			if c.heavyDiskStep(ctx, e, kbSummaryReceipts, false, e.ReconcileProjectSummaries) {
+			scan, done := c.archiveControl.scan(ctx)
+			defer done()
+			if c.heavyDiskStep(scan, e, kbSummaryReceipts, false, e.ReconcileProjectSummaries) && scan.Err() == nil {
 				scans.summaries = now
 			}
 		})
 	}
-	c.guarded(ctx, func() { c.kbCompressionLane(ctx, e, &scans.compression) })
-	c.kbProjectUpkeep(ctx, e, &scans.projects)
+	if !c.archiveControl.paused() {
+		c.guarded(ctx, func() { c.kbCompressionLane(ctx, e, &scans.compression) })
+	}
+	if !c.archiveControl.paused() {
+		c.kbProjectUpkeep(ctx, e, &scans.projects)
+	}
 }
 
 type kbCompressionScans struct {
@@ -249,7 +265,7 @@ func (c *Component) compressChats(ctx context.Context, e *kb.Engine, writer *cha
 	compressor := writer.compressor
 	if writer.builtin {
 		for scans.startupStep < 2 {
-			if ctx.Err() != nil || memorypurge.CheckWork(ctx) != nil {
+			if c.archiveControl.paused() || ctx.Err() != nil || memorypurge.CheckWork(ctx) != nil {
 				return true
 			}
 			if e.SearchActive() || c.kbPolicy(e).yieldIndex {
@@ -273,11 +289,14 @@ func (c *Component) compressChats(ctx context.Context, e *kb.Engine, writer *cha
 		}
 		compressor = e.ModelChatCompressor()
 	}
+	if c.archiveControl.paused() {
+		return true
+	}
 	if compressor == nil {
 		return false
 	}
 	for i, chat := range e.DueForCompression(time.Now()) {
-		if i >= kbCompressMax {
+		if c.archiveControl.paused() || i >= kbCompressMax {
 			return true
 		}
 		if ctx.Err() != nil || !c.chatCompressionEnabled(ctx) {
@@ -307,6 +326,10 @@ type kbProjectScans struct {
 }
 
 func (c *Component) kbProjectUpkeep(ctx context.Context, e *kb.Engine, scans *kbProjectScans) {
+	// Project scans check their context between candidates. A cancelled
+	// refresh leaves its project dirty and an admitted commit finishes.
+	ctx, done := c.archiveControl.scan(ctx)
+	defer done()
 	now := time.Now()
 	if scans.due(now) {
 		// Share the disk lock with compression, but keep independent pressure deadlines.
@@ -318,6 +341,9 @@ func (c *Component) kbProjectUpkeep(ctx context.Context, e *kb.Engine, scans *kb
 		ctx = heavydisk.WithSession(ctx, session)
 		more := false
 		c.guarded(ctx, func() { more = e.RefreshProjects(ctx, kbRefreshProjectsMax) >= kbRefreshProjectsMax })
+		if ctx.Err() != nil {
+			return
+		}
 		// A finished source can close a quiet project, unless an unfinished to-do keeps it open (#9427).
 		c.guarded(ctx, func() {
 			if done := e.FinishProjects(now, c.ProjectBusy(ctx, e)); len(done) > 0 {
@@ -326,14 +352,19 @@ func (c *Component) kbProjectUpkeep(ctx context.Context, e *kb.Engine, scans *kb
 		})
 		scans.ran(now, more)
 	}
-	if now.Sub(scans.links) >= kbItemsPoll {
-		scans.links = now
+	if ctx.Err() == nil && now.Sub(scans.links) >= kbItemsPoll {
 		c.guarded(ctx, func() {
 			if n := e.DedupeProjects(ctx, 4); n > 0 {
 				c.host.Logf("kb: merged %d duplicate project(s)", n)
 			}
+			if ctx.Err() != nil {
+				return
+			}
 			if n := e.LinkMoments(ctx, 3); n > 0 {
 				c.host.Logf("kb: linked %d Moments post(s) to projects", n)
+			}
+			if ctx.Err() == nil {
+				scans.links = now
 			}
 		})
 	}
