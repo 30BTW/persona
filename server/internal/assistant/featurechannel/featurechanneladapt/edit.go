@@ -59,8 +59,8 @@ func Check(e assistantwire.FeatureEdit, modules ...featurechannel.Module) opt.Op
 // longer keeps its previous behavior (Unchosen). It fails, changing nothing, when an expected value does not match
 // what labs and r hold for a value e writes: the channel in effect, or the stored choice (nil being none). An edit
 // Check refuses is a defect.
-func Edit(labs assistantwire.UILabs, r Record, e assistantwire.FeatureEdit) (assistantwire.UILabs, Record, error) {
-	if !Check(e, featurechannel.ModuleHealth()).IsNone() {
+func Edit(labs assistantwire.UILabs, r Record, e assistantwire.FeatureEdit, modules ...featurechannel.Module) (assistantwire.UILabs, Record, error) {
+	if !Check(e, modules...).IsNone() {
 		defect.Raise("featurechanneladapt.Edit", "an edit Check refuses")
 	}
 	if e.FeatureChannel != nil && e.ExpectedFeatureChannel != nil && *e.ExpectedFeatureChannel != channelWire(r.Channel()) {

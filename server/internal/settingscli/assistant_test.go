@@ -56,6 +56,13 @@ func TestConversationPinProjectionsAreReadOnly(t *testing.T) {
 	}
 }
 
+func TestLegacyHealthMainChatIsReadOnly(t *testing.T) {
+	const key = "health_main_chat"
+	if labGroup(key) != "" || access(key, true) != "read-only" {
+		t.Fatal("the legacy Health preference is exposed as an editable setting")
+	}
+}
+
 func TestProtectedSettings(t *testing.T) {
 	run := fixture(t, func(http.ResponseWriter, *http.Request) { t.Error("protected write contacted hub") })
 	for _, key := range strings.Fields(`internal_fleet_autonomy orchestration_policy confirm_autonomous auto_approve_reversible_settings

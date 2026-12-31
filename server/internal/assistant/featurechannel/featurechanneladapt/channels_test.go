@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
 )
 
 // decision is the decision Channels lists for id, failing the test when it lists none.
@@ -23,7 +24,7 @@ func decision(t *testing.T, view assistantwire.FeatureChannels, id string) assis
 // A manager that chose nothing is on stable: Channels lists every feature it decides, in the registry's order, with
 // what stable turns on, and leaves out removed features and those manager.json or the environment still decide.
 func TestChannelsListsTheFeaturesTheManagerDecides(t *testing.T) {
-	view := Channels(assistantwire.UILabs{}, Record{}, true)
+	view := Channels(assistantwire.UILabs{}, Record{})
 	if view.FeatureChannel != "stable" {
 		t.Fatalf("channel %q, want stable", view.FeatureChannel)
 	}
@@ -46,13 +47,14 @@ func TestChannelsListsTheFeaturesTheManagerDecides(t *testing.T) {
 }
 
 func TestExtensionConversationChoiceAndChannel(t *testing.T) {
+	health := domaintest.Ok(t, ModuleFromWire("health"))
 	for _, channel := range []string{"stable", "beta", "dev"} {
 		r := Record{FeatureChannel: channel}
 		for choice, want := range map[assistantwire.LabChoice]bool{
 			assistantwire.LabUnset: channel != "stable", assistantwire.LabOff: false, assistantwire.LabOn: true,
 		} {
 			labs := assistantwire.UILabs{ExtensionConversation: choice}
-			d := decision(t, Channels(labs, r, true), "extension_conversation")
+			d := decision(t, Channels(labs, r, health), "extension_conversation")
 			if d.Stage != "beta" || d.Effective != want || (d.Source == "override") != (choice != assistantwire.LabUnset) {
 				t.Errorf("%s choice %v: %+v", channel, choice, d)
 			}
@@ -65,7 +67,7 @@ func TestExtensionConversationChoiceAndChannel(t *testing.T) {
 func TestBetaTurnsOnTheBetaFeaturesTheOwnerDidNotChoose(t *testing.T) {
 	labs, r := settingsWith(t, "review_report", "false")
 	r.FeatureChannel = "beta"
-	view := Channels(labs, r, false)
+	view := Channels(labs, r)
 	if view.FeatureChannel != "beta" {
 		t.Fatalf("channel %q, want beta", view.FeatureChannel)
 	}
@@ -86,7 +88,7 @@ func TestBetaTurnsOnTheBetaFeaturesTheOwnerDidNotChoose(t *testing.T) {
 // For each other channel, Channels lists what moving there turns on and off, leaving out what the owner chose.
 func TestChannelsSaysWhatEachOtherChannelChanges(t *testing.T) {
 	labs, r := settingsWith(t, "review_report", "false")
-	stable := Channels(labs, r, false)
+	stable := Channels(labs, r)
 	if _, listed := stable.FeatureChannelChanges["stable"]; listed || len(stable.FeatureChannelChanges) != 2 {
 		t.Fatalf("changes %v, want beta and dev only", stable.FeatureChannelChanges)
 	}
@@ -98,7 +100,7 @@ func TestChannelsSaysWhatEachOtherChannelChanges(t *testing.T) {
 		t.Errorf("dev %+v and beta %+v: only dev turns on the dev feature", dev, beta)
 	}
 	r.FeatureChannel = "beta"
-	back := Channels(labs, r, false).FeatureChannelChanges["stable"]
+	back := Channels(labs, r).FeatureChannelChanges["stable"]
 	if !slices.Contains(back.Off, "verify_drawer") || len(back.On) != 0 {
 		t.Errorf("moving back to stable %+v, want verify_drawer off and nothing on", back)
 	}
@@ -110,33 +112,33 @@ func TestAnUnknownStoredChannelIsStable(t *testing.T) {
 	if r.Channel() != featurechannel.ChannelStable() {
 		t.Fatal("an unknown stored channel is not stable")
 	}
-	if view := Channels(assistantwire.UILabs{}, r, false); view.FeatureChannel != "stable" {
+	if view := Channels(assistantwire.UILabs{}, r); view.FeatureChannel != "stable" {
 		t.Fatalf("channel %q, want stable", view.FeatureChannel)
 	}
 }
 
-// A feature that needs the Health module is not listed while the manager does not run it, so a switched-off module's
-// settings stay out of the view; with the module, the owner's choice decides it.
-func TestHealthFeaturesNeedTheModule(t *testing.T) {
+func TestRetiredHealthFeaturesStayOutOfChannels(t *testing.T) {
 	labs, r := settingsWith(t, "health_main_chat", "true")
-	for _, d := range Channels(labs, r, false).Features {
-		if slices.Contains([]string{"health_main_chat", "health_strength_atlas", "health_dashboard"}, d.Feature) {
-			t.Errorf("without Health, Channels lists %s", d.Feature)
+	health := domaintest.Ok(t, ModuleFromWire("health"))
+	for _, modules := range [][]featurechannel.Module{nil, {health}} {
+		view := Channels(labs, r, modules...)
+		for _, d := range view.Features {
+			if slices.Contains([]string{"health_main_chat", "health_strength_atlas", "health_dashboard"}, d.Feature) {
+				t.Errorf("modules=%v: Channels lists %s", modules, d.Feature)
+			}
 		}
-	}
-	if d := decision(t, Channels(labs, r, true), "health_main_chat"); !d.Effective || d.Source != "override" {
-		t.Errorf("with Health %+v, want on by the owner's choice", d)
-	}
-	if !FromSettings(featurechannel.ChannelStable(), labs, r, featurechannel.ModuleHealth()).On(featurechannel.FeatureHealthMainChat()) ||
-		FromSettings(featurechannel.ChannelStable(), labs, r).On(featurechannel.FeatureHealthMainChat()) {
-		t.Error("health_main_chat does not follow the module")
+		for channel, change := range view.FeatureChannelChanges {
+			if slices.Contains(change.On, "health_main_chat") || slices.Contains(change.Off, "health_main_chat") {
+				t.Errorf("modules=%v: switching to %s lists health_main_chat", modules, channel)
+			}
+		}
 	}
 }
 
 // Each listed feature says what turning it on costs: "model" exactly for the features the registry says make model
 // calls, "none" for the rest, on every channel.
 func TestChannelsSaysWhichFeaturesMakeModelCalls(t *testing.T) {
-	view := Channels(assistantwire.UILabs{}, Record{}, true)
+	view := Channels(assistantwire.UILabs{}, Record{})
 	if d := decision(t, view, "timeline_highlights"); d.Cost != "model" {
 		t.Errorf("timeline_highlights costs %q, want model", d.Cost)
 	}
@@ -146,7 +148,7 @@ func TestChannelsSaysWhichFeaturesMakeModelCalls(t *testing.T) {
 	r := Record{}
 	for _, channel := range []string{"stable", "beta", "dev"} {
 		r.FeatureChannel = channel
-		for _, d := range Channels(assistantwire.UILabs{}, r, true).Features {
+		for _, d := range Channels(assistantwire.UILabs{}, r).Features {
 			want := "none"
 			if slices.ContainsFunc(modelCallers(), func(f featurechannel.Feature) bool { return f.Wire() == d.Feature }) {
 				want = "model"

@@ -18,7 +18,6 @@ func managerFields() []managerField {
 		{name: "rpg_role_icons", feature: featurechannel.FeatureRPGRoleIcons()},
 		{name: "main_context_menu", feature: featurechannel.FeatureMainContextMenu()},
 		{name: "main_tray_exclude_directions", feature: featurechannel.FeatureMainTrayExcludeDirections()},
-		{name: "health_main_chat", feature: featurechannel.FeatureHealthMainChat()},
 		{name: "timeline_highlights", feature: featurechannel.FeatureTimelineHighlights()},
 		{name: "agents_highlights", feature: featurechannel.FeatureAgentsHighlights()},
 		{name: "collaboration_roles", feature: featurechannel.FeatureCollaborationRoles()},
@@ -60,9 +59,7 @@ func deviceFeatures() []featurechannel.Feature {
 // moduleNeeds is every module a registered feature needs, by feature: while the manager does not run the module,
 // Channels does not list the feature.
 func moduleNeeds() []moduleNeed {
-	return []moduleNeed{
-		{feature: featurechannel.FeatureHealthMainChat(), module: featurechannel.ModuleHealth()},
-	}
+	return []moduleNeed{}
 }
 
 // modelCallers is every feature spec/features.yaml says makes model calls when it is on (cost: model): Channels

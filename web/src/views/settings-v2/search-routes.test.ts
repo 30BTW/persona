@@ -94,7 +94,6 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-sidebar-keep-place-keep_place",
     "configuration-kb-topic-tree-topic_tree",
     "configuration-terminal-local-output-local_output",
-    "health-main-chat-lab",
   ]],
   ["devices", { category: "devices" }, ["devices", "browser-extension", "device-local-appearance", "device-local-shortcuts", "device-local-scope"]],
   ["integrations", { category: "integrations" }, [

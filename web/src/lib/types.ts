@@ -1910,7 +1910,6 @@ export interface AssistantInfo extends TodoReadMetadata {
   permission_tiers?: string[];
   verify_drawer?: UILabChoice;
   review_report?: UILabChoice;
-  health_main_chat?: UILabChoice;
   sidebar_keep_place?: UILabChoice;
   code_projects?: UILabChoice;
   kb_topic_tree?: UILabChoice;

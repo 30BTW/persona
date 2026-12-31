@@ -32,14 +32,14 @@ func (s Settings) MarshalJSON() ([]byte, error)     { return json.Marshal(s.v) }
 func (s *Settings) UnmarshalJSON(data []byte) error { return json.Unmarshal(data, &s.v) }
 func (*Settings) SegmentKeys() []string             { return settingshape.Keys[stored]() }
 
-// On reports whether f is on for the owner's channel, for a manager that runs the Health module.
+// On reports whether f is on for the owner's channel and settings.
 func (s Settings) On(f featurechannel.Feature) bool {
-	return featurechanneladapt.FromSettings(s.v.Channel(), s.v.UILabs, s.v.Record, featurechannel.ModuleHealth()).On(f)
+	return featurechanneladapt.FromSettings(s.v.Channel(), s.v.UILabs, s.v.Record).On(f)
 }
 
-// Channels is what GET /api/v1/assistant says about the channel, health saying whether the Health module runs.
-func (s Settings) Channels(health bool) assistantwire.FeatureChannels {
-	return featurechanneladapt.Channels(s.v.UILabs, s.v.Record, health)
+// Channels is what GET /api/v1/assistant says about the channel.
+func (s Settings) Channels() assistantwire.FeatureChannels {
+	return featurechanneladapt.Channels(s.v.UILabs, s.v.Record)
 }
 
 // Labs are the shared UI choices.

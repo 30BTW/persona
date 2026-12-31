@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
 )
 
 // settingsWith is the Labs choices and record whose only choice is the field name set to choice ("null", "true" or
@@ -30,15 +31,13 @@ func settingsWith(t *testing.T, name, choice string) (assistantwire.UILabs, Reco
 }
 
 // On the stable channel, every feature a manager setting stores is on exactly when the owner turned it on, as the
-// manager read these settings before featurechannel: no choice and off are off. A feature that needs a module is off
-// while the manager says it runs none.
+// manager read these settings before featurechannel: no choice and off are off.
 func TestOnTheStableChannelAChoiceIsWhatTheSettingSays(t *testing.T) {
-	needsModule := map[string]bool{"health_main_chat": true}
 	for _, field := range managerFields() {
 		for _, tc := range []struct {
 			choice string
 			want   bool
-		}{{"null", false}, {"false", false}, {"true", !needsModule[field.name]}} {
+		}{{"null", false}, {"false", false}, {"true", true}} {
 			labs, r := settingsWith(t, field.name, tc.choice)
 			if got := FromSettings(featurechannel.ChannelStable(), labs, r).On(field.feature); got != tc.want {
 				t.Errorf("%s = %s: on is %v, want %v", field.name, tc.choice, got, tc.want)
@@ -69,13 +68,12 @@ func TestTheChannelDecidesWhatTheOwnerDidNotChoose(t *testing.T) {
 	}
 }
 
-// The retired health_strength_atlas, hide_leader_view_bar, sidebar_derived_nav and todo_detail_layout keys still
-// decode from old stored profiles and old clients may send them, but they no longer back a feature: every historical
-// value is ignored without tripping the settings/spec drift defect, and the listed feature set is
-// unchanged (#35466, #36568, #41320, #47663).
+// Retired Labs keys still decode from old profiles and client requests. Every historical choice must
+// pass the settings/spec drift check and leave the listed feature set unchanged.
 func TestRetiredLabsChoiceIsToleratedAndIgnored(t *testing.T) {
+	health := domaintest.Ok(t, ModuleFromWire("health"))
 	wantCount := len(managerFields()) + len(deviceFeatures())
-	for _, name := range []string{"health_strength_atlas", "hide_leader_view_bar", "sidebar_derived_nav", "todo_detail_layout"} {
+	for _, name := range []string{"health_main_chat", "health_strength_atlas", "hide_leader_view_bar", "sidebar_derived_nav", "todo_detail_layout"} {
 		for _, choice := range []string{"null", "false", "true"} {
 			labs, r := settingsWith(t, name, choice)
 			r.FeatureChannel = "stable"
@@ -85,12 +83,15 @@ func TestRetiredLabsChoiceIsToleratedAndIgnored(t *testing.T) {
 						t.Fatalf("%s=%s raised %v", name, choice, rec)
 					}
 				}()
-				view := Channels(labs, r, true)
+				view := Channels(labs, r)
 				if got := len(view.Features); got != wantCount {
 					t.Fatalf("%s=%s listed %d features, want %d", name, choice, got, wantCount)
 				}
 				if name == "health_strength_atlas" && !FromSettings(featurechannel.ChannelStable(), labs, r).On(featurechannel.FeatureHealthStrengthAtlas()) {
 					t.Fatalf("health_strength_atlas=%s: graduated feature must stay on", choice)
+				}
+				if name == "health_main_chat" && FromSettings(featurechannel.ChannelDev(), labs, r, health).On(featurechannel.FeatureHealthMainChat()) {
+					t.Fatalf("health_main_chat=%s: withdrawn feature must stay off on dev with Health", choice)
 				}
 			}()
 		}

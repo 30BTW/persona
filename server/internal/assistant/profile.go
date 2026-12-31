@@ -1466,7 +1466,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	policy := supervisionDigestPolicyOf(v)
 	retention, reclaimOnPRMerged, reclaimOnArchive := s.managedWorkspace().ReclaimPolicy(ctx)
 	staleThresholds := staleTodoThresholdsOf(v)
-	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), settingsFields: settingsFields(v), Manager: s.managerIdentity(), DirectionLimit: leadersMost, ConversationGroupsConditional: convtags.GroupWritesSupported(s.store()), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: v.TaskQuiet.Main(), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), FeatureChannels: v.Features.Channels(s.healthOn()),
+	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), settingsFields: settingsFields(v), Manager: s.managerIdentity(), DirectionLimit: leadersMost, ConversationGroupsConditional: convtags.GroupWritesSupported(s.store()), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: v.TaskQuiet.Main(), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), FeatureChannels: v.Features.Channels(),
 		InternalFleetAutonomy:         s.hello(ctx).Assistant.InternalFleetAutonomy,
 		TodoReadMetadata:              todoReadMetadataOf(v),
 		ApprovalPlainExplain:          v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,

@@ -8,7 +8,13 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
 )
+
+func exampleModule(t testing.TB) featurechannel.Module {
+	t.Helper()
+	return domaintest.Ok(t, ModuleFromWire("example"))
+}
 
 // The registry is built once and every read shares it, so reading or extending it never changes what later reads see.
 func TestTheSharedRegistryIsBuiltOnceAndStaysUnchanged(t *testing.T) {
@@ -32,7 +38,7 @@ func TestTheSharedRegistryIsBuiltOnceAndStaysUnchanged(t *testing.T) {
 // What the cache hands back is what the uncached decision says, for every choice of every setting, channel and module,
 // on the first call and on the ones the cache answers.
 func TestACachedDecisionIsTheUncachedDecision(t *testing.T) {
-	modules := [][]featurechannel.Module{nil, {featurechannel.ModuleHealth()}}
+	modules := [][]featurechannel.Module{nil, {exampleModule(t)}}
 	channels := []featurechannel.Channel{featurechannel.ChannelStable(), featurechannel.ChannelBeta(), featurechannel.ChannelDev()}
 	for _, field := range managerFields() {
 		for _, choice := range []string{"null", "true", "false"} {
@@ -53,16 +59,16 @@ func TestACachedDecisionIsTheUncachedDecision(t *testing.T) {
 
 // A choice that changes is read at once: no earlier answer outlives it, in either direction, for any setting.
 func TestAChangedSettingIsReadAtOnce(t *testing.T) {
-	needsModule := map[string]bool{"health_main_chat": true}
+	module := exampleModule(t)
 	for _, field := range managerFields() {
 		for _, choice := range []string{"true", "false", "true", "null", "false", "true"} {
 			labs, r := settingsWith(t, field.name, choice)
-			want := choice == "true" && !needsModule[field.name]
+			want := choice == "true"
 			if got := FromSettings(featurechannel.ChannelStable(), labs, r).On(field.feature); got != want {
 				t.Errorf("%s = %s read back as %v, want %v", field.name, choice, got, want)
 			}
-			if got := FromSettings(featurechannel.ChannelStable(), labs, r, featurechannel.ModuleHealth()).On(field.feature); got != (choice == "true") {
-				t.Errorf("%s = %s with the health module read back as %v, want %v", field.name, choice, got, choice == "true")
+			if got := FromSettings(featurechannel.ChannelStable(), labs, r, module).On(field.feature); got != want {
+				t.Errorf("%s = %s with a module read back as %v, want %v", field.name, choice, got, want)
 			}
 		}
 	}
@@ -104,8 +110,8 @@ func TestEveryInputOfTheDecisionIsPartOfTheKey(t *testing.T) {
 		"channel":     keyOf(featurechannel.ChannelBeta(), assistantwire.UILabs{}, Record{}, nil),
 		"kept":        keyOf(stable, assistantwire.UILabs{}, Record{FeatureKeptPrevious: []string{"verify_drawer"}}, nil),
 		"more kept":   keyOf(stable, assistantwire.UILabs{}, Record{FeatureKeptPrevious: []string{"verify_drawer", "code_projects"}}, nil),
-		"module":      keyOf(stable, assistantwire.UILabs{}, Record{}, []featurechannel.Module{featurechannel.ModuleHealth()}),
-		"two modules": keyOf(stable, assistantwire.UILabs{}, Record{}, []featurechannel.Module{featurechannel.ModuleHealth(), featurechannel.ModuleHealth()}),
+		"module":      keyOf(stable, assistantwire.UILabs{}, Record{}, []featurechannel.Module{exampleModule(t)}),
+		"two modules": keyOf(stable, assistantwire.UILabs{}, Record{}, []featurechannel.Module{exampleModule(t), exampleModule(t)}),
 	}
 	seen := map[settingsKey]string{base: "base"}
 	for name, k := range others {
@@ -178,7 +184,7 @@ func TestARepeatedReadAllocatesNothing(t *testing.T) {
 	on := true
 	labs := assistantwire.UILabs{CodeProjects: assistantwire.LabOn}
 	r := Record{AgentsHighlights: &on, FeatureKeptPrevious: []string{"verify_drawer"}}
-	c, m := featurechannel.ChannelStable(), featurechannel.ModuleHealth()
+	c, m := featurechannel.ChannelStable(), exampleModule(t)
 	FromSettings(c, labs, r, m)
 	hit := testing.AllocsPerRun(200, func() { _ = FromSettings(c, labs, r, m).On(featurechannel.FeatureCollaborationRoles()) })
 	miss := testing.AllocsPerRun(50, func() {
@@ -194,19 +200,21 @@ func TestARepeatedReadAllocatesNothing(t *testing.T) {
 }
 
 func BenchmarkFromSettingsCached(b *testing.B) {
+	module := exampleModule(b)
 	on := true
 	labs, r := assistantwire.UILabs{CodeProjects: assistantwire.LabOn}, Record{AgentsHighlights: &on}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		FromSettings(featurechannel.ChannelStable(), labs, r, featurechannel.ModuleHealth()).On(featurechannel.FeatureCollaborationRoles())
+		FromSettings(featurechannel.ChannelStable(), labs, r, module).On(featurechannel.FeatureCollaborationRoles())
 	}
 }
 
 func BenchmarkFromSettingsUncached(b *testing.B) {
+	module := exampleModule(b)
 	on := true
 	labs, r := assistantwire.UILabs{CodeProjects: assistantwire.LabOn}, Record{AgentsHighlights: &on}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		decideFromSettings(featurechannel.ChannelStable(), labs, r, []featurechannel.Module{featurechannel.ModuleHealth()}).On(featurechannel.FeatureCollaborationRoles())
+		decideFromSettings(featurechannel.ChannelStable(), labs, r, []featurechannel.Module{module}).On(featurechannel.FeatureCollaborationRoles())
 	}
 }

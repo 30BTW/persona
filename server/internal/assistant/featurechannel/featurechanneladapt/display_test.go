@@ -17,7 +17,7 @@ var (
 
 func pilotView(t *testing.T, now time.Time, labs assistantwire.UILabs, r Record) assistantwire.FeatureChannels {
 	t.Helper()
-	return channelsAt(now, labs, r, false)
+	return channelsAt(now, labs, r)
 }
 
 // Before the expiry day a windowed feature is presented in Labs and carries its named target; on and after the expiry

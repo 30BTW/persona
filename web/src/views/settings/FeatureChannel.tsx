@@ -45,7 +45,6 @@ export const WEB_FEATURES: Readonly<Record<string, { title: string; field: strin
   main_context_menu: { title: "settings-labs.main_context_menu_title", field: "assistant-main-context-menu/main_context_menu" },
   main_tray_exclude_directions: { title: "settings-labs.main_tray_exclude_directions_title", field: "main-tray-exclude-directions/main_tray_exclude_directions" },
   readable_work_rows: { title: "settings-labs.readable_work_rows_title", field: "assistant-readable-work-rows/readable_work_rows" },
-  health_main_chat: { title: "settings-labs.health_main_chat_title", field: "health-main-chat/health_main_chat" },
   sidebar_keep_place: { title: "settings-labs.sidebar_keep_place_title", field: "sidebar-keep-place/keep_place" },
   code_projects: { title: "settings-labs.code_projects_title", field: "code-projects/enabled" },
   verify_drawer: { title: "settings-labs.verify_drawer_title", field: "verify-drawer/enabled" },

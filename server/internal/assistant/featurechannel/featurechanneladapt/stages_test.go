@@ -28,7 +28,7 @@ func TestTheFirstRecordKeepsNothing(t *testing.T) {
 func TestAFeatureThatReachedStableKeepsThePreviousBehavior(t *testing.T) {
 	before := SeeStages(assistantwire.UILabs{}, Record{})
 	feature := ""
-	for _, d := range Channels(assistantwire.UILabs{}, before, false).Features {
+	for _, d := range Channels(assistantwire.UILabs{}, before).Features {
 		if d.Stage == "stable" {
 			feature = d.Feature
 			break
@@ -42,7 +42,7 @@ func TestAFeatureThatReachedStableKeepsThePreviousBehavior(t *testing.T) {
 	if !slices.Equal(after.FeatureKeptPrevious, []string{feature}) || after.FeatureSeenStage[feature] != "stable" {
 		t.Fatalf("kept %v, seen %q", after.FeatureKeptPrevious, after.FeatureSeenStage[feature])
 	}
-	if d := decision(t, Channels(assistantwire.UILabs{}, after, false), feature); d.Effective || d.Source != "kept_previous" {
+	if d := decision(t, Channels(assistantwire.UILabs{}, after), feature); d.Effective || d.Source != "kept_previous" {
 		t.Errorf("%s %+v, want off, kept_previous", feature, d)
 	}
 	if again := SeeStages(assistantwire.UILabs{}, after); !slices.Equal(again.FeatureKeptPrevious, after.FeatureKeptPrevious) {

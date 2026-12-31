@@ -132,11 +132,11 @@ def render_fields(doc):
     out += ["\t}", "}", "",
             comment("moduleNeeds is every module a registered feature needs, by feature: while the manager does not run "
                     "the module, Channels does not list the feature."),
-            "func moduleNeeds() []moduleNeed {",
-            "\treturn []moduleNeed{"]
-    out += [f"\t\t{{feature: featurechannel.Feature{camel(f['id'])}(), module: featurechannel.Module{camel(m)}()}},"
-            for f in doc["features"] if f["stage"] != "removed" for m in f.get("requires", {}).get("modules", [])]
-    out += ["\t}", "}", "",
+            "func moduleNeeds() []moduleNeed {"]
+    module_needs = [f"\t\t{{feature: featurechannel.Feature{camel(f['id'])}(), module: featurechannel.Module{camel(m)}()}},"
+                    for f in doc["features"] if f["stage"] != "removed" for m in f.get("requires", {}).get("modules", [])]
+    out += ["\treturn []moduleNeed{", *module_needs, "\t}"] if module_needs else ["\treturn []moduleNeed{}"]
+    out += ["}", "",
             comment("modelCallers is every feature spec/features.yaml says makes model calls when it is on (cost: "
                     "model): Channels marks them so Labs can say so before a channel turns them on."),
             "func modelCallers() []featurechannel.Feature {"]

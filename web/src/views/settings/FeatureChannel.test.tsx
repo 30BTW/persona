@@ -54,9 +54,10 @@ const FEATURES = [
   decision("graph_narrow", "beta", false),
   decision("terminal_native_vt", "beta", false),
   decision("hide_leader_view_bar", "beta", false),
+  decision("health_main_chat", "beta", false),
 ];
 const CHANGES = {
-  beta: { on: ["verify_drawer", "timeline_highlights", "graph_narrow", "terminal_native_vt", "hide_leader_view_bar"], off: [] },
+  beta: { on: ["verify_drawer", "timeline_highlights", "graph_narrow", "terminal_native_vt", "hide_leader_view_bar", "health_main_chat"], off: [] },
   dev: { on: ["verify_drawer", "timeline_highlights", "visual_answers_lane2b", "graph_narrow", "terminal_native_vt"], off: [] },
 };
 

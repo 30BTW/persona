@@ -20,8 +20,8 @@ func TestFeatureFromWireKnowsOnlyRegisteredFeatures(t *testing.T) {
 }
 
 func TestModuleFromWireRefusesAnEmptyID(t *testing.T) {
-	if got := domaintest.Ok(t, featurechanneladapt.ModuleFromWire("health")); got != featurechannel.ModuleHealth() {
-		t.Error("health is not ModuleHealth()")
+	if got := domaintest.Ok(t, featurechanneladapt.ModuleFromWire("example")); got.Wire() != "example" {
+		t.Errorf("example parsed as %q", got.Wire())
 	}
 	if want, f := "invalid featurechannel.module.empty module",
 		domaintest.Fails(t, featurechanneladapt.ModuleFromWire("")); f != want {

@@ -39,18 +39,18 @@ describe("Settings › Labs copy", () => {
     for (const retired of [
       "health_workspace_title", "health_workspace_hint", "health_workspace_activation",
       "health_workspace_rollback", "health_workspace_preview_today", "health_workspace_preview_chat",
+      "health_workspace_area", "health_workspace_requires_health",
       "health_dashboard_title", "health_dashboard_hint", "health_dashboard_requires_workspace",
       "health_dashboard_activation", "health_dashboard_rollback",
     ]) {
       expect(keys, retired).not.toContain(retired);
     }
-    expect(copy.health_workspace_requires_health).toContain("›");
   });
 
-  it.each(Object.entries(locales))("%s drops the graduated Health strength muscle maps Labs copy while keeping health_main_chat scope", (_language, copy) => {
+  it.each(Object.entries(locales))("%s drops retired ongoing conversation and strength muscle map Labs copy", (_language, copy) => {
     const keys = Object.keys(copy);
     expect(keys.some((key) => key.startsWith("health_strength_atlas_"))).toBe(false);
-    expect(copy.health_main_chat_scope.trim()).not.toBe("");
+    expect(keys.some((key) => key.startsWith("health_main_chat_"))).toBe(false);
   });
 
   it("keeps settings-labs locale keys identical across en, ja, and zh-Hans", () => {

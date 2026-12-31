@@ -33,7 +33,6 @@ import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights
 import { mainContextMenuLabsSource } from "../../lib/labs-main-context-menu";
 import { mainTrayExcludeDirectionsLabsSource } from "../../lib/labs-main-tray-exclude-directions";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
-import { healthMainChatLabsSource } from "../../lib/labs-health-main-chat";
 import { useChosenManager, useKnownDefault, useShownManager, sameManager } from "../../lib/manager-choice";
 import { resolveFeaturePlacement, settledAdvancedFeatureIds } from "../../lib/settings/feature-targets";
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
@@ -389,7 +388,6 @@ function LabCards({
   newIds?: readonly LabId[];
   labCard: boolean;
 }) {
-  const healthManager = useKnownDefault();
   const storeDecisions = useStore(({ assistant }) =>
     assistant && (!manager || sameManager(assistant.manager, manager)) ? assistant.features : undefined);
   const channels = useFeatureChannels(manager);
@@ -437,8 +435,6 @@ function LabCards({
     meeting_auto_join: anchored("meeting-auto-join-lab", form(meetingAutoJoin)),
     online_meetings: anchored("online-meetings-lab", form(onlineMeetings)),
     readable_work_rows: manager && anchored("readable-work-rows-lab", form(readableWorkRowsLabsSource(manager))),
-    health_main_chat: healthManager && anchored("health-main-chat-lab",
-      form(healthMainChatLabsSource(healthManager))),
     terminal_local_output: form(terminalLocalOutput, { fieldBadge: badge(TERMINAL_LOCAL_OUTPUT_LABS_ID, TERMINAL_LOCAL_OUTPUT_FIELD) }),
     sidebar_keep_place: sidebarKeepPlacePlacement.placement === "labs"
       ? targeted(sidebarKeepPlacePlacement.target?.target, form(sidebarKeepPlaceLabsSource(manager), { fieldBadge: badge("sidebar_keep_place", "keep_place") }))
@@ -474,7 +470,7 @@ function LabCards({
     knowledge: ["project_workspace", "kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
     agents: ["agents_highlights", "terminal_local_output", "workflow_phase_bars"],
-    integrations: ["meeting_auto_join", "online_meetings", "health_main_chat"],
+    integrations: ["meeting_auto_join", "online_meetings"],
   };
   return (
     <>

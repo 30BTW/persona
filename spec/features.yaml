@@ -138,15 +138,10 @@ features:
     removed: {graduated: true}
     refs: [35466]
   - id: health_main_chat
-    summary: An ongoing Health conversation.
-    stage: beta
-    audience: assistant
-    scope: manager
-    clients: [web]
-    stored: {field: health_main_chat}
-    requires: {modules: [health]}
-    beta_since: 2026-12-17
-    refs: [33377]
+    summary: Ongoing Health conversation, moved to the Health extension settings.
+    stage: removed
+    removed: {graduated: false}
+    refs: [33377, 49019]
 
   # Labs the manager stores (server/internal/assistant/profile.go).
   - id: timeline_highlights

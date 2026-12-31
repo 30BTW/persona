@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	fc "github.com/nwverse/persona/server/internal/assistant/featurechannel"
+	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
 )
 
 // words is the test's own toggle and source visitor: it keeps the last word it was told.
@@ -110,6 +111,7 @@ func TestTheChannelOpensStagesUpToItself(t *testing.T) {
 
 func TestEachWordWinsOverTheOnesAfterIt(t *testing.T) {
 	f := fc.FeatureReviewReport()
+	module := domaintest.Ok(t, fc.ParseModule("example"))
 	beta := fc.NewChoices(fc.ChannelBeta()) // turns a beta feature on, so each word below is seen to win
 	cases := []struct {
 		name        string
@@ -137,7 +139,7 @@ func TestEachWordWinsOverTheOnesAfterIt(t *testing.T) {
 	for _, tc := range cases {
 		entry := fc.NewEntry(f, tc.stage)
 		if tc.needsModule {
-			entry = entry.NeedingModule(fc.ModuleHealth())
+			entry = entry.NeedingModule(module)
 		}
 		var r fc.Registry
 		if got := decided(r.With(entry), tc.c); !slices.Equal(got, []string{tc.want}) {
@@ -148,22 +150,23 @@ func TestEachWordWinsOverTheOnesAfterIt(t *testing.T) {
 
 func TestDependenciesTurnAFeatureOff(t *testing.T) {
 	base, dependent := fc.FeatureHealthWorkspace(), fc.FeatureHealthDashboard()
+	module := domaintest.Ok(t, fc.ParseModule("example"))
 	var r fc.Registry
-	r = r.With(fc.NewEntry(dependent, fc.StageBeta()).Needing(base).NeedingModule(fc.ModuleHealth()))
+	r = r.With(fc.NewEntry(dependent, fc.StageBeta()).Needing(base).NeedingModule(module))
 	r = r.With(fc.NewEntry(base, fc.StageBeta()))
-	health := fc.NewChoices(fc.ChannelBeta()).WithModule(fc.ModuleHealth())
+	enabled := fc.NewChoices(fc.ChannelBeta()).WithModule(module)
 	cases := []struct {
 		name string
 		c    fc.Choices
 		want []string
 	}{
-		{"both on, whatever the order", health,
+		{"both on, whatever the order", enabled,
 			[]string{"health_dashboard on channel", "health_workspace on channel"}},
 		{"the module is off", fc.NewChoices(fc.ChannelBeta()),
 			[]string{"health_dashboard off dependency", "health_workspace on channel"}},
-		{"the needed feature is off", health.WithOverride(base, fc.ToggleOff()),
+		{"the needed feature is off", enabled.WithOverride(base, fc.ToggleOff()),
 			[]string{"health_dashboard off dependency", "health_workspace off override"}},
-		{"an explicit choice cannot turn on what a dependency holds off", health.WithOverride(base, fc.ToggleOff()).
+		{"an explicit choice cannot turn on what a dependency holds off", enabled.WithOverride(base, fc.ToggleOff()).
 			WithOverride(dependent, fc.ToggleOn()), []string{"health_dashboard off dependency", "health_workspace off override"}},
 	}
 	for _, tc := range cases {
@@ -265,7 +268,7 @@ func TestTheRegisteredFeaturesFollowTheChannelRule(t *testing.T) {
 		{"dev", fc.ChannelDev(), []string{"dev", "beta", "stable", "deprecated"}},
 	} {
 		var got answers
-		fc.Decide(fc.RegistryAll(), fc.NewChoices(channel.c).WithModule(fc.ModuleHealth())).Accept(&got)
+		fc.Decide(fc.RegistryAll(), fc.NewChoices(channel.c)).Accept(&got)
 		if len(got.lines) == 0 {
 			t.Fatal("RegistryAll holds no feature")
 		}

@@ -60,6 +60,10 @@ func TestExtensionConversationResetFollowsChannel(t *testing.T) {
 	}
 }
 
+func TestLegacyHealthMainChatProfile(t *testing.T) {
+	testSharedUILab(t, "health_main_chat")
+}
+
 func TestLabsProfileOptionalValuesAndConflict(t *testing.T) {
 	s, hub, _ := newLabsService(t, false)
 	request := func(method, role, manager, body string, status int) map[string]json.RawMessage {
@@ -164,6 +168,17 @@ func TestLabsToolCatalogAndReversibleRestore(t *testing.T) {
 		strings.Contains(catalog, "terminal_renderer") || strings.Contains(catalog, settings.AutoApproveReversibleSettingsKey) {
 		t.Fatalf("Labs catalog: %s", catalog)
 	}
+	const retired = "labs.health_main_chat"
+	match := callSettingsTool(ctx, s, "conv1", map[string]string{"action": "list", "category": "labs", "query": retired})
+	if match.IsError || strings.Contains(catalog, "- "+retired+" ") || strings.Contains(labResultText(match), "- "+retired+" ") {
+		t.Fatalf("retired Health preference in Labs catalog: %s", labResultText(match))
+	}
+	for _, action := range []string{"get", "set"} {
+		// The fake hub returns an empty result for a key forwarded by the manager.
+		if got := callLabSetting(ctx, s, action, retired, "true"); got.IsError || len(got.Content) != 0 {
+			t.Fatalf("manager handled the retired Health preference %s: %s", action, labResultText(got))
+		}
+	}
 	for _, id := range all {
 		key := "labs." + id
 		// The category now exceeds one bounded list. Look up any remaining entries by key.
@@ -181,7 +196,7 @@ func TestLabsToolCatalogAndReversibleRestore(t *testing.T) {
 		switch id {
 		case "visual_answers_density":
 			value, before, effective = `"compact"`, `""`, `"auto"`
-		case "visual_answers_lane2b", "workspace_checkpoint_rewind", "health_main_chat", "collaboration_roles", "worktree_build_cache":
+		case "visual_answers_lane2b", "workspace_checkpoint_rewind", "collaboration_roles", "worktree_build_cache":
 			tier, reversible = 2, false
 		case "sidebar_derived_click_popover":
 			// Unset keeps the historical click-to-popover behavior, so the effective default is on.

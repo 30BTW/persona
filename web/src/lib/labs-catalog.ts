@@ -9,8 +9,7 @@ export const UI_LABS = [
   "sidebar_derived_click_popover",
   "kb_topic_tree", "side_workspace", "extension_conversation", "session_insights", "selection_menu",
 ] as const;
-// The Health trial is shown inside Labs without a startup badge.
-export type UILabId = (typeof UI_LABS)[number] | "health_main_chat";
+export type UILabId = (typeof UI_LABS)[number];
 
 export const uiLabStorageKey = (id: UILabId) => `persona.labs.${id}`;
 export function localUILabChoice(id: UILabId): boolean | null {

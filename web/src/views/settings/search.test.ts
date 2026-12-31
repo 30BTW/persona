@@ -145,11 +145,6 @@ const languages: Awaited<ReturnType<typeof inLanguage>>[] = [];
 for (const lang of ["en", "zh-Hans", "ja"]) languages.push(await inLanguage(lang));
 const [english, chinese] = languages;
 
-it.each(languages)("finds the ongoing Health conversation in $lang", ({ searchSettings, t }) => {
-  const title = t("settings-labs.health_main_chat_title");
-  expect(searchSettings(title).groups).toEqual(expect.arrayContaining([expect.objectContaining({ anchor: "health-main-chat-lab" })]));
-});
-
 const { SHORTCUTS } = await import("../../lib/shortcuts");
 const { LOCAL_SHORTCUTS } = await import("../../lib/shortcuts-edit");
 const { MEMORY_QUALITY_KEYS } = await import("../../lib/memory-quality");
@@ -454,10 +449,12 @@ describe("the settings search's index", () => {
     }));
   });
 
-  it.each(languages)("omits the withdrawn Health workspace and dashboard trials from Labs search in $lang", ({ t, searchSettings }) => {
-    const anchors = searchSettings(t("settings-labs.health_workspace_area")).groups.map((g) => g.anchor);
-    expect(anchors).not.toContain("health-workspace-lab");
-    expect(anchors).not.toContain("health-dashboard-lab");
+  it.each(languages)("omits retired Health trials from Labs search in $lang", ({ t, SEARCH_INDEX, searchSettings }) => {
+    const anchors = searchSettings(t("sidebar.nav_health")).groups.map((g) => g.anchor);
+    for (const retired of ["health-workspace-lab", "health-dashboard-lab", "health-main-chat-lab"]) {
+      expect(anchors).not.toContain(retired);
+      expect(SEARCH_INDEX.some((group) => group.anchor === retired)).toBe(false);
+    }
   });
 
   it.each(languages)("finds the verification drawer trial, and not the withdrawn to-do detail one, in $lang", ({ t, searchSettings }) => {

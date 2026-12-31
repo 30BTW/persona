@@ -4509,11 +4509,11 @@ while stored conversations remain readable. Strength report assembly and its tra
 
 ## Ongoing Health conversation
 
-The assistant profile can include `health_main_chat`. New managers return `null` until
-the owner saves a boolean with `PUT /api/v1/assistant`. That request may include
-`expected_ui_labs: {"health_main_chat": <last value>}` to detect a concurrent change.
-Older managers omit the field. The default is off; without a saved choice the manager's feature channel decides
-([feature channels](../architecture/feature-channels.md#api)).
+The Health extension stores the ongoing conversation preference. The legacy `health_main_chat` profile
+field still round-trips through `GET` and `PUT /api/v1/assistant` for older clients, including the
+`expected_ui_labs` precondition. Health initializes its preference once from the saved legacy boolean,
+or from the former channel default when the value is unset (on for Beta and Dev, off for Stable).
+`feature_overrides` writes for this retired key return `409 feature_removed`.
 
 For full-access reads of `GET /api/v1/assistant?space=health`, the optional
 `main_session_id` names the current ongoing Health conversation when the switch is on

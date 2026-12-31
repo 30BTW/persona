@@ -32,7 +32,8 @@ describe("the Labs catalog", () => {
     expect(visibleLabs(profile)).not.toContain("integrations_v2");
     expect(visibleLabs(profile)).not.toContain("settings_v2");
     expect(unseenLabs(profile, defaults, [])).toEqual(LABS_CATALOG.filter((id) => id !== "verify_drawer"));
-    const retiredOnly = { todos_v2: false, tasks_kernel: false, settings_v2: false, timeline_highlights: true };
+    const retiredOnly = { todos_v2: false, tasks_kernel: false, settings_v2: false, health_main_chat: false, timeline_highlights: true };
+    expect(visibleLabs(retiredOnly)).not.toContain("health_main_chat");
     expect(unseenLabs(retiredOnly, defaults, [TERMINAL_LOCAL_OUTPUT_LABS_ID])).toEqual([]);
   });
 

@@ -8,24 +8,18 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// Channels is what GET /api/v1/assistant says about the feature channel of a manager whose owner chose labs and r,
-// health saying whether it runs the Health module. It lists the features the manager decides: those whose choice is a
-// manager setting, and those scoped to a device, up to the channel. Removed features, those still decided outside
-// featurechannel (by manager.json, the environment or their own settings key), and those needing a module the manager
-// does not run are not listed. Display windows are projected for the current UTC calendar day; tests and other
-// in-package callers that need a fixed day use channelsAt.
-func Channels(labs assistantwire.UILabs, r Record, health bool) assistantwire.FeatureChannels {
-	return channelsAt(time.Now().UTC(), labs, r, health)
+// Channels is what GET /api/v1/assistant says about the feature channel of a manager whose owner chose labs and r.
+// It lists the features the manager decides: those whose choice is a manager setting, and those scoped to a device,
+// up to the channel. Removed features, those still decided outside featurechannel (by manager.json, the environment
+// or their own settings key), and those needing a module the manager does not run are not listed. Display windows
+// are projected for the current UTC calendar day. Tests can supply a fixed day to channelsAt.
+func Channels(labs assistantwire.UILabs, r Record, modules ...featurechannel.Module) assistantwire.FeatureChannels {
+	return channelsAt(time.Now().UTC(), labs, r, modules...)
 }
 
 // channelsAt is Channels projected for the injectable calendar day now. The date drives only the Labs-versus-advanced
-// display placement; it never changes the channel decision, effective state or an explicit choice. It stays unexported
-// so the adapter's exported contract keeps the wire types alone; white-box tests inject a fixed day.
-func channelsAt(now time.Time, labs assistantwire.UILabs, r Record, health bool) assistantwire.FeatureChannels {
-	var modules []featurechannel.Module
-	if health {
-		modules = append(modules, featurechannel.ModuleHealth())
-	}
+// display placement. The channel decision, effective state and explicit choices are independent of the date.
+func channelsAt(now time.Time, labs assistantwire.UILabs, r Record, modules ...featurechannel.Module) assistantwire.FeatureChannels {
 	decide := func(c featurechannel.Channel) []assistantwire.FeatureDecision {
 		listed := decisions{modules: modules, today: now}
 		FromSettings(c, labs, r, modules...).Accept(&listed)

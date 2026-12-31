@@ -26,17 +26,16 @@ func TestAcceptEditRefusesWithTheReason(t *testing.T) {
 			http.StatusConflict, "feature_removed"},
 		{"a graduated health lab feature", "", assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"health_strength_atlas": &on}},
 			http.StatusConflict, "feature_removed"},
+		{"a withdrawn health lab feature", "", assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"health_main_chat": &on}},
+			http.StatusConflict, "feature_removed"},
 		{"an unknown channel", "", assistantwire.FeatureEdit{FeatureChannel: &canary}, http.StatusBadRequest,
 			"unknown_feature_channel"},
 		{"a choice the patch also sets by name", "review_report",
 			assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"review_report": &on}}, http.StatusBadRequest,
 			"feature_set_twice"},
-		{"a feature of a module the manager does not run", "",
-			assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"health_main_chat": &on}}, http.StatusBadRequest,
-			"feature_module_off"},
 	} {
 		w := httptest.NewRecorder()
-		if AcceptEdit(w, func(name string) bool { return name == tc.sent }, tc.edit, false) {
+		if AcceptEdit(w, func(name string) bool { return name == tc.sent }, tc.edit) {
 			t.Errorf("%s: accepted", tc.name)
 			continue
 		}
@@ -49,7 +48,7 @@ func TestAcceptEditRefusesWithTheReason(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	if !AcceptEdit(w, func(name string) bool { return name == "feature_overrides" },
-		assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"review_report": &on, "health_main_chat": &on}}, true) {
+		assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"review_report": &on, "verify_drawer": &on}}) {
 		t.Fatalf("refused a writable choice: %d %s", w.Code, w.Body.String())
 	}
 }

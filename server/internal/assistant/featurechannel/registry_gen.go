@@ -59,7 +59,7 @@ func FeatureHideLeaderViewBar() Feature {
 	return Feature{feature: "hide_leader_view_bar"}
 }
 
-// FeatureHealthMainChat is health_main_chat: An ongoing Health conversation.
+// FeatureHealthMainChat is health_main_chat: Ongoing Health conversation, moved to the Health extension settings.
 func FeatureHealthMainChat() Feature {
 	return Feature{feature: "health_main_chat"}
 }
@@ -244,11 +244,6 @@ func FeatureIntegrationsV2() Feature {
 	return Feature{feature: "integrations_v2"}
 }
 
-// ModuleHealth is the health module.
-func ModuleHealth() Module {
-	return Module{module: "health"}
-}
-
 // RegistryAll is every feature spec/features.yaml registers, in its order.
 func RegistryAll() Registry {
 	var r Registry
@@ -264,7 +259,7 @@ func RegistryAll() Registry {
 		NewEntry(FeatureMainContextMenu(), StageBeta()),
 		NewEntry(FeatureMainTrayExcludeDirections(), StageDev()),
 		NewEntry(FeatureHideLeaderViewBar(), StageRemoved(ToggleOn())),
-		NewEntry(FeatureHealthMainChat(), StageBeta()).NeedingModule(ModuleHealth()),
+		NewEntry(FeatureHealthMainChat(), StageRemoved(ToggleOff())),
 		NewEntry(FeatureTimelineHighlights(), StageBeta()),
 		NewEntry(FeatureHideBackgroundUnread(), StageDev()),
 		NewEntry(FeatureAgentsHighlights(), StageBeta()),

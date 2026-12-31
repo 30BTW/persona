@@ -20,8 +20,10 @@ type managerField struct {
 // removed, graduated to the default or withdrawn, so the key is ignored by the decision rather than
 // reported as settings/spec drift. Keep this set explicit: any other leftover name still means the
 // settings and spec/features.yaml disagree (#35466, Phase 3B of #28869; todo_detail_layout #36568;
-// sidebar_derived_nav #41320; health_strength_atlas #47663).
+// sidebar_derived_nav #41320; health_strength_atlas #47663). Health owns its ongoing conversation
+// preference in the extension settings (#49019).
 var retiredSettingNames = map[string]struct{}{
+	"health_main_chat":      {},
 	"health_strength_atlas": {},
 	"hide_leader_view_bar":  {},
 	"sidebar_derived_nav":   {},
