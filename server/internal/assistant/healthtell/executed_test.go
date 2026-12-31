@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/healthhost"
 )
 
@@ -45,6 +46,9 @@ func (t *executedTransport) expect(n int) { t.wg.Add(n) }
 func (t *executedTransport) wait()        { t.wg.Wait() }
 
 func (t *executedTransport) ServeInternalHTTP(w http.ResponseWriter, r *http.Request, _, path string, _ http.Header) error {
+	if r.Method == http.MethodGet && path == "/__health_compat/v1/preferences/conversation" {
+		return json.NewEncoder(w).Encode(assistantwire.HealthConversationPreferences{})
+	}
 	defer t.wg.Done()
 	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any

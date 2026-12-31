@@ -24,6 +24,7 @@ const namespace = "health."
 
 // TellPort is the subset of the Tell component the bridge needs.
 type TellPort interface {
+	SyncPreferences(assistantwire.HealthPreferencesSyncParams)
 	DeliverClaimed(ctx context.Context, id, text, key string, receivedAt time.Time) (ClaimedDelivery, error)
 	ClaimedReceipt(ctx context.Context, key string) (found bool, deliveryID string, accepted bool, at time.Time, err error)
 }
@@ -66,6 +67,16 @@ func (b *Bridge) Request(ctx context.Context, method string, params json.RawMess
 	case "workout.task":
 		out, err := b.workoutTask(ctx, params)
 		return out, true, err
+	case "preferences.sync":
+		in, err := decode[assistantwire.HealthPreferencesSyncParams](params)
+		if err != nil || !in.Valid() {
+			return nil, true, &rpc.Error{Code: "invalid_params", Message: "a conversation preference and positive revision are required"}
+		}
+		if b.tell == nil {
+			return nil, true, &rpc.Error{Code: "unavailable", Message: "health preferences unavailable"}
+		}
+		b.tell.SyncPreferences(in)
+		return struct{}{}, true, nil
 	case "state":
 		out, err := b.healthState(ctx, params)
 		return out, true, err

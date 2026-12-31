@@ -52,6 +52,7 @@ type Component struct {
 	host           Host
 	claim          ClaimHost
 	healthDisabled func() bool
+	preferences    preferenceCache
 
 	// mainChatLock is a one-token semaphore serializing main-chat selection, delivery and adoption. A channel lets
 	// waiters stop as soon as their context ends, unlike a blocking Mutex.Lock.

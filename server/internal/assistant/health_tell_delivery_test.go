@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -157,25 +159,26 @@ func TestHealthTellRepliesPushFixedText(t *testing.T) {
 	}
 }
 
+func startManualHealthChat(t *testing.T, s *Service) string {
+	t.Helper()
+	w := serve(s, "POST", "/api/v1/assistant/conversations", `{"space":"health","prompt":"How did I sleep?"}`)
+	if w.Code != 200 {
+		t.Fatalf("start returned %d: %s", w.Code, w.Body)
+	}
+	var got appConversationStarted
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Session.SessionID == "" {
+		t.Fatalf("start returned no session: %s (%v)", w.Body, err)
+	}
+	return got.Session.SessionID
+}
+
 func TestHealthMainChatFromAppStart(t *testing.T) {
 	s, f, _ := healthTellService(t)
 	tellNodeListsStarts(f)
 	setSettings(t, s, func(v *Settings) {
 		v.Features = choicetest.Labs(assistantwire.UILabs{HealthMainChat: assistantwire.LabOn})
 	})
-	create := func() string {
-		t.Helper()
-		w := serve(s, "POST", "/api/v1/assistant/conversations", `{"space":"health","prompt":"How did I sleep?"}`)
-		if w.Code != 200 {
-			t.Fatalf("start returned %d: %s", w.Code, w.Body)
-		}
-		var got appConversationStarted
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Session.SessionID == "" {
-			t.Fatalf("start returned no session: %s (%v)", w.Body, err)
-		}
-		return got.Session.SessionID
-	}
-	main, temp := create(), create()
+	main, temp := startManualHealthChat(t, s), startManualHealthChat(t, s)
 	if main == temp {
 		t.Fatal("new Health chat reused the main session")
 	}
@@ -212,5 +215,79 @@ func TestHealthMainChatFromAppStart(t *testing.T) {
 			t.Fatalf("did not start a replacement for %q: %+v", main, replacement)
 		}
 		main = string(replacement.SessionID)
+	}
+}
+
+func TestHealthMainChatMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name, channel string
+		choice        assistantwire.LabChoice
+		legacy        bool
+		sync          string
+		want          bool
+	}{
+		{"explicit on", "stable", assistantwire.LabOn, true, "", true},
+		{"explicit off", "beta", assistantwire.LabOff, false, "", false},
+		{"beta", "beta", assistantwire.LabUnset, true, "", true},
+		{"dev", "dev", assistantwire.LabUnset, true, "", true},
+		{"stable", "stable", assistantwire.LabUnset, false, "", false},
+		{"default", "", assistantwire.LabUnset, false, "", false},
+		{"extension on", "stable", assistantwire.LabOff, false, `{"ongoing_main_chat":true,"revision":2}`, true},
+		{"extension off", "dev", assistantwire.LabOn, true, `{"ongoing_main_chat":false,"revision":2}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, st := healthTellService(t)
+			tellNodeListsStarts(f)
+			setSettings(t, s, func(v *Settings) {
+				v.Features = choicetest.Labs(assistantwire.UILabs{HealthMainChat: tc.choice})
+				v.Features.SaveChannel(tc.channel)
+			})
+			ctx := assistantwire.WithExtensionCaller(t.Context(), healthhost.ProviderID)
+			if tc.sync != "" {
+				if _, handled, err := s.healthBridge().Request(ctx, assistantwire.HealthPreferencesSyncMethod, json.RawMessage(tc.sync)); err != nil || !handled {
+					t.Fatalf("sync: handled=%v error=%v", handled, err)
+				}
+			}
+			state, handled, err := s.healthBridge().Request(ctx, assistantwire.HealthStateMethod, json.RawMessage(`{}`))
+			if err != nil || !handled {
+				t.Fatalf("state: handled=%v error=%v", handled, err)
+			}
+			raw, err := json.Marshal(state)
+			var imported struct {
+				Legacy *bool `json:"legacy_ongoing_chat"`
+			}
+			if err != nil || json.Unmarshal(raw, &imported) != nil || imported.Legacy == nil || *imported.Legacy != tc.legacy {
+				t.Fatalf("legacy value: %s, want %v", raw, tc.legacy)
+			}
+			sid := startManualHealthChat(t, s)
+			var kept SessionRef
+			if found, err := st.Setting(ctx, "health.main_chat", &kept); err != nil || found != tc.want || (found && kept.SessionID != sid) {
+				t.Fatalf("manual adoption = %+v, found=%v err=%v", kept, found, err)
+			}
+			// Even when off, exercise the other paths with a usable pointer from an earlier opt-in.
+			if !tc.want {
+				if err := st.PutSetting(ctx, "health.main_chat", SessionRef{MachineID: "server", SessionID: sid}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := ""
+			if tc.want {
+				want = sid
+			}
+			w := serve(s, "GET", "/api/v1/assistant?space=health", "")
+			var view assistantView
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil || view.MainSessionID != want {
+				t.Fatalf("profile status=%d main=%q, want %q", w.Code, view.MainSessionID, want)
+			}
+			task, route, err := s.healthTell().RouteWorkout(ctx, schedule.Task{Space: SpaceHealth, WorkoutID: "report"}, "")
+			route.Release()
+			if err != nil || route.UsesOngoingChat() != tc.want || task.SessionID != want {
+				t.Fatalf("workout target=%q want %q err=%v", task.SessionID, want, err)
+			}
+			got := tellHealth(t, s, "after-import", "Another note", time.Now())
+			if !got.Accepted || got.SessionID == "" || (string(got.SessionID) == sid) != tc.want {
+				t.Fatalf("tell target=%+v manual=%q ongoing=%v", got, sid, tc.want)
+			}
+		})
 	}
 }

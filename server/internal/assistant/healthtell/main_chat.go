@@ -6,10 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,21 +17,6 @@ const mainChatKey = "health.main_chat"
 // keepMainChatTimeout bounds the persisted pointer read/write and the manual adoption wait. It is a variable so
 // tests can shrink it deterministically.
 var keepMainChatTimeout = 5 * time.Second
-
-// mainChatEnabled says whether the ongoing Health conversation is on for this manager: the owner's choice, or else
-// its feature channel (featurechannel), with the Health module running since this component is its.
-func (c *Component) mainChatEnabled(ctx context.Context) bool {
-	var stored featurechoice.Settings
-	st := c.host.Store()
-	if st == nil {
-		return false
-	}
-	if _, err := st.Setting(ctx, settings.ProfileKey, &stored); err != nil {
-		c.host.Logf("health: read ongoing conversation preference: %v", err)
-		return false
-	}
-	return stored.On(featurechannel.FeatureHealthMainChat())
-}
 
 // MainChat returns the logical conversation's public identity. The normal send path
 // resolves that identity to the current segment at dispatch time.

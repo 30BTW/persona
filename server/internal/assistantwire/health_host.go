@@ -3,6 +3,7 @@ package assistantwire
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -34,6 +35,8 @@ const (
 	// HealthStateMethod reports the owner's current Health enablement and notification gates so the plugin can
 	// pause its own reminder/tell workers without the host interpreting occurrence or tell business state.
 	HealthStateMethod = "host.health.state"
+	// HealthPreferencesSyncMethod publishes a committed preference without granting any routing authority.
+	HealthPreferencesSyncMethod = "host.health.preferences.sync"
 )
 
 // HealthTellDeliverParams is one trusted delivery request. Session, machine and approval fields are deliberately
@@ -113,4 +116,23 @@ type HealthStateResult struct {
 	Standby  bool   `json:"standby,omitempty"`
 	Quiet    bool   `json:"quiet,omitempty"`
 	Timezone string `json:"timezone,omitempty"`
+	// LegacyOngoingChat is for one-time import only. Omit it if the profile could not be read.
+	LegacyOngoingChat proto.OptionalBool `json:"legacy_ongoing_chat,omitzero"`
+}
+
+// HealthPreferencesSyncParams deliberately carries no conversation identity.
+type HealthPreferencesSyncParams struct {
+	OngoingMainChat proto.OptionalBool `json:"ongoing_main_chat"`
+	Revision        int64              `json:"revision"`
+}
+
+// Valid distinguishes a saved opt-out from a missing preference.
+func (p HealthPreferencesSyncParams) Valid() bool {
+	return p.Revision > 0 && (p.OngoingMainChat == proto.BoolTrue || p.OngoingMainChat == proto.BoolFalse)
+}
+
+// HealthConversationPreferences is the read-only snapshot. Before import the extension has no revision.
+type HealthConversationPreferences struct {
+	HealthPreferencesSyncParams
+	Initialized bool `json:"initialized"`
 }
