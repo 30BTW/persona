@@ -77,7 +77,7 @@ struct AssistantActionBar: View {
         let pipelineItems = pipeline.items
         let pipelineActiveCount = pipeline.activeCount
         let pipelineNeedsCount = pipeline.needsCount
-        let dockIDs = dock != nil ? QuestionDock.cards(own: dockOwn, conversation: conversation, shown: shown).map(\.id) : []
+        let dockIDs = dock != nil ? QuestionDock.mergedIDs(own: dockOwn, taskCards: content.taskDockCards) : []
         let hasOpenTray = open != nil || (pipelineOpen && !pipelineItems.isEmpty) || (wrapUpOpen && inMain)
         let showsSummary = Self.showsSummaryChips(composerTyping: composerTyping, hasOpenTray: hasOpenTray)
         let entries = showsSummary ? content.entries(open: open, reading: layout.reading) : []
@@ -324,6 +324,14 @@ struct AssistantActionBar: View {
         } else {
             interactions = model.aggregatePendingInteractions
         }
+        var interactionSessions: [SessionKey: Session] = [:]
+        if !interactions.isEmpty {
+            for ix in interactions where interactionSessions[ix.sessionKey] == nil {
+                if let session = model.session(ix.sessionKey) {
+                    interactionSessions[ix.sessionKey] = session
+                }
+            }
+        }
         let plans: [String: TaskPlan] = shown.map { s in store.plans.filter { s.owns($0.value.manager) } } ?? store.plans
         let going: [DockAgent] = shown.map { s in model.goingAgents.filter { $0.key.group != group || s.owns($0.manager) } } ?? model.goingAgents
         let feed = store.feed(conversation)
@@ -356,7 +364,8 @@ struct AssistantActionBar: View {
         let hasWrapUp = isMain && model.api != nil ? HandoffWrapUp.hasItems(InboxStore.shared.scopedHandedOff, sessionID: conversation) : false
         return ActionBarInputs(
             conversation: conversation, main: main, group: group, isMain: isMain, todos: todos,
-            sessions: sessions, interactions: interactions, plans: plans, feed: feed, now: now,
+            sessions: sessions, interactions: interactions, interactionSessions: interactionSessions,
+            plans: plans, feed: feed, now: now,
             restored: TodoRestores.load(), going: going, views: views,
             superseded: shown == nil ? store.supersededFailedStarts(now: now) : nil,
             waitingMessages: waiting, hiddenDecisions: hiddenDecisions,
@@ -382,8 +391,37 @@ struct AssistantActionBar: View {
         content.summary = inputs.summary
         content.foldRunning { inputs.todos[$0]?.partOf }
         content.pipeline = pipelineSnapshot(inputs, todos: todos)
+        content.taskDockCards = taskDockCards(inputs, todos: todos)
         content.hasWrapUp = inputs.hasWrapUp
         return content
+    }
+
+    /// Precomputes task-sourced pager cards off the main actor so `AssistantActionBar.body` and `QuestionDock.body`
+    /// never scan `TodoStore` or duplicate card resolution on `@MainActor`.
+    private nonisolated static func taskDockCards(_ inputs: ActionBarInputs, todos: [TodoItem]) -> [DockCard] {
+        guard !inputs.interactions.isEmpty else { return [] }
+        var pendingByKey: [SessionKey: [Interaction]] = [:]
+        for ix in inputs.interactions where ix.answerableHere && ix.group == inputs.group {
+            pendingByKey[ix.sessionKey, default: []].append(ix)
+        }
+        guard !pendingByKey.isEmpty else { return [] }
+        var cardsByID: [String: DockCard] = [:]
+        var items: [QuestionDockLogic.Item] = []
+        for todo in todos where !todo.activeAgents.isEmpty && AssistantEntries.belongsToConversation(todo, conversation: inputs.conversation, everyTodo: false) {
+            for agent in todo.activeAgents {
+                let key = SessionKey(group: inputs.group, machineID: agent.machineID, sessionID: agent.sessionID)
+                guard let candidates = pendingByKey[key] else { continue }
+                for ix in candidates where cardsByID[ix.id] == nil {
+                    let session = inputs.interactionSessions[ix.sessionKey]
+                        ?? inputs.sessions[todo.id]?.first { $0.key == ix.sessionKey }
+                    cardsByID[ix.id] = DockCard.resolve(interaction: ix, session: session, from: todo.title, task: true)
+                    items.append(.init(id: ix.id, createdAt: ix.createdAt))
+                }
+            }
+        }
+        guard !items.isEmpty else { return [] }
+        let order = QuestionDockLogic.order(own: [], tasks: items)
+        return order.compactMap { cardsByID[$0] }
     }
 
     /// Precomputes role-pipeline dock items, counts, linger candidates, and stage snapshots off the main actor.

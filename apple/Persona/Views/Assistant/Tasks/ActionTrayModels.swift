@@ -635,6 +635,8 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     var runningFolded = 0
     /// Precomputed Role Pipeline dock items and counts, derived off the main thread in `ActionBarModel`.
     var pipeline: ActionBarPipelineSnapshot = .empty
+    /// Precomputed task-sourced pager cards, derived off the main thread in `ActionBarModel`.
+    var taskDockCards: [DockCard] = []
     /// Whether the main conversation currently has any open Inbox wrap-up handoffs.
     var hasWrapUp = false
 

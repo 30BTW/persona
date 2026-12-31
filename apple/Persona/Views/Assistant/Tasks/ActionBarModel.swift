@@ -33,6 +33,8 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     /// The agents of each to-do not done (or failed to start), as the store finds them.
     var sessions: [String: [Session]]
     var interactions: [Interaction]
+    /// Sessions for currently pending interactions, used to resolve task-sourced dock card answerability off-main-thread.
+    var interactionSessions: [SessionKey: Session] = [:]
     var plans: [String: TaskPlan]
     var feed: [FeedItem]
     var now: Date
@@ -213,9 +215,13 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
 
     /// Bumped when a result differs from the last: the closed bar redraws for it, and for nothing else here.
     private(set) var revision = 0
+    /// Bumped only when `content.taskDockCards` changes: `QuestionDock` observes only this so unrelated action-bar
+    /// count updates never redraw the question pager.
+    private(set) var taskDockRevision = 0
     /// Brief stage-handoff flash label for the pipeline dock capsule, managed outside view `body`.
     private(set) var pipelineHandoffFlash: String?
     @ObservationIgnored private(set) var content: ActionTrayContent?
+    @ObservationIgnored private var publishedTaskDockCards: [DockCard]?
     @ObservationIgnored private let gather: @MainActor () -> ActionBarInputs
     @ObservationIgnored private let work: @Sendable (ActionBarInputs) async -> ActionTrayContent
     @ObservationIgnored private let syncWork: @Sendable (ActionBarInputs) -> ActionTrayContent
@@ -280,11 +286,23 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     /// no bar showed it: worked out here at once.
     func current() -> ActionTrayContent {
         _ = revision
+        return ensureCurrent()
+    }
+
+    /// Precomputed task-sourced dock cards for `QuestionDock`, observing only `taskDockRevision` so unrelated tray
+    /// count updates do not invalidate `QuestionDock.body`.
+    func currentTaskDockCards() -> [DockCard] {
+        _ = taskDockRevision
+        return ensureCurrent().taskDockCards
+    }
+
+    private func ensureCurrent() -> ActionTrayContent {
         if let content, !changedWhileAway { return content }
         let inputs = gather()
         var made = syncWork(inputs)
         let pendingFlash = reconcilePipelineTransitions(on: &made, scheduleTimers: false)
         content = made
+        publishedTaskDockCards = made.taskDockCards
         contentClock = inputs.now
         lastInputs = inputs
         stamp &+= 1
@@ -324,7 +342,9 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
         } else {
             var made = syncWork(inputs)
             let pendingFlash = reconcilePipelineTransitions(on: &made, scheduleTimers: false)
+            let dockChanged = publishedTaskDockCards != made.taskDockCards
             content = made
+            publishedTaskDockCards = made.taskDockCards
             contentClock = inputs.now
             lastInputs = inputs
             clockMoved = false
@@ -335,9 +355,10 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
             #if DEBUG
             openWorked += 1
             #endif
-            if pendingFlash != nil || pipelineTracker.hasPendingLingers {
+            if dockChanged || pendingFlash != nil || pipelineTracker.hasPendingLingers {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    if dockChanged { self.taskDockRevision &+= 1 }
                     if let pendingFlash { self.triggerPipelineFlash(pendingFlash) }
                     self.schedulePipelineLingerCleanupIfNeeded()
                 }
@@ -373,7 +394,12 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
         guard shown == 1, content != nil else { return }
         // Changed while away: the next draw works it out at once, so ask for that draw. Otherwise only the clock may have
         // moved meanwhile (a review turned overdue): worked out again in the background, as at the minute's tick.
-        if changedWhileAway { revision &+= 1 } else { tick() }
+        if changedWhileAway {
+            revision &+= 1
+            taskDockRevision &+= 1
+        } else {
+            tick()
+        }
     }
 
     func disappeared() {
@@ -438,11 +464,17 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
             if mine == stamp {
                 _ = reconcilePipelineTransitions(on: &result, scheduleTimers: true)
                 contentClock = inputs.now
+                let dockChanged = publishedTaskDockCards != result.taskDockCards
                 if result != content {
                     content = result
+                    publishedTaskDockCards = result.taskDockCards
                     cachedOpenVerificationStamp = nil
                     cachedOpenVerificationBatch = nil
                     revision &+= 1
+                    if dockChanged { taskDockRevision &+= 1 }
+                } else if dockChanged {
+                    publishedTaskDockCards = result.taskDockCards
+                    taskDockRevision &+= 1
                 }
             }
             #if DEBUG

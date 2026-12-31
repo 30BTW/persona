@@ -429,7 +429,7 @@ struct CardDock {
 }
 
 /// One card of the pager.
-struct DockCard: Identifiable {
+nonisolated struct DockCard: Identifiable, Equatable, Sendable {
     var interaction: Interaction
     var enabled = true
     var localOnly = false
@@ -442,7 +442,7 @@ struct DockCard: Identifiable {
 
     /// Computes answerability, local-only mode, and blocked guidance with the same rules as `ChatView.pendingCards`
     /// so task-sourced terminal-only and read-only cards disable answers and keep their `CardBlockedLine`.
-    @MainActor static func resolve(
+    static func resolve(
         interaction ix: Interaction,
         session: Session?,
         from: String? = nil,
@@ -481,60 +481,75 @@ struct QuestionDock: View {
     @Environment(\.pushInboxChat) private var pushChat
 
     var body: some View {
-        let cards = Self.cards(own: own, conversation: conversation, key: key, itemManager: itemManager)
+        let model = AppModel.shared
+        let shown = model.assistantShown(for: key, itemManager: itemManager)
+        let barScope = ActionBarModel.Scope(conversation: conversation, group: key?.group ?? model.hub?.group ?? "",
+                                            machine: key?.machineID, manager: shown?.manager)
+        let bar = ActionBarModel.model(for: barScope, key: key, itemManager: itemManager)
+        let cards = Self.mergeCards(own: own, taskCards: bar.currentTaskDockCards())
         let ids = cards.map(\.id)
-        if let at = QuestionDockLogic.shown(ids, current: state.current, index: state.index), inCall || state.showing(ids) {
-            let card = cards[at]
-            let resize = resize(card.id)
-            let cap = cap(resize)
-            let keyboard = keyboardRoom
-            let nav = ids.count > 1 ? navHeight + Theme.Space.xs : 0
-            let area = cap > 0 ? max(cap - nav, Theme.Size.tapTarget) : 0
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                if ids.count > 1 {
-                    pager(at: at, ids: ids)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                            if abs(h - navHeight) >= 1 { navHeight = h }
-                        }
-                }
-                // One card drawn at a time: a question's page, picks and typed answers wait in `QuestionFormMemory` while
-                // the owner pages through the others or collapses the pager. (Every card kept mounted at no height showed
-                // the hidden ones' buttons to VoiceOver.)
-                page(card, resize: resize, ids: ids)
-                    .id(card.id)
-                    .transition(.opacity)
-                .environment(\.cardRoom, containerLength)
-                .environment(\.cardArea, area)
-                .environment(\.cardFits, keyboard ? area - Theme.Space.l : 0)
-                .environment(\.cardTakesArea, true)
-                .simultaneousGesture(swipe(at: at, ids: ids), isEnabled: ids.count > 1)
-                #if os(iOS)
-                // On a phone a sideways drag anywhere opens the drawer or pages the strip (`DrawerPan`): on the card it pages.
-                .background { if ids.count > 1 { SwipePageMark() } }
-                #endif
+        VStack(alignment: .leading, spacing: 0) {
+            if let at = QuestionDockLogic.shown(ids, current: state.current, index: state.index), inCall || state.showing(ids) {
+                dockContent(card: cards[at], ids: ids, at: at)
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("question-dock")
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                shown = h
-                if abs(room.taskShown - h) >= 1 { room.taskShown = h }
+        }
+        .onAppear { bar.appeared() }
+        .onDisappear { bar.disappeared() }
+        .onChange(of: barScope) { old, new in
+            ActionBarModel.moved(from: old, to: new, key: key, itemManager: itemManager)
+        }
+    }
+
+    private func dockContent(card: DockCard, ids: [String], at: Int) -> some View {
+        let resize = resize(card.id)
+        let cap = cap(resize)
+        let keyboard = keyboardRoom
+        let nav = ids.count > 1 ? navHeight + Theme.Space.xs : 0
+        let area = cap > 0 ? max(cap - nav, Theme.Size.tapTarget) : 0
+        return VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if ids.count > 1 {
+                pager(at: at, ids: ids)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                        if abs(h - navHeight) >= 1 { navHeight = h }
+                    }
             }
-            .onChange(of: room.footer - shown - room.stackShown, initial: true) { _, o in
-                if abs(o - footerRest) >= 1 { footerRest = o }
-            }
-            // Where it stands, so a card answered elsewhere leaves the next in its place.
-            .onChange(of: card.id, initial: true) { _, id in
-                state.syncCards(ids, inCall: inCall, conversation: conversation)
-                state.current = id
-                state.index = ids.firstIndex(of: id) ?? at
-            }
-            .onDisappear { room.taskShown = 0 }
-            .background {
-                Color.clear.containerRelativeFrame(.vertical)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerLength = $0 }
-                    .hidden()
-            }
+            // One card drawn at a time: a question's page, picks and typed answers wait in `QuestionFormMemory` while
+            // the owner pages through the others or collapses the pager. (Every card kept mounted at no height showed
+            // the hidden ones' buttons to VoiceOver.)
+            page(card, resize: resize, ids: ids)
+                .id(card.id)
+                .transition(.opacity)
+            .environment(\.cardRoom, containerLength)
+            .environment(\.cardArea, area)
+            .environment(\.cardFits, keyboard ? area - Theme.Space.l : 0)
+            .environment(\.cardTakesArea, true)
+            .simultaneousGesture(swipe(at: at, ids: ids), isEnabled: ids.count > 1)
+            #if os(iOS)
+            // On a phone a sideways drag anywhere opens the drawer or pages the strip (`DrawerPan`): on the card it pages.
+            .background { if ids.count > 1 { SwipePageMark() } }
+            #endif
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("question-dock")
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            shown = h
+            if abs(room.taskShown - h) >= 1 { room.taskShown = h }
+        }
+        .onChange(of: room.footer - shown - room.stackShown, initial: true) { _, o in
+            if abs(o - footerRest) >= 1 { footerRest = o }
+        }
+        // Where it stands, so a card answered elsewhere leaves the next in its place.
+        .onChange(of: card.id, initial: true) { _, id in
+            state.syncCards(ids, inCall: inCall, conversation: conversation)
+            state.current = id
+            state.index = ids.firstIndex(of: id) ?? at
+        }
+        .onDisappear { room.taskShown = 0 }
+        .background {
+            Color.clear.containerRelativeFrame(.vertical)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerLength = $0 }
+                .hidden()
         }
     }
 
@@ -651,7 +666,7 @@ extension QuestionDock {
                                  key: SessionKey?, itemManager: String? = nil,
                                  store: TasksStore = .shared, model: AppModel = .shared,
                                  interactionsOf: ((TodoItem) -> [Interaction])? = nil) -> [DockCard] {
-        cards(own: own, conversation: conversation, store: store,
+        cards(own: own, conversation: conversation, store: store, model: model,
               shown: model.assistantShown(for: key, itemManager: itemManager),
               interactionsOf: interactionsOf)
     }
@@ -660,12 +675,81 @@ extension QuestionDock {
     /// approvals, each under its task's name.
     @MainActor static func cards(own: [DockCard], conversation: String,
                                  store: TasksStore = .shared,
+                                 model: AppModel = .shared,
                                  shown: AssistantLists.Shown? = nil,
                                  interactionsOf: ((TodoItem) -> [Interaction])? = nil) -> [DockCard] {
-        let interactionsOf = interactionsOf ?? { store.interactions($0) }
-        let model = AppModel.shared
-        let taskEntries = store.tasks(of: conversation, shown: shown).map { ($0.title, interactionsOf($0)) }
+        if let interactionsOf {
+            let taskEntries = store.tasks(of: conversation, shown: shown).map { ($0.title, interactionsOf($0)) }
+            return mergeCards(own: own, taskEntries: taskEntries, sessionFor: { model.session($0) })
+        }
+        let pending = model.aggregatePendingInteractions
+        guard !pending.isEmpty else {
+            return mergeCards(own: own, taskCards: [])
+        }
+        let group = model.hub?.group ?? ""
+        var pendingByKey: [SessionKey: [Interaction]] = [:]
+        for ix in pending where ix.answerableHere && ix.group == group {
+            pendingByKey[ix.sessionKey, default: []].append(ix)
+        }
+        guard !pendingByKey.isEmpty else {
+            return mergeCards(own: own, taskCards: [])
+        }
+        var taskEntries: [(title: String, interactions: [Interaction])] = []
+        for todo in store.tasks(of: conversation, shown: shown) where !todo.activeAgents.isEmpty {
+            var matched: [Interaction] = []
+            var seenIDs = Set<String>()
+            for agent in todo.activeAgents {
+                let key = SessionKey(group: group, machineID: agent.machineID, sessionID: agent.sessionID)
+                guard let candidates = pendingByKey[key] else { continue }
+                for ix in candidates where seenIDs.insert(ix.id).inserted {
+                    let owner = ix.manager.flatMap { $0.isEmpty ? nil : $0 } ?? model.latest(ix.sessionKey)?.manager
+                    if model.sameManager(owner, todo.manager) {
+                        matched.append(ix)
+                    }
+                }
+            }
+            if !matched.isEmpty {
+                taskEntries.append((todo.title, matched))
+            }
+        }
         return mergeCards(own: own, taskEntries: taskEntries, sessionFor: { model.session($0) })
+    }
+
+    /// Merges conversation-owned cards with precomputed task-sourced cards without touching any store.
+    nonisolated static func mergeCards(own: [DockCard], taskCards: [DockCard]) -> [DockCard] {
+        let own = own.filter { $0.interaction.answerableHere }
+        if taskCards.isEmpty {
+            if own.count <= 1 { return own }
+            var seen = Set<String>()
+            return own.filter { seen.insert($0.id).inserted }
+        }
+        var byID: [String: DockCard] = Dictionary(minimumCapacity: own.count + taskCards.count)
+        var items: [QuestionDockLogic.Item] = []
+        items.reserveCapacity(taskCards.count)
+        for card in taskCards where byID[card.id] == nil && card.interaction.answerableHere {
+            byID[card.id] = card
+            items.append(.init(id: card.id, createdAt: card.interaction.createdAt))
+        }
+        for card in own { byID[card.id] = card }
+        let order = QuestionDockLogic.order(
+            own: own.map { .init(id: $0.id, createdAt: $0.interaction.createdAt) },
+            tasks: items
+        )
+        return order.compactMap { byID[$0] }
+    }
+
+    /// Ordered card IDs for the conversation's own cards plus precomputed task-sourced cards.
+    nonisolated static func mergedIDs(own: [DockCard], taskCards: [DockCard]) -> [String] {
+        let own = own.filter { $0.interaction.answerableHere }
+        if taskCards.isEmpty {
+            if own.count <= 1 { return own.map(\.id) }
+            var seen = Set<String>()
+            return own.map(\.id).filter { seen.insert($0).inserted }
+        }
+        return QuestionDockLogic.order(
+            own: own.map { .init(id: $0.id, createdAt: $0.interaction.createdAt) },
+            tasks: taskCards.filter { $0.interaction.answerableHere }.map { .init(id: $0.id, createdAt: $0.interaction.createdAt) }
+        )
     }
 
     /// Merges conversation-owned cards with task-sourced cards using the same answerability and blocked-line rules.

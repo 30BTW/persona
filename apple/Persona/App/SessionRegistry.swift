@@ -322,9 +322,18 @@ final class SessionRegistry {
     var liveCellCountsForTests: (liveRetry: Int, liveCompaction: Int) {
         (liveRetryCells.count, liveCompactionCells.count)
     }
+
+    private(set) var trimRunsForTests = 0
+    private(set) var trimSortRunsForTests = 0
     #endif
 
     // MARK: Bounded LRU trimming
+
+    /// Low-water target after a high-water breach so burst inserts evict in batches instead of sorting on every miss.
+    static func trimTargetLimit(for highWater: Int) -> Int {
+        guard highWater > 0 else { return 0 }
+        return highWater - (highWater / 4)
+    }
 
     private func touchCell<Key: Hashable>(_ key: Key, in uses: inout [Key: UInt64]) {
         cellTouchTick &+= 1
@@ -339,17 +348,69 @@ final class SessionRegistry {
         isLive: (Key) -> Bool
     ) {
         guard cells.count > limit else { return }
-        let removable = cells.keys.filter { !protected($0) }
-        let excess = cells.count - limit
-        guard excess > 0, !removable.isEmpty else { return }
-        let dropCount = min(excess, removable.count)
-        let ordered = removable.sorted { a, b in
-            let aLive = isLive(a)
-            let bLive = isLive(b)
-            if aLive != bLive { return !aLive }
-            return uses[a, default: 0] < uses[b, default: 0]
+        #if DEBUG
+        trimRunsForTests += 1
+        #endif
+        let targetLimit = Self.trimTargetLimit(for: limit)
+        let excess = cells.count - targetLimit
+        guard excess > 0 else { return }
+
+        var dead: [Key] = []
+        var live: [Key] = []
+        var removableCount = 0
+        for key in cells.keys where !protected(key) {
+            removableCount += 1
+            if isLive(key) {
+                live.append(key)
+            } else {
+                dead.append(key)
+            }
         }
-        for key in ordered.prefix(dropCount) {
+        guard removableCount > 0 else { return }
+
+        let dropCount = min(excess, removableCount)
+        if dropCount >= removableCount {
+            for key in dead {
+                cells[key] = nil
+                uses[key] = nil
+            }
+            for key in live {
+                cells[key] = nil
+                uses[key] = nil
+            }
+            return
+        }
+
+        if dead.count >= dropCount {
+            if dead.count == dropCount {
+                for key in dead {
+                    cells[key] = nil
+                    uses[key] = nil
+                }
+            } else {
+                #if DEBUG
+                trimSortRunsForTests += 1
+                #endif
+                let ordered = dead.sorted { uses[$0, default: 0] < uses[$1, default: 0] }
+                for key in ordered.prefix(dropCount) {
+                    cells[key] = nil
+                    uses[key] = nil
+                }
+            }
+            return
+        }
+
+        for key in dead {
+            cells[key] = nil
+            uses[key] = nil
+        }
+        let remaining = dropCount - dead.count
+        guard remaining > 0 else { return }
+        #if DEBUG
+        trimSortRunsForTests += 1
+        #endif
+        let orderedLive = live.sorted { uses[$0, default: 0] < uses[$1, default: 0] }
+        for key in orderedLive.prefix(remaining) {
             cells[key] = nil
             uses[key] = nil
         }
