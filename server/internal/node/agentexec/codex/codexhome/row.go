@@ -81,13 +81,22 @@ func UnavailableRow(s proto.Session, p RowPorts) proto.Session {
 	row := proto.Session{
 		SessionID: s.SessionID, Agent: s.Agent, AgentName: s.AgentName, AgentSurface: s.AgentSurface,
 		Title: s.Title, Cwd: s.Cwd, WorkspaceCwd: s.WorkspaceCwd, RepoRoot: s.RepoRoot, Worktree: s.Worktree,
-		Branch: s.Branch, Model: s.Model, Effort: s.Effort, UpdatedAt: s.UpdatedAt, Rev: s.Rev,
+		Branch: s.Branch, Model: s.Model, RequestedModel: s.RequestedModel, PermissionMode: s.PermissionMode,
+		Effort: s.Effort, Efforts: s.Efforts, ServiceTier: s.ServiceTier, ServiceTiers: s.ServiceTiers,
+		LastText: s.LastText, UpdatedAt: s.UpdatedAt, Rev: s.Rev,
 		ContextTokens: s.ContextTokens, ContextWindow: s.ContextWindow,
+		StartedByPersona: s.StartedByPersona,
 		// A scan gap is not consumption; keep the last confirmed native queue for reloads.
 		Queued: s.Queued, QueuedRelayed: s.QueuedRelayed,
 		SourceKind: s.SourceKind, SourceInstanceID: s.SourceInstanceID, SourceThreadID: s.SourceThreadID,
 		ParentThreadID: s.ParentThreadID, ParentSessionID: s.ParentSessionID, RootSessionID: s.RootSessionID,
 		IsSubagent: s.IsSubagent, Status: proto.StatusUnknown, Capabilities: &proto.SessionCapabilities{},
+	}
+	if cid := s.CreationID(); cid != "" {
+		row.SetCreationID(cid)
+	}
+	if s.AgentIntroduced() {
+		row.SetAgentIntroduced(true)
 	}
 	if withdrawn := p.withdrawn(s.SessionID); len(withdrawn) > 0 {
 		row.SetWithdrawnQueuedIDs(withdrawn)
@@ -101,6 +110,10 @@ func UnavailableRow(s proto.Session, p RowPorts) proto.Session {
 		kind := host.ParsePane(agent.paneID).Kind
 		if kind == host.Herdr || kind == host.HerdrCore {
 			row.PaneID, row.TabID, row.WorkspaceID = agent.paneID, agent.tabID, agent.workspaceID
+			row.Host = s.Host
+			row.SpaceKind, row.SpaceID, row.SpaceName, row.SpaceIndex = s.SpaceKind, s.SpaceID, s.SpaceName, s.SpaceIndex
+			row.SlotID, row.SlotIndex, row.SlotName = s.SlotID, s.SlotIndex, s.SlotName
+			row.PaneIndex = s.PaneIndex
 			row.Status = s.Status
 			if agent.agentStatus != "" {
 				row.Status = agent.agentStatus

@@ -25,8 +25,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -677,4 +679,100 @@ func assertCodexRefreshUnavailable(t *testing.T, row proto.Session) {
 	if row.Status != proto.StatusUnknown || row.Capabilities == nil || *row.Capabilities != (proto.SessionCapabilities{}) {
 		t.Fatalf("unavailable row = %+v (%+v), want unknown with no capabilities", row, row.Capabilities)
 	}
+}
+
+func TestCodexListKeepsJoinedLiveHerdrPaneStableDuringRolloutRefresh(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	synctest.Test(t, func(t *testing.T) {
+		n := boundedTestNode(t)
+		n.hosts = host.NewRegistry(&fakeTakeoverLauncherHost{kind: host.Herdr})
+		n.takeovers.lockHeld = func(codexSource) bool { return false }
+		home := canonicalCodexHome(n.codexHome(), n.home)
+		const (
+			id     = "bef00000-0000-4000-8000-000000000010"
+			todoID = "todo_eaac6170309dfb5a"
+		)
+		now := time.Now()
+		path := writeCodexTestRollout(t, home, id, n.home, "codex-tui", "cli", now)
+		n.registerCanonicalCodex(home, id, path)
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex", TodoCreationID: todoID})
+		owner := &codexRemote{
+			n:     n,
+			spec:  proto.CodexServer{ID: "discovered-live", Home: home},
+			ready: true,
+			threads: map[string]remoteThread{
+				id: {id: id, publicID: id, status: proto.StatusDone, joined: true, cwd: n.home, model: "gpt-5.4", effort: "high"},
+			},
+		}
+		n.codices.mu.Lock()
+		n.codices.remotes["discovered-live"] = owner
+		n.codices.mu.Unlock()
+		seedLiveAgent(n, id, host.Agent{
+			Agent: "codex", PaneID: "w7:p3", TabID: "w7:t3", WorkspaceID: "w7",
+			Cwd: n.home, ForegroundCwd: n.home, AgentStatus: proto.StatusDone,
+			Tokens: map[string]string{"persona_todo_ref": todoID + "@m1/" + id},
+		})
+
+		list := func() []proto.Session { return n.sessionList(context.Background(), false) }
+		encodeRow := func(rows []proto.Session) []byte {
+			t.Helper()
+			data, err := json.Marshal(requireCodexSession(t, rows, id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return data
+		}
+
+		baselineRows := list()
+		baseline := requireCodexSession(t, baselineRows, id)
+		if !baseline.StartedByPersona || baseline.CreationID() != todoID ||
+			baseline.PaneID != "w7:p3" || baseline.Host != "herdr" || baseline.SpaceKind != "herdr" || baseline.SpaceID != "w7" ||
+			baseline.SourceKind != "" || baseline.CodexRoute != codexdaemon.RouteAppServer ||
+			baseline.Capabilities == nil || !baseline.Capabilities.Terminal {
+			t.Fatalf("unexpected baseline live pane row: %+v (caps=%+v)", baseline, baseline.Capabilities)
+		}
+		want := encodeRow(baselineRows)
+
+		expireRollouts(home, true)
+		index := &n.codices.index
+		const grace = 2 * time.Second
+		index.mu.Lock()
+		index.homes[home].fresh = time.Time{}
+		index.refreshGrace = grace
+		index.mu.Unlock()
+		entered, release := blockCodexGlobsFor(t, n, home, &rolloutRefreshGlob)
+		first := encodeRow(list())
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("rollout refresh did not reach the glob hook")
+		}
+		refresh := rolloutCacheFor(home).refresh.Load()
+		synctest.Sleep(750 * time.Millisecond)
+
+		if !bytes.Equal(first, want) {
+			t.Fatalf("live herdr pane row changed when rollout refresh started\nbefore: %s\nfirst:  %s", want, first)
+		}
+		if during := encodeRow(list()); !bytes.Equal(during, want) {
+			t.Fatalf("live herdr pane row changed during grace-period rollout refresh\nbefore: %s\nduring: %s", want, during)
+		}
+
+		// Once the refresh outlives grace, the unavailable fallback must still retain Persona provenance and pane placement
+		// so manager hidden_in_agents decoration does not flip.
+		synctest.Sleep(grace - time.Since(refresh.started) + time.Millisecond)
+		stalled := requireCodexSession(t, list(), id)
+		if !stalled.StartedByPersona || stalled.CreationID() != todoID ||
+			stalled.PaneID != "w7:p3" || stalled.Host != baseline.Host || stalled.SpaceKind != baseline.SpaceKind ||
+			stalled.SpaceID != baseline.SpaceID || stalled.SlotID != baseline.SlotID {
+			t.Fatalf("stalled unavailable fallback lost provenance or placement: %+v", stalled)
+		}
+		if stalled.SourceKind != "codex_app_server" || stalled.SourceInstanceID != "discovered-live" {
+			t.Fatalf("stalled unavailable fallback did not fall back to app-server owner: %+v", stalled)
+		}
+
+		release()
+		if recovered := encodeRow(list()); !bytes.Equal(recovered, want) {
+			t.Fatalf("live herdr pane row did not recover identically after rollout refresh\nbefore:    %s\nrecovered: %s", want, recovered)
+		}
+	})
 }

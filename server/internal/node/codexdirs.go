@@ -122,6 +122,7 @@ func (n *Node) removeCodexHomesLocked(shouldRemove func(string) bool) ([]string,
 		homes = append(homes, src.home)
 		delete(r.threads, id)
 		delete(r.lastRows, id)
+		delete(r.lastPaneRows, id)
 		delete(r.liveRollouts, id)
 		delete(r.liveEndpoints, id)
 		delete(r.liveCanQuit, id)

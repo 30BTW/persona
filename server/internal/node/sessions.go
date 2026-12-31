@@ -411,6 +411,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	if n.peer != nil {
 		n.checkpoints.NoteEnds(checkpointPort{n: n}, n.logf, out)
 	}
+	n.saveLiveCodexPaneRows(out, agents, pass)
 	n.attachSessionRoutes(out, agents)
 	if probe := n.foregroundStall.Observe(out, now, func(s *proto.Session) bool {
 		return foregroundStallHostExcluded(s) ||

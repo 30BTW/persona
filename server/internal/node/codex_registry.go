@@ -45,6 +45,7 @@ type codexRegistry struct {
 	paneReads          codexPaneReads
 	assistantMisses    *lru[string, codexAssistantMiss]
 	lastRows           map[string]proto.Session // immutable last observations, reused when their home is inaccessible
+	lastPaneRows       map[string]proto.Session // enriched last live pane rows, reused during grace-period rollout refreshes
 	listedHomes        map[string]int           // threads per home when a list last read it (codexhome.ListCoverage)
 	listSeq, savedSeq  uint64
 	config             proto.CodexConfig
@@ -1209,6 +1210,47 @@ func (n *Node) lastCodexRow(id string) (proto.Session, bool) {
 	row, ok := n.codices.lastRows[id]
 	n.codices.mu.Unlock()
 	return row, ok
+}
+
+func (n *Node) lastCodexPaneRow(id string) (proto.Session, bool) {
+	if n.codices == nil {
+		return proto.Session{}, false
+	}
+	n.codices.mu.Lock()
+	row, ok := n.codices.lastPaneRows[id]
+	n.codices.mu.Unlock()
+	return row, ok
+}
+
+func (n *Node) saveLiveCodexPaneRows(rows []proto.Session, agents map[string]host.Agent, pass *listRound) {
+	if n.codices == nil {
+		return
+	}
+	var next map[string]proto.Session
+	n.codices.mu.Lock()
+	prev := n.codices.lastPaneRows
+	for i := range rows {
+		s := &rows[i]
+		a, live := agents[s.SessionID]
+		if !live || s.Agent != "codex" || s.PaneID == "" || s.PaneID != a.PaneID {
+			continue
+		}
+		if pass.codexFacts().rowUnavailable(s.SessionID) {
+			if p, ok := prev[s.SessionID]; ok && p.PaneID == a.PaneID {
+				if next == nil {
+					next = make(map[string]proto.Session, len(prev))
+				}
+				next[s.SessionID] = p
+			}
+			continue
+		}
+		if next == nil {
+			next = make(map[string]proto.Session, max(len(prev), 1))
+		}
+		next[s.SessionID] = *s
+	}
+	n.codices.lastPaneRows = next
+	n.codices.mu.Unlock()
 }
 
 func (n *Node) codexSessions(seen map[string]bool) []proto.Session {
