@@ -114,6 +114,16 @@ func serveMCPToolsExtensionForTest() {
 					case "mcptest_save":
 						return wire.MCPToolDescribeResult{Summary: `Save a note "x"`}, nil
 					case "mcptest_send", "mcptest_mail", "mcptest_post":
+						var describeArgs struct {
+							To string `json:"to"`
+						}
+						_ = json.Unmarshal(p.Args, &describeArgs)
+						switch describeArgs.To {
+						case "long-summary":
+							return wire.MCPToolDescribeResult{Summary: strings.Repeat("x", mcpWriteSummaryRunes) + "Z"}, nil
+						case "boundary-summary":
+							return wire.MCPToolDescribeResult{Summary: strings.Repeat("y", mcpWriteSummaryRunes)}, nil
+						}
 						return wire.MCPToolDescribeResult{Summary: "Send a message to the team"}, nil
 					case "mcptest_env":
 						return wire.MCPToolDescribeResult{Summary: "Save a deployment's settings"}, nil

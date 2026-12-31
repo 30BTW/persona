@@ -872,6 +872,7 @@ go server/internal/extmgr/moduleslot core
 go server/internal/extmgr/nodecallback core
 go server/internal/extmgr/nodeslots core
 go server/internal/extmgr/outboundhooks core
+go server/internal/extmgr/outwardpreview core
 go server/internal/extmgr/outwardwrite core
 go server/internal/extmgr/owneraction core
 go server/internal/extmgr/procdrain core

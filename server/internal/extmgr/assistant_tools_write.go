@@ -100,9 +100,12 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	if fullSummary == "" {
 		return proto.TextResult(name+": the extension did not say what this would do", true)
 	}
+	summaryRunes := []rune(fullSummary)
+	fullSummaryRunes := len(summaryRunes)
 	summary := fullSummary
-	if runes := []rune(summary); len(runes) > mcpWriteSummaryRunes {
-		summary = string(runes[:mcpWriteSummaryRunes])
+	summaryTruncated := fullSummaryRunes > mcpWriteSummaryRunes
+	if summaryTruncated {
+		summary = string(summaryRunes[:mcpWriteSummaryRunes])
 	}
 
 	// One request id per card/call. The program runs mcp_tools.do at most once for it; the hub never resends a do
@@ -145,6 +148,7 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 			return proto.TextResult(name+": "+i18n.T(h.userLang(), "extmgr-assistant_tools.text_fields_unreadable"), true)
 		}
 		ix.MessagePreview, ix.RequiresReview = preview, true
+		ix.MessagePreview = applySummaryCapPreview(ix.MessagePreview, fullSummaryRunes, summaryTruncated)
 	}
 	unansweredText := prompts.RenderSettingUnanswered()
 	// The replacement scope names the tool so a newer card for the same conversation/tool replaces a pending one,
@@ -287,6 +291,26 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	// id and status), or the card was cancelled. mcp_tools.do never ran; report the coordinator's honest text as an
 	// error so the model does not retry unless the owner asks again.
 	return proto.TextResult(name+": "+outcome.Text, true)
+}
+
+// applySummaryCapPreview records that the describe summary was cut to mcpWriteSummaryRunes on an outward card's
+// preview. It keeps a body truncation reason and its original rune count when the preview already carried one, and
+// synthesizes a metadata-only preview when extraction produced none so the truncation is never lost.
+func applySummaryCapPreview(preview *proto.ApprovalMessagePreview, fullSummaryRunes int, summaryTruncated bool) *proto.ApprovalMessagePreview {
+	if !summaryTruncated {
+		return preview
+	}
+	if preview == nil {
+		preview = &proto.ApprovalMessagePreview{}
+	}
+	if !preview.Truncated || preview.OriginalRunes == 0 {
+		preview.OriginalRunes = fullSummaryRunes
+	}
+	preview.Truncated = true
+	if preview.TruncationReason == "" {
+		preview.TruncationReason = proto.MessagePreviewTruncationSummary
+	}
+	return preview
 }
 
 func mcpWritePayloadHash(extID, toolName string, args json.RawMessage) string {
