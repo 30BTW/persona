@@ -342,11 +342,11 @@ struct PlanOverlapAndSubtaskRollupTests {
         hub.on("GET", "/api/v1/todos", json: #"{"todos":[]}"#)
         let store = TasksStore(todoStore: makeTodoStore(), toast: { _ in })
         let zero = PlanChoices()
-        #expect(zero.startDirect(plan, store: store) == nil, "zero active rows never sends an empty start")
+        #expect(zero.startDirect(plan, store: store, api: hub.client) == nil, "zero active rows never sends an empty start")
 
         let direct = PlanChoices()
         direct.setOverlapStartAnyway(true, index: 0)
-        await direct.startDirect(plan, store: store)?.value
+        await direct.startDirect(plan, store: store, api: hub.client)?.value
 
         let permission = PlanChoices()
         permission.setOverlapStartAnyway(true, index: 0)
@@ -357,7 +357,7 @@ struct PlanOverlapAndSubtaskRollupTests {
         ], readyCount: 1, blockedCount: 0)
         permission.preview = review
         permission.previewKey = permission.makePreviewKey(for: plan, edits: nil, resolution: overlap)
-        await permission.startChecked(plan, store: store)?.value
+        await permission.startChecked(plan, store: store, api: hub.client)?.value
 
         let directData = try #require(hub.sent("POST", startPath).first?.body)
         let directBody = try #require(try JSONSerialization.jsonObject(with: directData) as? [String: Any])
