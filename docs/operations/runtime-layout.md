@@ -132,7 +132,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `shells/` | Operator and [Hub](../../server/internal/hub/web_shells.go) | No | No | Operator-installed Web Shell bundles. A browser with the `persona_web_shell=local/<id>` cookie reads `shells/<id>/index.html` and its assets. |
 | `task-workspaces/` | [Node task execution](../../server/internal/node/taskworkspace/local/task_workspace.go) | No | No | Node-managed worktrees, private Git objects, and task execution state survive a Hub upgrade in place. |
 | `task-workspaces/stores/` | [Node work stores](../../server/internal/node/taskworkspace/local/managedworkspace/store.go) | No | No | Node-managed bare Git repositories hold the objects and branches shared by each repository's task worktrees. |
-| `artifacts/` | [Hub web publishing](../../server/internal/hub/artifacts_store.go) | No | No | Content-addressed static site blobs for published web pages survive Hub upgrades in place. |
+| `artifacts/` | [Hub web publishing](../../server/internal/hub/artifacts/artifacts_store.go) | No | No | Content-addressed static site blobs for published web pages survive Hub upgrades in place. |
 | `start-requests/` | [Node Agent starts](../../server/internal/node/startreceipt/store.go) | No | No | Durable Agent start reservations and recent receipts owned by the Node. Hub upgrades and rollbacks leave these in place. |
 | `finished-terminal-tails/` | [Node terminal reclaim](../../server/internal/node/finished_close.go) | No | No | Node-local terminal tails saved before reclaiming finished Agent panes. |
 | `start-evidence/` | [Node start diagnostics](../../server/internal/node/startevidence_bundle.go) | No | No | Capped local bundles (start script, pane capture, record) kept after a failed Agent start for diagnosis; safe to delete. |
@@ -169,7 +169,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `persona-link-task.xml` | [Persona Link](../../server/cmd/persona-link/winservice.go) | No | No | Persona Link's Windows service registration. |
 | `migration-backup/` | [Persona Link migration](../../apple/PersonaLink/App/Sources/PersonaLink/LegacyMigration.swift) | No | No | Local backups of legacy macOS LaunchAgents and helper binaries created during SMAppService migration. |
 | `node-switch.*` | [Persona Link Node switch](../../server/cmd/persona-link/nodeswitch.go) | No | No | Local Node service switch lock and retained service preimage. |
-| `machine-uid` | [Node](../../server/internal/node/machineuid.go) | No | No | Stable machine identity that belongs to the Node. |
+| `machine-uid` | [Node](../../server/internal/node/machineops/local/identity.go) | No | No | Stable machine identity that belongs to the Node. |
 | `node-signing.json` | [Node signing](../../server/internal/update/macsign.go) | No | No | Local Node signing preferences belong to that computer. |
 | `cwd-todos.json` | [To-do CLI](../../server/internal/todocli/bindings.go) | No | No | Local directory bindings (0600). Hub and Manager upgrades leave them in place. |
 | `report-outbox/` | [Worker report transport](../../server/internal/nodeclient/report_queue.go) | No | No | Node-local worker reports, including accepted read-only reports, retry after reconnect. Permanently refused files stay in the private `dead-letter/` subdirectory and are excluded from replay. |
@@ -179,7 +179,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `node-plugins/` | [Node extension host](../../server/internal/node/localext/program/host.go) | No | No | Node-side extension programs and local data belong to the computer. |
 | `health/` | [Manager and Node](../../server/internal/identity/paths.go) | No | No | Private health workspace on the Node is outside Hub upgrade recovery. |
 | `health-m-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/` | [Manager and Node](../../server/internal/identity/paths.go) | No | No | Another Manager's private health workspace on the Node. |
-| `usage/` | [Node usage](../../server/internal/node/usagewindows.go) and local collectors | No | No | The Node keeps its usage cache in `usage/windows.json`. Collectors can publish [local usage snapshots](../server/usage-windows.md#local-usage-snapshots) in `usage/sources/`. These files belong to the computer and stay in place during Hub upgrades and rollbacks. |
+| `usage/` | [Node usage](../../server/internal/node/agentexec/usagequota/orchestrator/windows.go) and local collectors | No | No | The Node keeps its usage cache in `usage/windows.json`. Collectors can publish [local usage snapshots](../server/usage-windows.md#local-usage-snapshots) in `usage/sources/`. These files belong to the computer and stay in place during Hub upgrades and rollbacks. |
 | `assistant-bin/` | [Node Assistant launcher](../../server/internal/node/clicall.go) | No | No | Generated Node launcher shims for the Assistant. |
 | `assistant-bins/` | [Node Assistant launcher](../../server/internal/node/clicall.go) | No | No | Generated per-launcher variants of Assistant shims. |
 | `launcher-settings/` | [Node launchers](../../server/internal/node/launcher_settings.go) | No | No | Merged launcher settings are regenerated on launch by the Node. |
@@ -211,7 +211,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `space-work/` | [Node Space task workspaces](../../server/internal/node/workspace_space.go) | No | No | Node-managed Space task execution directories, sibling to `tracks/`, with their own ownership receipts and lifecycle. |
 | `worktrees/` | [Node and terminal engines](../../server/internal/node/machineops/probe/storage.go) | No | No | Git worktrees stored under the runtime by a terminal or Node setup. |
 | `guest-meeting/` | [Node meeting guests](../../server/internal/node/assistant_guest.go) | No | No | Node-local work directories for short-lived meeting guests. |
-| `memory-merge/` | [Node memory merge](../../server/internal/node/memory_merge.go) | No | No | Node-local recovery files from Assistant memory merge runs. |
+| `memory-merge/` | [Node memory merge](../../server/internal/node/assistant/memory/merge.go) | No | No | Node-local recovery files from Assistant memory merge runs. |
 | `memory-dream/` | [Node memory organization](../../server/internal/node/localext/dream_change.go) | No | No | Node-local receipts and recovery copies for Assistant memory organization. |
 | `agy-proxy` | [Node Antigravity bridge](../../server/internal/node/agybridge.go) | No | No | Node-local Antigravity bridge endpoint information. |
 | `agy-hooks.off` | [Node Antigravity hooks](../../server/internal/node/agyhooks.go) | No | No | Local preference to leave Antigravity hooks uninstalled. |

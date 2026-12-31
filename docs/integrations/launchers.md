@@ -472,7 +472,7 @@ Speed is start-only: it is not kept in the execution fingerprint or herdr's auto
   Enter (or selecting the default on a phone dialog card) records the key as rejected, leaving later sessions from this launcher without credentials. The user entered the key themselves in Settings › Models,
   so before execing claude, `personad launch` records it as approved, equivalent to selecting Yes in the dialog: the key's last 20 characters (Claude Code's key identifier) are written to
   `customApiKeyResponses.approved` in Claude's global configuration (`$CLAUDE_CONFIG_DIR` or `.claude.json` under home; old `~/.claude/.config.json` when in use),
-  and removed from `rejected` (`node/apikeyapproval.go`). Writes use Claude's own configuration lock
+  and removed from `rejected` (`node/agentexec/claude/apikeyapproval.go`). Writes use Claude's own configuration lock
   (`<config path>.lock` directory, stale after 10 seconds), avoiding concurrent writes with running claude. Already approved keys are not rewritten; no write occurs before a configuration file exists (first run,
   when Claude handles onboarding). Write failures print one line to stderr and startup continues. Headless `-p` (assistant) does not ask in the first place.
 - Before settings arrive after a hub restart or node reconnection, `personad launch` reports “hub 还没发过来” (“hub hasn't sent them yet”). A provider out of this computer's scope is never named to it, so the same message appears.
@@ -556,7 +556,7 @@ Persona never upgrades its CLI and never sends a repair agent to it (the health 
 
 A manager from before local launchers would treat the record as a gateway launcher: delete local registrations before going back to one.
 
-## Parameters on the launcher page (`node/launcherprobe.go`)
+## Parameters on the launcher page (`node/machineops/probe/launcherprobe.go`)
 
 Reading only the text of a ~/.zshrc function cannot reveal what helpers such as `_claude_proxy URL TOKEN MODEL WINDOW` or local variables ultimately set. node therefore actually runs the launcher in a
 subshell, replacing `claude` / `codex` / the internal Codex-fork CLI / `dsh` / `command` / `env` with stubs that print only the environment and arguments the Agent would receive. Comparing these with the shell's own

@@ -2768,7 +2768,7 @@ items:
     evidence:
       issues: [26440, 26444, 26825]
       paths:
-        - server/internal/hub/artifacts_http.go
+        - server/internal/hub/artifacts/artifacts_http.go
         - server/internal/hub/artifacts_test.go
         - web/src/views/artifacts/PublishedPages.tsx
         - apple/Persona/Views/WebPublishing/UploadArtifactModel.swift
@@ -2804,7 +2804,7 @@ items:
       issues: [27892, 27909]
       paths:
         - server/internal/db/owner_subjects.go
-        - server/internal/hub/artifacts_http.go
+        - server/internal/hub/artifacts/artifacts_http.go
         - web/src/views/artifacts/PublishedPages.tsx
         - web/src/views/artifacts/ArtifactSignIn.tsx
         - docs/server/web-publishing.md

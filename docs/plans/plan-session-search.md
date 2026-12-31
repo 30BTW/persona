@@ -30,9 +30,10 @@ It also rules out writing a second indexer inside Persona. This plan answers how
 ### How a node reads sessions
 
 - **Claude Code**: `<config dir>/projects/<cwd>/<session>.jsonl`, in every config directory the node knows
-  (`claudeConfigDirs`, `projectDirs` in `server/internal/node/claudedirs.go`: the default, launcher profiles, running
-  claudes' `CLAUDE_CONFIG_DIR`, the hub's list), minus blocked directories and folders (`claudeDirBlocked`,
-  `cwdBlocked`).
+  (`ClaudeDirs.ConfigDirs` / `ClaudeDirs.ExistingDirs` in `server/internal/node/machineops/claude_dirs.go`, and
+  `Node.projectDirs` in `server/internal/node/claude_projects.go`: the default, launcher profiles, running
+  claudes' `CLAUDE_CONFIG_DIR`, the hub's list), minus blocked directories and folders (`ClaudeDirs.Blocked`,
+  `ClaudeDirs.CwdBlocked` in `server/internal/node/machineops/claude_dirs.go`).
 - **Codex and compatible CLIs**: `<home>/sessions/YYYY/MM/DD/rollout-*.jsonl` and `<home>/archived_sessions/`
   (`codexPath` in `server/internal/node/codex.go`).
 - **Codex App**: the App deletes rollouts once a chat's history moves into its SQLite database (#3305). The node reads

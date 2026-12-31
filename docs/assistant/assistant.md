@@ -934,7 +934,7 @@ merges such a message into the turn with `turn/steer` ("Codex" below); a Claude 
     report belongs to nobody's message: the switch decides. When one turn ends and the next starts between two session lists, the
     manager sees one round: a waiting background message's turn is then not marked, and a marked round's mark covers the turn that
     follows it. Codex needs none of this: `turn/steer` merges the message.
-- **Node** (`node/assistant_interject.go`): when such a message reaches a chat that is busy, runs Claude on the CLI (not a runtime) and
+- **Node** (`node/assistant/send_claude.go`, `node/assistant/interject.go`): when such a message reaches a chat that is busy, runs Claude on the CLI (not a runtime) and
   whose `system/init` named `claude_code_version` 2.1.139 or later, the message gets `prompts/assistant/interject.md`
   after its live snapshot, and once it is written the node sends the control request `{"subtype":"background_tasks"}` (Ctrl+B: every
   in-flight foreground Bash command and subagent goes on in the background). The model then reads the message right after the tool that
@@ -3844,7 +3844,7 @@ Settings › Assistant › Memory shows the saved title, category and text of ea
 Edit those fields in the form or confirm Delete in the detail view. Persona keeps the note's other metadata and its index
 link. If the note changed while the form was open, saving keeps the newer copy and leaves the user's draft available.
 
-- **The directory** (`node/memory.go` `memoryDir`): for the assistant's own directory it is always
+- **The directory** (`node/assistant/memory/memory.go` `Owner.Dir`): for the assistant's own directory it is always
   `<the node's default Claude config directory>/projects/<encoded assistant directory>/memory`, whichever directories
   exist. The Memory page, Codex and the other runtimes (`memory_dir`) and dreaming resolve it there.
 - **Claude Code**: every assistant start's settings carry `autoMemoryDirectory` with that directory
@@ -3860,7 +3860,7 @@ link. If the note changed while the form was open, saving keeps the newer copy a
   section, the other runtimes without the Memory section, `memory_dir` and the memory tools. The memory line of the
   instructions (`assistant/claude_md.md`) tells the assistant not to write memory and to propose lasting preferences and
   corrections for the user's own collaboration rules instead. The directory, its notes and the Memory page stay as they are.
-- **The copies other profiles hold** (`node/memory_merge.go`) are merged before the directory is handed to a
+- **The copies other profiles hold** (`node/assistant/memory/merge.go`) are merged before the directory is handed to a
   conversation, the Memory page or dreaming, under the lock the memory API takes. The check runs each time (under a
   millisecond with twenty notes), because a conversation that was already running keeps the settings it started with
   until it restarts. A note only a copy has is copied in with its modification time and its `MEMORY.md` line. The
