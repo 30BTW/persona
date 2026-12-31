@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,12 +21,12 @@ func TestMemoryExtensionStandingBytesCarried(t *testing.T) {
 		return wire.MemoryEntriesResult{Tagged: true, StandingBytes: n,
 			Entries: []wire.MemoryEntry{{ID: "qa-" + strconv.Itoa(n), Text: "qa: entry", Status: "active", Standing: true}}}
 	}
-	b, failed := memoryExtensionMerge([]extmgr.MemorySourceRead{
+	b := extensionBatch(kbtools.MergeProviderReads([]extmgr.MemorySourceRead{
 		{Name: "qa-one", Pages: []wire.MemoryEntriesResult{page(1000)}},
 		{Name: "qa-two", Pages: []wire.MemoryEntriesResult{page(5000)}},
-	})
-	if failed || b.StandingBytes != 5000 {
-		t.Errorf("merged standing_bytes = %d (failed %v), want 5000", b.StandingBytes, failed)
+	}))
+	if b.failed || b.StandingBytes != 5000 {
+		t.Errorf("merged standing_bytes = %d (failed %v), want 5000", b.StandingBytes, b.failed)
 	}
 	if got := b.standingOnly().StandingBytes; got != 5000 {
 		t.Errorf("standingOnly kept %d", got)

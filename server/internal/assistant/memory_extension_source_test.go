@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
@@ -28,9 +29,6 @@ func qaMemoryPage(entries ...wire.MemoryEntry) []wire.MemoryEntriesResult {
 	return []wire.MemoryEntriesResult{{Tagged: true, Entries: entries}}
 }
 
-// memoryExtensionTestBatch maps one source's pages through the domain parser directly, with the same
-// entry, tag, ordering and budget result the production merge uses. Tests about multiple sources,
-// duplicates across sources or failed sources call memoryExtensionMerge.
 func memoryExtensionTestBatch(pages []wire.MemoryEntriesResult) memoryExtensionBatch {
 	entries, tagged, standingBytes, _ := memoryapp.BatchOf(pages)
 	return memoryExtensionBatch{Entries: entries, Tagged: tagged, StandingBytes: standingBytes}
@@ -43,14 +41,14 @@ func (b memoryExtensionBatch) assistantEntries() []proto.AssistantEntry {
 
 // Merge rules: failed source contributes nothing, untagged entries are unknown, duplicate ids keep the first.
 func TestMemoryExtensionMerge(t *testing.T) {
-	b, failed := memoryExtensionMerge([]extmgr.MemorySourceRead{
+	b := extensionBatch(kbtools.MergeProviderReads([]extmgr.MemorySourceRead{
 		{Extension: "qa-memory", Name: "QA Memory", Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "qa: a", Status: "active", OriginSpace: "qa-plain"})},
 		{Extension: "qa-old", Name: "QA Old", Pages: []wire.MemoryEntriesResult{{Entries: []wire.MemoryEntry{
 			{ID: "qa-a", Text: "qa: again", Status: "active"}, {ID: "qa-b", Text: "qa: b", Status: "active"}}}}},
 		{Extension: "qa-broken", Name: "QA Broken", Err: errors.New("no answer in 5s")},
-	})
-	if !failed || !b.Tagged || len(b.Entries) != 2 || strings.Join(b.Names, ",") != "QA Memory,QA Old" {
-		t.Fatalf("%+v failed %v", b, failed)
+	}))
+	if !b.failed || !b.Tagged || len(b.Entries) != 2 || strings.Join(b.Names, ",") != "QA Memory,QA Old" {
+		t.Fatalf("%+v failed %v", b, b.failed)
 	}
 	if got := b.assistantEntries(); got[0].ID != memoryExtensionIDPrefix+"qa-a" || got[0].OriginSpace != "qa-plain" || got[1].ID != memoryExtensionIDPrefix+"qa-b" || got[1].OriginSpace != entryTrackUnknown {
 		t.Fatalf("%+v", b.Entries)
@@ -59,8 +57,8 @@ func TestMemoryExtensionMerge(t *testing.T) {
 	if u := s.memoryExtensionUses(context.Background(), true)(memoryExtensionBatch{Entries: b.Entries[1:]}.assistantEntries()[0]); u.Known || !u.Sensitive() {
 		t.Errorf("an untagged source's entry = %+v, want not known", u)
 	}
-	if b, failed := memoryExtensionMerge(nil); failed || len(b.Entries) != 0 {
-		t.Errorf("no sources: %+v %v", b, failed)
+	if b := extensionBatch(kbtools.MergeProviderReads(nil)); b.failed || len(b.Entries) != 0 {
+		t.Errorf("no sources: %+v %v", b, b.failed)
 	}
 }
 
@@ -165,19 +163,6 @@ func TestDecisionsQueryMemoryField(t *testing.T) {
 		if got := memory(args); got != "" {
 			t.Errorf("%s: memory = %s, want none", args, got)
 		}
-	}
-}
-
-// A main-space conversation's context carries the standing section on the owner's computer, never the finance entry from qa-finance, and nothing on another computer.
-func TestContextStandingMemory(t *testing.T) {
-	ctx := context.Background()
-	s, _ := memoryExtensionService(t, true)
-	got := s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main"}).Text
-	if !strings.Contains(got, extQAMain.Text) || strings.Contains(got, extQAFinance.Text) {
-		t.Errorf("context = %q", got)
-	}
-	if got := s.Context(ctx, ContextParams{MachineID: "qa-other", SessionID: "qa-main"}).Text; strings.Contains(got, extQAMain.Text) {
-		t.Errorf("another computer = %q", got)
 	}
 }
 
@@ -764,26 +749,23 @@ func TestLeaderPendingClassificationRecall(t *testing.T) {
 	}
 }
 
-func TestStandingWithdrawalOnNextRead(t *testing.T) {
-	s := &Service{}
-	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "sample", Status: "active", Standing: true})}}}
-	s.setMemorySources(r)
-	if len(s.extensionMemoryBatch(t.Context()).Entries) != 1 {
-		t.Fatal("missing initial entry")
+type slowMemoryRead struct{ budget time.Duration }
+
+func (r *slowMemoryRead) MemoryExtensionEntries(ctx context.Context, _ bool) (memoryExtensionBatch, error) {
+	if end, ok := ctx.Deadline(); ok {
+		r.budget = time.Until(end)
+		<-ctx.Done()
 	}
-	r.Out = nil
-	if len(s.extensionMemoryBatch(t.Context()).Entries) != 0 {
-		t.Fatal("withdrawn entry reused")
-	}
+	return memoryExtensionBatch{}, context.DeadlineExceeded
 }
 
-func TestDirectStandingDropsChangedSettings(t *testing.T) {
-	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Pages: qaMemoryPage(extQAPlain)}}}
-	r.OnRead = func(int) { r.Gen++ }
-	reader := &memoryExtensionReader{r: r}
-	b, err := reader.MemoryExtensionEntries(t.Context(), true)
-	if err == nil || len(b.Entries) != 0 {
-		t.Fatal("returned entries across a settings change")
+func TestLeaderSlowExtensionLeavesTimeForMainFacts(t *testing.T) {
+	s, _ := notesEnv(t)
+	r := &slowMemoryRead{}
+	s.memoryExtension = r
+	s.leaderProjectMemorySectionWith(t.Context(), "server", "conv_lead", nil)
+	if r.budget <= 0 || r.budget > memrecall.UnifiedRecallTurnOpenTimeout {
+		t.Fatalf("leader read budget = %v", r.budget)
 	}
 }
 

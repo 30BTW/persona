@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/assist"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -583,6 +584,22 @@ func TestInboxAdmissionReadsMemoryOncePerRound(t *testing.T) {
 			if strings.Contains(call.User, "synthetic-private") {
 				t.Fatal("excluded item reached the model")
 			}
+		}
+	}
+}
+
+func TestInboxAdmissionWindowIncludesMemoryRead(t *testing.T) {
+	old := admitWindow
+	t.Cleanup(func() { admitWindow = old })
+	for _, window := range []time.Duration{50 * time.Millisecond, old} {
+		admitWindow = window
+		model, client := newTriageModel(t, "ok", `{"tier":"fyi","summary":"example","reason":"example"}`)
+		h, _ := admitHub(t, client, &inboxConnector{things: []connector.InboxThing{genericThing("thread", "a", "example")}})
+		r := &slowMemoryRead{}
+		h.Service.memoryExtension = r
+		collectAndAdmit(h)
+		if r.budget <= 0 || r.budget > min(window, memrecall.UnifiedRecallTurnOpenTimeout) || (len(model.asked()) > 0) != (window == old) {
+			t.Fatalf("window %v, read budget %v, calls %d", window, r.budget, len(model.asked()))
 		}
 	}
 }

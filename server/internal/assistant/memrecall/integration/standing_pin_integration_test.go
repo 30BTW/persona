@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant"
@@ -484,4 +485,71 @@ func TestStandingDiscardedStandInResolverDoesNotMutatePinOrWatermark(t *testing.
 			synctest.Wait()
 		})
 	})
+}
+
+func TestStandingSlowExtensionLeavesTimeForMainFacts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	svc, ext, _ := newStandingPinFixture(t, ctx)
+	t.Cleanup(svc.Close)
+	var budget time.Duration
+	ext.setReads(nil, func(read context.Context) []extmgr.MemorySourceRead {
+		end, _ := read.Deadline()
+		budget = time.Until(end)
+		<-read.Done()
+		return []extmgr.MemorySourceRead{{Err: read.Err()}}
+	})
+	_ = svc.Context(ctx, assistant.ContextParams{MachineID: "qa-machine", SessionID: "qa-main", Query: "Check the release"})
+	if budget <= 0 || budget > memrecall.UnifiedRecallTurnOpenTimeout || ctx.Err() != nil {
+		t.Fatalf("standing budget %v, parent error %v", budget, ctx.Err())
+	}
+}
+
+func TestContextStandingMemory(t *testing.T) {
+	ctx := t.Context()
+	svc, ext, _ := newStandingPinFixture(t, ctx)
+	t.Cleanup(svc.Close)
+	reads := healthyTwoStandingReads()
+	page := &reads[0].Pages[0]
+	page.Entries = append(page.Entries, wire.MemoryEntry{ID: "private", Text: "private finance", Status: "active", Standing: true, OriginSpace: "qa-finance", Categories: []string{"finance"}})
+	ext.setReads(reads, nil)
+	p := assistant.ContextParams{MachineID: "qa-machine", SessionID: "qa-main"}
+	if got := svc.Context(ctx, p).Text; !strings.Contains(got, "qa-standing-main-high") || strings.Contains(got, "private finance") {
+		t.Fatalf("context = %q", got)
+	}
+	p.MachineID = "qa-other"
+	if got := svc.Context(ctx, p).Text; strings.Contains(got, "qa-standing-main-high") {
+		t.Fatalf("another computer = %q", got)
+	}
+}
+
+func TestStandingWithdrawalOnNextRead(t *testing.T) {
+	ctx := t.Context()
+	svc, ext, _ := newStandingPinFixture(t, ctx)
+	t.Cleanup(svc.Close)
+	p := assistant.ContextParams{MachineID: "qa-machine", SessionID: "qa-main"}
+	ext.setReads(healthyTwoStandingReads(), nil)
+	if !strings.Contains(svc.Context(ctx, p).Text, "qa-standing-anchor") {
+		t.Fatal("missing initial entry")
+	}
+	ext.setReads(nil, nil)
+	if strings.Contains(svc.Context(ctx, p).Text, "qa-standing-anchor") {
+		t.Fatal("withdrawn entry reused")
+	}
+}
+
+func TestDirectStandingDropsChangedSettings(t *testing.T) {
+	ctx := memrecall.WithStandingTracker(t.Context())
+	svc, ext, _ := newStandingPinFixture(t, ctx)
+	t.Cleanup(svc.Close)
+	ext.setReads(nil, func(context.Context) []extmgr.MemorySourceRead {
+		ext.mu.Lock()
+		ext.gen++
+		ext.mu.Unlock()
+		return healthyTwoStandingReads()
+	})
+	got := svc.Context(ctx, assistant.ContextParams{MachineID: "qa-machine", SessionID: "qa-main"})
+	if strings.Contains(got.Text, "qa-standing-anchor") || memrecall.StandingEmptyConfirmed(ctx, false) {
+		t.Fatal("returned entries or confirmed an empty read across a settings change")
+	}
 }

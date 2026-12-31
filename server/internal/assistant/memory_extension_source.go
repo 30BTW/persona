@@ -66,12 +66,6 @@ func (c *memoryExtensionReader) MemorySceneConfigured() bool {
 	return memoryapp.SceneConfigured(c.r)
 }
 
-// memoryExtensionMerge merges sources' reads, dropping duplicate ids (the first wins). A failed source contributes no entries and marks failed; an untagged source's entries move to entryTrackUnknown.
-func memoryExtensionMerge(reads []extmgr.MemorySourceRead) (memoryExtensionBatch, bool) {
-	b := extensionBatch(kbtools.MergeProviderReads(reads))
-	return b, b.failed
-}
-
 // standingOnly is b with its standing entries only: only those are meant for a standing channel; the others come in by relevance in a recall, a hand-off or the Inbox.
 func (b memoryExtensionBatch) standingOnly() memoryExtensionBatch {
 	b.Entries = memoryapp.StandingOnly(b.Entries)
@@ -97,6 +91,12 @@ func (s *Service) assembleExtension(ctx context.Context, f assembleFor, b memory
 // extensionMemoryBatch is the memory extension's entries for one of the owner's own assemblies; none without a source. The callers check the receiver may see personal entries before any of them goes anywhere.
 func (s *Service) extensionMemoryBatch(ctx context.Context) memoryExtensionBatch {
 	return s.memoryExtensionEntries(ctx, true)
+}
+
+func (s *Service) turnExtensionMemoryBatch(ctx context.Context) memoryExtensionBatch {
+	read, cancel := context.WithTimeout(ctx, memrecall.UnifiedRecallTurnOpenTimeout)
+	defer cancel()
+	return s.extensionMemoryBatch(read)
 }
 
 func (s *Service) sceneBatch(ctx context.Context, scene memoryapp.Scene, auto bool, pool memoryExtensionBatch) memoryExtensionBatch {
@@ -175,7 +175,7 @@ func (s *Service) standingMemorySectionWith(ctx context.Context, machine, sessio
 		return memrecall.ReportStanding(ctx, "", true)
 	}
 	turn, ctx := s.live.standing.Open(machine, session, "").Begin(), memrecall.EnsureStandingTracker(ctx)
-	b := s.extensionMemoryBatch(ctx).standingOnly()
+	b := s.turnExtensionMemoryBatch(ctx).standingOnly()
 	selected, snap := turn.Select(b.Entries)
 	f := s.assembleForConversation(ctx, session, memoryapp.RoleStanding)
 	section, entries := "", []proto.AssistantEntry(nil)
