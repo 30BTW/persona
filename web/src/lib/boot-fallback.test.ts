@@ -554,4 +554,35 @@ describe("index.html zero-dependency boot guard", () => {
     await vi.waitFor(() => expect(localStorage.getItem("persona.pendingBootReport")).toBeNull());
     expect(env.asked.some((request) => request.method === "POST")).toBe(true);
   });
+
+  it("records the running entry in persona.chunkReload so a subsequent deploy onto a new entry can still auto-reload within 60s", async () => {
+    const first = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-v1.js", controller: true, server: 404 });
+    const script1 = document.createElement("script");
+    script1.type = "module";
+    script1.src = "http://localhost:3000/assets/main-v1.js";
+    document.head.appendChild(script1);
+    script1.dispatchEvent(new Event("error", { bubbles: false }));
+    await vi.waitFor(() => expect(first.navigated).toHaveLength(1));
+    expect(sessionStorage.getItem("persona.chunkReload")).toMatch(/^\d+\|\/assets\/main-v1\.js$/);
+
+    // Same entry failing again inside 60s must show fallback instead of looping.
+    const same = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-v1.js", controller: true, server: 404 });
+    const scriptSame = document.createElement("script");
+    scriptSame.type = "module";
+    scriptSame.src = "http://localhost:3000/assets/main-v1.js";
+    document.head.appendChild(scriptSame);
+    scriptSame.dispatchEvent(new Event("error", { bubbles: false }));
+    await vi.waitFor(() => expect(document.getElementById("persona-boot-fallback")).not.toBeNull());
+    expect(same.navigated).toHaveLength(0);
+
+    // After booting a newer entry script, another deploy within 60s still triggers automatic recovery.
+    const next = installBootGuard({ lang: "en-US", entrySrc: "./assets/main-v2.js", controller: true, server: 404 });
+    const script2 = document.createElement("script");
+    script2.type = "module";
+    script2.src = "http://localhost:3000/assets/main-v2.js";
+    document.head.appendChild(script2);
+    script2.dispatchEvent(new Event("error", { bubbles: false }));
+    await vi.waitFor(() => expect(next.navigated).toHaveLength(1));
+    expect(sessionStorage.getItem("persona.chunkReload")).toMatch(/^\d+\|\/assets\/main-v2\.js$/);
+  });
 });

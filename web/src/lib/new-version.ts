@@ -315,18 +315,10 @@ export function webReloadPending(): boolean {
   return webVersion?.waiting() === true || compatReload?.pending() === true;
 }
 
-/** Checks for a newer service worker (bounded to 3 s) and reloads via reloadClearingShell so a stale cached shell is
- *  dropped before navigation without wiping a newer build's already-cached shell. */
+/** Reloads for a new build via reloadClearingShell (bounded SW update + stale shell clear). */
 export function reloadForNewVersion(running: string, reload?: () => void): void {
-  const sw = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
-  const update = sw?.getRegistration ? sw.getRegistration().then((reg) => reg?.update()).catch(() => {}) : Promise.resolve();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  void Promise.race([update, new Promise((r) => { timer = setTimeout(r, 3000); })])
-    .finally(() => clearTimeout(timer))
-    .then(() => {
-      recordReloadReason("new-build-ready", `entry=${running}`);
-      reloadClearingShell(reload, "new-build-ready");
-    });
+  recordReloadReason("new-build-ready", `entry=${running}`);
+  reloadClearingShell(reload, "new-build-ready");
 }
 
 function begin(notify: (reloadNow: () => void, held?: string) => void) {
