@@ -1162,8 +1162,8 @@ go server/internal/node/openingfreezetest core
 go server/internal/node/orcachattest core
 go server/internal/node/peerrelaytest core
 go server/internal/node/planstarttest core
-go server/internal/node/preview/local core
 go server/internal/node/preview/linkbrowser core
+go server/internal/node/preview/local core
 go server/internal/node/resident core
 go server/internal/node/resident/listpush core
 go server/internal/node/resident/ownerlines core

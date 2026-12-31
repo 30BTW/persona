@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import urlClassification from "../../../spec/fixtures/link-routing/url-classification.json";
 import { classifyLinkURL, decideLinkRouting, defaultTargetSelection, isLoopbackLinkURL, type LinkRoutingContext } from "./link-routing-engine";
 import {
   linkRoutingBrowserID,
@@ -191,6 +192,19 @@ describe("decideLinkRouting", () => {
 });
 
 describe("classifyLinkURL", () => {
+  it("replays the shared Go/Web URL classification fixture", () => {
+    expect(urlClassification.version).toBe(1);
+    expect(urlClassification.cases.length).toBeGreaterThan(0);
+    const allowed = new Set(["public", "private", "metadata", "invalid"]);
+    const seen = new Set<string>();
+    for (const c of urlClassification.cases) {
+      expect(seen.has(c.name), `duplicate case ${c.name}`).toBe(false);
+      seen.add(c.name);
+      expect(allowed.has(c.expected), c.name).toBe(true);
+      expect(classifyLinkURL(c.url), `${c.name} (${c.url})`).toBe(c.expected);
+    }
+  });
+
   it("classifies public and private literals", () => {
     expect(classifyLinkURL("https://example.com/a")).toBe("public");
     expect(classifyLinkURL("http://8.8.8.8/")).toBe("public");
@@ -246,6 +260,14 @@ describe("classifyLinkURL", () => {
     // literal stays non-canonical and invalid.
     expect(classifyLinkURL("http://metadata.google.internal。/")).toBe("metadata");
     expect(classifyLinkURL("http://169.254.169.254。/")).toBe("invalid");
+  });
+
+  it("bounds URL length by UTF-8 bytes like the server", () => {
+    const prefix = "https://example.com/";
+    const exact = prefix + "\u00e9".repeat((8192 - prefix.length) / 2);
+    expect(exact.length).toBeLessThan(8192);
+    expect(classifyLinkURL(exact)).toBe("public");
+    expect(classifyLinkURL(`${exact}\u00e9`)).toBe("invalid");
   });
 
   it("rejects non-canonical IP literals and IPv6 zone ids", () => {

@@ -333,8 +333,11 @@ def device_pref_frames():
 
 
 def link_routing_values():
-    for where, case in domain_cases("link-routing"):
-        yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
+    for path in sorted((FIXTURES / "link-routing").glob("*.json")):
+        if path.name == "url-classification.json":
+            continue  # shared Go/Web URL classification cases, not wire schema samples
+        for case in cases(f"link-routing/{path.name}"):
+            yield case["expected"]["definition"], f"link-routing/{path.name} {case['name']}.expected.value", case["expected"]["value"]
 
 
 def live_calls_values():

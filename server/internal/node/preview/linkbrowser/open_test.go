@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/netaddr"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -510,5 +511,141 @@ func TestOpenPassesCanonicalURLToLaunch(t *testing.T) {
 				t.Fatalf("%s: lookup host = %q, want lower-cased canonical face.cafe", tc.name, host)
 			}
 		}
+	}
+}
+
+// TestOpenPassesIPv6CanonicalURLToLaunch verifies that public, loopback (with consent) and ported IPv6 literals reach
+// the browser argv with their brackets intact and without DNS lookups.
+func TestOpenPassesIPv6CanonicalURLToLaunch(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux path discovery fixture")
+	}
+	home := withFakeHome(t)
+	makeExecutable(t, filepath.Join(home, "bin", "google-chrome"))
+	ud := filepath.Join(home, ".config", "google-chrome")
+	if err := os.MkdirAll(filepath.Join(ud, "Default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	oldLookup := lookupHostIP
+	lookups := 0
+	lookupHostIP = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		lookups++
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { lookupHostIP = oldLookup })
+
+	var gotArgs []string
+	old := launchBrowser
+	launchBrowser = func(_ context.Context, _ string, args []string) error {
+		gotArgs = args
+		return nil
+	}
+	t.Cleanup(func() { launchBrowser = old })
+
+	cases := []struct {
+		name         string
+		raw          string
+		want         string
+		requestID    string
+		allowPrivate bool
+	}{
+		{"public IPv6 without port", "http://[2001:db8::1]/path?q=1#f", "http://[2001:db8::1]/path?q=1#f", "req_canon_ipv6_0001", false},
+		{"loopback IPv6 without port", "http://[::1]/app", "http://[::1]/app", "req_canon_ipv6_0002", true},
+		{"public IPv6 with port", "http://[2001:db8::1]:8443/x?q=1#f", "http://[2001:db8::1]:8443/x?q=1#f", "req_canon_ipv6_0003", false},
+	}
+	for _, tc := range cases {
+		gotArgs = nil
+		lookups = 0
+		err := Open(context.Background(), request{
+			URL:                 tc.raw,
+			RequestID:           tc.requestID,
+			BrowserID:           "chromium-google-chrome",
+			ProfileID:           "chromium-google-chrome:default",
+			AllowPrivateNetwork: tc.allowPrivate,
+		})
+		if err != nil {
+			t.Fatalf("%s: open: %v", tc.name, err)
+		}
+		wantArgs := []string{"--user-data-dir=" + ud, "--profile-directory=Default", tc.want}
+		if !equalArgs(gotArgs, wantArgs) {
+			t.Fatalf("%s: launch argv %v want %v", tc.name, gotArgs, wantArgs)
+		}
+		if lookups != 0 {
+			t.Fatalf("%s: IP literal must not trigger DNS lookups, got %d", tc.name, lookups)
+		}
+	}
+}
+
+// TestBuildLaunchIPv6CanonicalArgv asserts the argv handed to Chromium, Firefox and the default openers for the
+// canonical IPv6 URLs: public without a port, loopback without a port (allowPrivate=true) and with a port.
+func TestBuildLaunchIPv6CanonicalArgv(t *testing.T) {
+	cases := []struct {
+		name         string
+		raw          string
+		want         string
+		allowPrivate bool
+	}{
+		{"public IPv6 without port", "http://[2001:db8::1]/path?q=1#f", "http://[2001:db8::1]/path?q=1#f", false},
+		{"loopback IPv6 without port", "http://[::1]/app", "http://[::1]/app", true},
+		{"public IPv6 with port", "http://[2001:db8::1]:8443/x?q=1#f", "http://[2001:db8::1]:8443/x?q=1#f", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dec, err := netaddr.Validate(tc.raw, tc.allowPrivate)
+			if err != nil {
+				t.Fatalf("Validate(%q): %v", tc.raw, err)
+			}
+			canonical := dec.CanonicalURL()
+			if canonical != tc.want {
+				t.Fatalf("CanonicalURL() = %q, want %q", canonical, tc.want)
+			}
+
+			chromium := &browser{
+				ID: "chromium-google-chrome", Exe: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+				DataDir: "/Users/u/Library/Application Support/Google/Chrome",
+			}
+			exe, args, err := buildLaunch(chromium, &profile{Dir: "Profile 1"}, canonical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exe != chromium.Exe {
+				t.Fatalf("exe %q", exe)
+			}
+			wantChromium := []string{
+				"--user-data-dir=/Users/u/Library/Application Support/Google/Chrome",
+				"--profile-directory=Profile 1",
+				tc.want,
+			}
+			if !equalArgs(args, wantChromium) {
+				t.Fatalf("chromium argv %v want %v", args, wantChromium)
+			}
+
+			exe, args, err = buildLaunch(&browser{ID: "firefox-default", Exe: "firefox", Firefox: true}, &profile{LaunchName: "Work"}, canonical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exe != "firefox" || !equalArgs(args, []string{"-P", "Work", tc.want}) {
+				t.Fatalf("firefox argv %v want [%q]", args, tc.want)
+			}
+
+			for _, opener := range []struct {
+				goos string
+				exe  string
+				args []string
+			}{
+				{"darwin", "open", []string{tc.want}},
+				{"windows", "rundll32.exe", []string{"url.dll,FileProtocolHandler", tc.want}},
+				{"linux", "xdg-open", []string{tc.want}},
+			} {
+				exe, args, err = defaultBrowserCommandFor(opener.goos, canonical)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if exe != opener.exe || !equalArgs(args, opener.args) {
+					t.Fatalf("%s default opener: %q %v want %q %v", opener.goos, exe, args, opener.exe, opener.args)
+				}
+			}
+		})
 	}
 }

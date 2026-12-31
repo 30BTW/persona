@@ -2,10 +2,13 @@ package netaddr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -131,12 +134,12 @@ func TestUnicodeDotHostNormalization(t *testing.T) {
 }
 
 func TestHexOnlyDNSLabelsAreNotIPLiterals(t *testing.T) {
-	for _, host := range []string{"face.cafe", "dead.beef", "cafe.face"} {
+	for _, host := range []string{"face.cafe", "dead.beef", "cafe.face", "deadbeef.internal", "0xdeadbeef.example"} {
 		if isIPLiteralish(host) {
 			t.Fatalf("%s is a valid hex-letter DNS name and must not be treated as an IP literal", host)
 		}
 	}
-	for _, host := range []string{"0x7f.0.0.1", "0177.0.0.1", "127.1", "2130706433"} {
+	for _, host := range []string{"0x7f.0.0.1", "0x7f000001", "0xdeadbeef", "0177.0.0.1", "127.1", "2130706433"} {
 		if !isIPLiteralish(host) {
 			t.Fatalf("%s must be recognized as an IP attempt", host)
 		}
@@ -404,4 +407,430 @@ func TestValidatePropertyInvariants(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCanonicalURLPreservesIPv6Brackets(t *testing.T) {
+	cases := []struct {
+		name         string
+		raw          string
+		allowPrivate bool
+		want         string
+	}{
+		{
+			name: "public IPv6 without port",
+			raw:  "http://[2001:db8::1]/path?q=1#f",
+			want: "http://[2001:db8::1]/path?q=1#f",
+		},
+		{
+			name:         "loopback IPv6 without port",
+			raw:          "http://[::1]/app",
+			allowPrivate: true,
+			want:         "http://[::1]/app",
+		},
+		{
+			name: "public IPv6 with port",
+			raw:  "http://[2001:db8::1]:8443/x?q=1#f",
+			want: "http://[2001:db8::1]:8443/x?q=1#f",
+		},
+		{
+			name:         "loopback IPv6 with port",
+			raw:          "http://[::1]:8443/app",
+			allowPrivate: true,
+			want:         "http://[::1]:8443/app",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// IP literals must never call the resolver; an erroring fake proves it is not used.
+			r := fakeResolver{err: errors.New("dns must not be used for IP literals")}
+			dec, err := Validate(tc.raw, tc.allowPrivate, WithResolver(r))
+			if err != nil {
+				t.Fatalf("Validate(%q): %v", tc.raw, err)
+			}
+			got := dec.CanonicalURL()
+			if got != tc.want {
+				t.Fatalf("CanonicalURL() = %q, want %q", got, tc.want)
+			}
+			// Round-trip: the canonical URL validates again and canonicalizes identically.
+			dec2, err := Validate(got, tc.allowPrivate, WithResolver(r))
+			if err != nil {
+				t.Fatalf("Validate(canonical %q): %v", got, err)
+			}
+			if got2 := dec2.CanonicalURL(); got2 != tc.want {
+				t.Fatalf("round-trip CanonicalURL() = %q, want %q", got2, tc.want)
+			}
+			if tc.allowPrivate {
+				if _, err := Validate(tc.raw, false, WithResolver(r)); !errors.Is(err, ErrPrivateBlocked) {
+					t.Fatalf("Validate(%q, false): want ErrPrivateBlocked, got %v", tc.raw, err)
+				}
+			}
+		})
+	}
+}
+
+type urlClassificationFixture struct {
+	Version int `json:"version"`
+	Cases   []struct {
+		Name     string `json:"name"`
+		URL      string `json:"url"`
+		Expected string `json:"expected"`
+	} `json:"cases"`
+}
+
+type fixtureResolver struct{}
+
+func (fixtureResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	if host == "localhost" {
+		return []net.IPAddr{ip("127.0.0.1")}, nil
+	}
+	return []net.IPAddr{ip("93.184.216.34")}, nil
+}
+
+func fixtureClassification(raw string, allowPrivate bool) (string, error) {
+	dec, err := Validate(raw, allowPrivate, WithRequireResolution(), WithResolver(fixtureResolver{}))
+	switch {
+	case errors.Is(err, ErrInvalidURL), errors.Is(err, ErrResolutionFailed):
+		return "invalid", err
+	case errors.Is(err, ErrMetadataBlocked):
+		return "metadata", err
+	case errors.Is(err, ErrPrivateBlocked):
+		return "private", err
+	case err != nil:
+		return "", err
+	case dec == nil:
+		return "invalid", ErrInvalidURL
+	default:
+		return dec.classification, nil
+	}
+}
+
+func TestSharedURLClassificationFixture(t *testing.T) {
+	data, err := os.ReadFile("../../../spec/fixtures/link-routing/url-classification.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture urlClassificationFixture
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Version != 1 {
+		t.Fatalf("fixture version = %d, want 1", fixture.Version)
+	}
+	if len(fixture.Cases) == 0 {
+		t.Fatal("fixture has no cases")
+	}
+	seen := map[string]bool{}
+	for _, tc := range fixture.Cases {
+		if tc.Name == "" {
+			t.Fatal("fixture case has an empty name")
+		}
+		if seen[tc.Name] {
+			t.Fatalf("duplicate fixture case name %q", tc.Name)
+		}
+		seen[tc.Name] = true
+		switch tc.Expected {
+		case ClassPublic, ClassPrivate, ClassMetadata, "invalid":
+		default:
+			t.Fatalf("%s: unexpected expected classification %q", tc.Name, tc.Expected)
+		}
+		got, err := fixtureClassification(tc.URL, true)
+		if got != tc.Expected {
+			t.Fatalf("%s (%q): classification = %q, want %q (err=%v)", tc.Name, tc.URL, got, tc.Expected, err)
+		}
+		// Fail-closed consent invariants shared by both implementations.
+		switch tc.Expected {
+		case ClassPublic:
+			for _, allow := range []bool{false, true} {
+				dec, err := Validate(tc.URL, allow, WithRequireResolution(), WithResolver(fixtureResolver{}))
+				if err != nil || dec == nil || dec.classification != ClassPublic {
+					t.Fatalf("%s (%q, allowPrivate=%v): want public, dec=%v err=%v", tc.Name, tc.URL, allow, dec, err)
+				}
+			}
+		case ClassPrivate:
+			if _, err := Validate(tc.URL, false, WithRequireResolution(), WithResolver(fixtureResolver{})); !errors.Is(err, ErrPrivateBlocked) {
+				t.Fatalf("%s (%q): without consent want ErrPrivateBlocked, got %v", tc.Name, tc.URL, err)
+			}
+			dec, err := Validate(tc.URL, true, WithRequireResolution(), WithResolver(fixtureResolver{}))
+			if err != nil || dec == nil || dec.classification != ClassPrivate {
+				t.Fatalf("%s (%q, allowPrivate=true): want private, dec=%v err=%v", tc.Name, tc.URL, dec, err)
+			}
+		case ClassMetadata:
+			for _, allow := range []bool{false, true} {
+				if _, err := Validate(tc.URL, allow, WithRequireResolution(), WithResolver(fixtureResolver{})); !errors.Is(err, ErrMetadataBlocked) {
+					t.Fatalf("%s (%q, allowPrivate=%v): want ErrMetadataBlocked, got %v", tc.Name, tc.URL, allow, err)
+				}
+			}
+		case "invalid":
+			for _, allow := range []bool{false, true} {
+				if _, err := Validate(tc.URL, allow, WithRequireResolution(), WithResolver(fixtureResolver{})); !errors.Is(err, ErrInvalidURL) {
+					t.Fatalf("%s (%q, allowPrivate=%v): want ErrInvalidURL, got %v", tc.Name, tc.URL, allow, err)
+				}
+			}
+		}
+	}
+}
+
+var (
+	checkResolutionPublicIPs = []net.IP{
+		net.ParseIP("93.184.216.34"),
+		net.ParseIP("8.8.8.8"),
+		net.ParseIP("1.1.1.1"),
+		net.ParseIP("2606:4700:4700::1111"),
+		net.ParseIP("2001:4860:4860::8888"),
+	}
+	checkResolutionPrivateIPs = []net.IP{
+		net.ParseIP("127.0.0.1"),
+		net.ParseIP("10.0.0.1"),
+		net.ParseIP("172.16.4.4"),
+		net.ParseIP("192.168.1.1"),
+		net.ParseIP("169.254.10.10"),
+		net.ParseIP("100.64.0.1"),
+		net.ParseIP("0.0.0.0"),
+		net.ParseIP("::1"),
+		net.ParseIP("::"),
+		net.ParseIP("fd12::1"),
+		net.ParseIP("fe80::1"),
+		net.ParseIP("224.0.0.1"),
+		net.ParseIP("ff02::1"),
+	}
+	checkResolutionMetadataIPs = []net.IP{
+		net.ParseIP("169.254.169.254"),
+		net.ParseIP("169.254.0.23"),
+		net.ParseIP("169.254.42.42"),
+		net.ParseIP("100.100.100.200"),
+		net.ParseIP("fd00:ec2::254"),
+		net.ParseIP("fd20:ce::254"),
+	}
+)
+
+// ipAddrVariant encodes an address in its 4-byte form or its 16-byte IPv4-mapped form. Both normalize to the same
+// netip.Addr, so a resolution answer must be accepted regardless of which representation the resolver returned.
+func ipAddrVariant(addr net.IP, mapped bool) net.IPAddr {
+	if v4 := addr.To4(); v4 != nil {
+		if mapped {
+			return net.IPAddr{IP: net.ParseIP(v4.String())}
+		}
+		return net.IPAddr{IP: append(net.IP(nil), v4...)}
+	}
+	return net.IPAddr{IP: append(net.IP(nil), addr...)}
+}
+
+func drawIPAddr(t *rapid.T, label string, pool []net.IP) net.IPAddr {
+	base := rapid.SampledFrom(pool).Draw(t, label)
+	return ipAddrVariant(base, rapid.Bool().Draw(t, label+"_mapped"))
+}
+
+func drawIPAddrs(t *rapid.T, label string, pool []net.IP) []net.IPAddr {
+	n := rapid.IntRange(1, 4).Draw(t, label+"_count")
+	out := make([]net.IPAddr, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, drawIPAddr(t, fmt.Sprintf("%s_%d", label, i), pool))
+	}
+	return out
+}
+
+func shuffleIPAddrs(t *rapid.T, addrs []net.IPAddr, label string) []net.IPAddr {
+	out := append([]net.IPAddr(nil), addrs...)
+	for i := len(out) - 1; i > 0; i-- {
+		j := rapid.IntRange(0, i).Draw(t, fmt.Sprintf("%s_%d", label, i))
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// TestCheckResolutionPropertyEquivalentMultiset checks that an equivalent multiset (shuffled order, repeated entries,
+// 4-byte or IPv4-mapped representations) passes whenever the validated set satisfied allowPrivate.
+func TestCheckResolutionPropertyEquivalentMultiset(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		pool := append(append([]net.IP(nil), checkResolutionPublicIPs...), checkResolutionPrivateIPs...)
+		base := drawIPAddrs(t, "base", pool)
+		hasPrivate := false
+		for _, addr := range base {
+			if isPrivateishAddr(mustAddr(t, addr.IP)) {
+				hasPrivate = true
+			}
+		}
+		// Repeat an entry to exercise multiset multiplicities.
+		if dup := rapid.IntRange(0, 2).Draw(t, "duplicates"); dup > 0 {
+			for i := 0; i < dup; i++ {
+				base = append(base, ipAddrVariant(base[0].IP, rapid.Bool().Draw(t, fmt.Sprintf("dup_mapped_%d", i))))
+			}
+		}
+		allowPrivate := rapid.Bool().Draw(t, "allowPrivate")
+		if hasPrivate && !allowPrivate {
+			if _, err := Validate("https://example.com/", false, WithRequireResolution(), WithResolver(fakeResolver{ips: base})); !errors.Is(err, ErrPrivateBlocked) {
+				t.Fatalf("private resolution without consent: want ErrPrivateBlocked, got %v", err)
+			}
+			return
+		}
+		dec, err := Validate("https://example.com/", allowPrivate, WithRequireResolution(), WithResolver(fakeResolver{ips: base}))
+		if err != nil {
+			t.Fatalf("Validate(allowPrivate=%v) with resolved set: %v", allowPrivate, err)
+		}
+		second := shuffleIPAddrs(t, base, "shuffle")
+		for i := range second {
+			second[i] = ipAddrVariant(second[i].IP, rapid.Bool().Draw(t, fmt.Sprintf("second_mapped_%d", i)))
+		}
+		if err := dec.CheckResolution(second, allowPrivate); err != nil {
+			t.Fatalf("equivalent multiset (allowPrivate=%v) must pass, got %v", allowPrivate, err)
+		}
+	})
+}
+
+// TestCheckResolutionPropertyChangedSet checks that adding or removing addresses fails closed as a changed answer.
+func TestCheckResolutionPropertyChangedSet(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		base := drawIPAddrs(t, "base", checkResolutionPublicIPs)
+		allowPrivate := rapid.Bool().Draw(t, "allowPrivate")
+		dec, err := Validate("https://example.com/", allowPrivate, WithRequireResolution(), WithResolver(fakeResolver{ips: base}))
+		if err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		var fresh []net.IPAddr
+		switch rapid.IntRange(0, 2).Draw(t, "change") {
+		case 0: // add an entry (including a duplicate)
+			fresh = append(append([]net.IPAddr(nil), base...), drawIPAddr(t, "added", checkResolutionPublicIPs))
+		case 1: // remove an entry when possible, otherwise add one
+			if len(base) > 1 {
+				fresh = append([]net.IPAddr(nil), base[1:]...)
+			} else {
+				fresh = append(append([]net.IPAddr(nil), base...), drawIPAddr(t, "added", checkResolutionPublicIPs))
+			}
+		default: // replace an entry with a different public address
+			first := base[0].IP.String()
+			candidates := make([]net.IP, 0, len(checkResolutionPublicIPs))
+			for _, candidate := range checkResolutionPublicIPs {
+				if candidate.String() != first {
+					candidates = append(candidates, candidate)
+				}
+			}
+			replacement := rapid.SampledFrom(candidates).Draw(t, "replacement")
+			fresh = append([]net.IPAddr{ipAddrVariant(replacement, rapid.Bool().Draw(t, "replacement_mapped"))}, base[1:]...)
+		}
+		if err := dec.CheckResolution(fresh, allowPrivate); !errors.Is(err, ErrResolutionChanged) {
+			t.Fatalf("changed public set must return ErrResolutionChanged, got %v (base=%v fresh=%v)", err, base, fresh)
+		}
+		// Duplicate count changes alone are also a changed multiset.
+		if err := dec.CheckResolution(append(append([]net.IPAddr(nil), base...), base[0]), allowPrivate); !errors.Is(err, ErrResolutionChanged) {
+			t.Fatalf("added duplicate must return ErrResolutionChanged, got %v", err)
+		}
+	})
+}
+
+// TestCheckResolutionPropertyMetadata checks that a metadata answer is always rejected regardless of allowPrivate.
+func TestCheckResolutionPropertyMetadata(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		allowPrivate := rapid.Bool().Draw(t, "allowPrivate")
+		// Initial validation with metadata fails closed regardless of consent.
+		initial := drawIPAddrs(t, "initial_metadata", checkResolutionMetadataIPs)
+		if _, err := Validate("https://example.com/", allowPrivate, WithRequireResolution(), WithResolver(fakeResolver{ips: initial})); !errors.Is(err, ErrMetadataBlocked) {
+			t.Fatalf("metadata resolution must return ErrMetadataBlocked, got %v", err)
+		}
+		// A decision validated on public answers rejects a later metadata answer for either allowPrivate value.
+		base := drawIPAddrs(t, "base", checkResolutionPublicIPs)
+		dec, err := Validate("https://example.com/", allowPrivate, WithRequireResolution(), WithResolver(fakeResolver{ips: base}))
+		if err != nil {
+			t.Fatalf("Validate public base: %v", err)
+		}
+		meta := drawIPAddrs(t, "meta", checkResolutionMetadataIPs)
+		fresh := append(append([]net.IPAddr(nil), base...), meta...)
+		if err := dec.CheckResolution(fresh, allowPrivate); !errors.Is(err, ErrMetadataBlocked) {
+			t.Fatalf("metadata answer with allowPrivate=%v must return ErrMetadataBlocked, got %v", allowPrivate, err)
+		}
+		if err := dec.CheckResolution(meta, allowPrivate); !errors.Is(err, ErrMetadataBlocked) {
+			t.Fatalf("metadata-only answer with allowPrivate=%v must return ErrMetadataBlocked, got %v", allowPrivate, err)
+		}
+		// Even an authorized private decision cannot be upgraded to metadata.
+		privateBase := drawIPAddrs(t, "private_base", checkResolutionPrivateIPs)
+		privateDec, err := Validate("https://example.com/", true, WithRequireResolution(), WithResolver(fakeResolver{ips: privateBase}))
+		if err != nil {
+			t.Fatalf("Validate private base with consent: %v", err)
+		}
+		if err := privateDec.CheckResolution(append(append([]net.IPAddr(nil), privateBase...), meta...), true); !errors.Is(err, ErrMetadataBlocked) {
+			t.Fatalf("metadata answer after consented private resolution must return ErrMetadataBlocked, got %v", err)
+		}
+	})
+}
+
+// TestCheckResolutionPropertyPrivateAllowance checks private/loopback answers: blocked without consent, accepted only
+// for the same set with consent, and changed sets fail closed.
+func TestCheckResolutionPropertyPrivateAllowance(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		privateBase := drawIPAddrs(t, "private_base", checkResolutionPrivateIPs)
+		if _, err := Validate("https://example.com/", false, WithRequireResolution(), WithResolver(fakeResolver{ips: privateBase})); !errors.Is(err, ErrPrivateBlocked) {
+			t.Fatalf("private resolution without consent must return ErrPrivateBlocked, got %v", err)
+		}
+		dec, err := Validate("https://example.com/", true, WithRequireResolution(), WithResolver(fakeResolver{ips: privateBase}))
+		if err != nil || dec.classification != ClassPrivate || !dec.resolvedPrivate {
+			t.Fatalf("private resolution with consent: dec=%v err=%v", dec, err)
+		}
+		same := shuffleIPAddrs(t, privateBase, "shuffle")
+		if err := dec.CheckResolution(same, true); err != nil {
+			t.Fatalf("same private set with consent must pass, got %v", err)
+		}
+		if err := dec.CheckResolution(same, false); !errors.Is(err, ErrPrivateBlocked) {
+			t.Fatalf("same private set without consent must return ErrPrivateBlocked, got %v", err)
+		}
+		changed := append(append([]net.IPAddr(nil), privateBase...), privateBase[0])
+		if err := dec.CheckResolution(changed, true); !errors.Is(err, ErrResolutionChanged) {
+			t.Fatalf("changed private set with consent must return ErrResolutionChanged, got %v", err)
+		}
+		publicOnly := drawIPAddrs(t, "public_only", checkResolutionPublicIPs)
+		if err := dec.CheckResolution(publicOnly, true); !errors.Is(err, ErrResolutionChanged) {
+			t.Fatalf("private set replaced by public set must return ErrResolutionChanged, got %v", err)
+		}
+	})
+}
+
+// TestCheckResolutionPropertyIPLiteralSkipsDNS checks that decisions for IP literals never run the second DNS check.
+func TestCheckResolutionPropertyIPLiteralSkipsDNS(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		literals := []struct {
+			raw     string
+			private bool
+		}{
+			{"http://93.184.216.34/x", false},
+			{"http://[2606:4700:4700::1111]/x", false},
+			{"https://[2001:db8::1]:8443/path", false},
+			{"http://127.0.0.1:3000/", true},
+			{"http://10.0.0.1/", true},
+			{"http://[::1]/app", true},
+			{"http://[fd12::1]/", true},
+			{"http://[fe80::1]/", true},
+			{"http://[::ffff:a00:1]/", true},
+		}
+		literal := rapid.SampledFrom(literals).Draw(t, "literal")
+		allowPrivate := rapid.Bool().Draw(t, "allowPrivate")
+		r := fakeResolver{err: errors.New("resolver must not run for IP literals")}
+		if literal.private && !allowPrivate {
+			if _, err := Validate(literal.raw, false, WithRequireResolution(), WithResolver(r)); !errors.Is(err, ErrPrivateBlocked) {
+				t.Fatalf("%s without consent: want ErrPrivateBlocked, got %v", literal.raw, err)
+			}
+			return
+		}
+		dec, err := Validate(literal.raw, allowPrivate, WithRequireResolution(), WithResolver(r))
+		if err != nil {
+			t.Fatalf("%s: Validate: %v", literal.raw, err)
+		}
+		if dec.DNSName() {
+			t.Fatalf("%s: IP literal must not be marked as a DNS name", literal.raw)
+		}
+		// Any second answer, including metadata, private, changed or empty, is skipped for IP literals.
+		pools := [][]net.IP{checkResolutionPublicIPs, checkResolutionPrivateIPs, checkResolutionMetadataIPs}
+		var second []net.IPAddr
+		if rapid.Bool().Draw(t, "nonEmptySecond") {
+			second = drawIPAddrs(t, "second", pools[rapid.IntRange(0, len(pools)-1).Draw(t, "second_pool")])
+		}
+		if err := dec.CheckResolution(second, allowPrivate); err != nil {
+			t.Fatalf("%s: IP literal must skip DNS recheck, got %v", literal.raw, err)
+		}
+	})
+}
+
+func mustAddr(t *rapid.T, raw net.IP) netip.Addr {
+	addr, ok := netip.AddrFromSlice(raw)
+	if !ok {
+		t.Fatalf("invalid IP in test pool: %v", raw)
+	}
+	return addr.Unmap()
 }

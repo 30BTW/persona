@@ -45,8 +45,9 @@ const METADATA_HOSTS = new Set([
   "metadata",
   "metadata.tencentyun.com",
 ]);
-const METADATA_IPV6 = new Set(["fd00:ec2::254", "fd20:ce::254"]);
 const DEFAULT_PRIORITY = 0;
+const MAX_URL_BYTES = 8192;
+const UTF8_ENCODER = new TextEncoder();
 
 /**
  * Network class of a link target as known from its literal host. DNS names are "public" until the hub/node resolves
@@ -105,7 +106,11 @@ function strictIPv4(host: string): number[] | null {
 // a DNS name that resolves to the same address.
 function looksLikeIPLiteral(host: string): boolean {
   if (!host) return false;
-  if (/^\d+$/.test(host) || /^0x/i.test(host) || host.includes(":")) return true;
+  if (host.includes(":")) return true;
+  // Decimal and 0x-prefixed hex integer forms are single-label hosts (2130706433, 0x7f000001). A dotted name
+  // whose first label starts with 0x (0xdeadbeef.example) is ordinary DNS; dotted numeric/hex forms are handled
+  // by the label check below.
+  if (!host.includes(".") && (/^\d+$/.test(host) || /^0x/i.test(host))) return true;
   const parts = host.split(".");
   if (parts.length >= 2 && parts.length <= 4) {
     // Bare hex words such as "face" or "cafe" are DNS labels, not IP syntax; only decimal/octal runs and
@@ -129,7 +134,8 @@ function isPrivateIPv4(octets: number[]): boolean {
     (a === 192 && b === 168) || // 192.168/16
     (a === 169 && b === 254) || // 169.254/16 link-local
     (a === 100 && b >= 64 && b <= 127) || // 100.64/10 CGNAT
-    a === 0 // 0/8 unspecified
+    a === 0 || // 0/8 unspecified
+    (a >= 224 && a <= 239) // 224/4 multicast
   );
 }
 
@@ -155,25 +161,67 @@ function classifyIPv4(host: string): LinkURLClassification {
   return isPrivateIPv4(octets) ? "private" : "public";
 }
 
+function ipv6Words(host: string): number[] | null {
+  if (!host.includes(":") || host.includes("%")) return null;
+  let text = host.toLowerCase();
+  const lastColon = text.lastIndexOf(":");
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const octets = tail.split(".");
+    if (octets.length !== 4 || octets.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return null;
+    const hi = ((Number(octets[0]) << 8) | Number(octets[1])).toString(16);
+    const lo = ((Number(octets[2]) << 8) | Number(octets[3])).toString(16);
+    text = `${text.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const total = head.length + rest.length;
+  if (halves.length === 1 ? total !== 8 : total > 7) return null;
+  const fill = halves.length === 2 ? 8 - total : 0;
+  const tokens = [...head, ...Array<string>(fill).fill("0"), ...rest];
+  if (tokens.length !== 8) return null;
+  const words: number[] = [];
+  for (const token of tokens) {
+    if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+    words.push(parseInt(token, 16));
+  }
+  return words;
+}
+
+const METADATA_IPV6_WORDS = ["fd00:ec2::254", "fd20:ce::254"].map((host) => ipv6Words(host) ?? []);
+
+function wordsEqual(a: number[], b: number[]): boolean {
+  return a.length === b.length && a.every((word, index) => word === b[index]);
+}
+
 function classifyIPv6(host: string): LinkURLClassification {
   if (host.includes("%")) return "invalid"; // zone id, e.g. fe80::1%eth0
-  const lower = host.toLowerCase();
-  if (METADATA_IPV6.has(lower)) return "metadata";
-  if (lower === "::1" || lower === "::") return "private";
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower);
-  if (mapped) return classifyIPv4(mapped[1]);
-  const first = parseInt(lower.split(":")[0] || "0", 16);
-  if ((first & 0xfe00) === 0xfc00) return "private"; // fc00::/7 unique local
-  if ((first & 0xffc0) === 0xfe80) return "private"; // fe80::/10 link-local
+  const words = ipv6Words(host);
+  if (!words) return "invalid";
+  if (METADATA_IPV6_WORDS.some((candidate) => wordsEqual(words, candidate))) return "metadata";
+  if (words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff) {
+    const octets = [words[6] >> 8, words[6] & 0xff, words[7] >> 8, words[7] & 0xff];
+    return classifyIPv4(octets.join("."));
+  }
+  if (words.slice(0, 7).every((word) => word === 0) && (words[7] === 0 || words[7] === 1)) return "private";
+  if ((words[0] & 0xff00) === 0xff00) return "private"; // ff00::/8 multicast
+  if ((words[0] & 0xfe00) === 0xfc00) return "private"; // fc00::/7 unique local
+  if ((words[0] & 0xffc0) === 0xfe80) return "private"; // fe80::/10 link-local
   return "public";
 }
 
-// rawHostname extracts the host straight from the URL text. new URL() canonicalizes integer/octal/hex/short IPv4
-// forms (e.g. 2130706433 -> 127.0.0.1), which would hide the non-canonical shape the policy must reject.
-function rawHostname(raw: string): string | null {
+// rawAuthority extracts the authority straight from the URL text. new URL() canonicalizes integer/octal/hex/short
+// IPv4 forms (e.g. 2130706433 -> 127.0.0.1), which would hide the non-canonical shape the policy must reject.
+function rawAuthority(raw: string): string | null {
   const match = /^https?:\/\/([^/?#]*)/i.exec(raw.trim());
-  if (!match) return null;
-  let authority = match[1];
+  return match ? match[1] : null;
+}
+
+function rawHostname(raw: string): string | null {
+  let authority = rawAuthority(raw);
+  if (authority === null) return null;
   const at = authority.lastIndexOf("@");
   if (at >= 0) authority = authority.slice(at + 1);
   if (authority.startsWith("[")) {
@@ -187,7 +235,14 @@ function rawHostname(raw: string): string | null {
 
 /** Classify a link's literal host for the one-shot private-network confirmation. */
 export function classifyLinkURL(url: string): LinkURLClassification {
-  if (!parseURL(url)) return "invalid";
+  // Match the server's raw-URL guards before parsing: control characters, spaces, backslashes, overlong input,
+  // empty hosts and userinfo all fail closed instead of being trimmed or normalized into a public target.
+  if (!url || UTF8_ENCODER.encode(url).length > MAX_URL_BYTES || /[\u0000-\u0020\u007f\\]/.test(url)) return "invalid";
+  const parsed = parseURL(url);
+  if (!parsed) return "invalid";
+  if (parsed.port === "0") return "invalid";
+  const authority = rawAuthority(url);
+  if (authority === null || authority.includes("@")) return "invalid";
   let host = normalizeHostname(rawHostname(url) ?? "");
   if (!host) return "invalid";
   const trailingDot = host.endsWith(".");
