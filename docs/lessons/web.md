@@ -19,6 +19,13 @@ with Playwright. Also check a stopped event followed by an unrelated open before
   the 2 s window. Bind the hold to its `nav-stack` entry on initial open and again on the replaced destination inside
   `carrySidebarTodoScrollHold`, clearing the hold as soon as any later navigation leaves that entry.
 
+## Keep loaded Agent groups when the sort order refreshes (#51341)
+
+Archiving a session refreshes pins and mutes. Even identical values can produce a new comparator. Rebuilding
+every open section on that change briefly emptied the list, so Chromium clamped the scroll position and the
+second page disappeared. Update the order with `setPresentation` and test that a focused neighbor on the second
+page survives the removal and refresh. Checking the final first page alone misses the jump.
+
 ## A single edit and a replaced layout have different undo lifetimes (#45093)
 
 The second edit advances the protected undo revision. Keep the last displaced Web choices in the owner's row so

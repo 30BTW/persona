@@ -5,7 +5,7 @@
 // a section reads its own sessions while it is open, a page at a time, and stops when it is folded, so the groups of a
 // long list cost nothing until someone looks into one. By space on several computers, each computer is a section of
 // its own around its spaces (#13522); a space's heading starts a new Agent in its folder (#13523).
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { neverConnected } from "../../lib/add-computer";
 import { openCloseSpace, SPACE_CLOSE_FEATURE, spaceCloseScope, type SpaceCloseTarget } from "../../lib/close-space-request";
@@ -425,9 +425,14 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
   const priorityRef = useRef(priority);
   priorityRef.current = priority;
   const list = useMemo(() => new (follows ? SectionList : SessionList)<T>(path, identity, compare, undefined, removeIdentity, {
-    summary, roots, crossMachineHierarchy, counts: false, presentation: rowOrder ? { ...rowOrder, parentOf } : undefined,
+    summary, roots, crossMachineHierarchy, counts: false,
     schedule: (run, signal) => scheduleSectionLoad(priorityRef.current, run, signal),
-  }), [path, identity, compare, removeIdentity, summary, roots, crossMachineHierarchy, follows, rowOrder, parentOf]);
+  }), [path, identity, compare, removeIdentity, summary, roots, crossMachineHierarchy, follows]);
+  // An archive refreshes pins and mutes, which can rebuild the comparator. Reorder in place so open groups
+  // keep their loaded pages and the scroller never collapses to the headings (#51341).
+  useLayoutEffect(() => {
+    list.setPresentation(rowOrder ? { ...rowOrder, parentOf } : undefined);
+  }, [list, rowOrder, parentOf]);
   // the groups are built again with every read: the list follows what they select, not which object says it
   const selected = filterQuery({ ...scope, ...group.filters }, {});
   const filters = useMemo(() => ({ ...scope, ...group.filters }), [selected]); // eslint-disable-line react-hooks/exhaustive-deps

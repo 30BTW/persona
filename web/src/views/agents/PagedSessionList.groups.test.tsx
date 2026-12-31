@@ -357,13 +357,15 @@ describe("stable presentation over paged transport (#11801)", () => {
     const fixture = {
       rows: Array.from({ length: 120 }, (_, i) => ({ ...row(`r${i + 1}`, "mac", "/big"), rank: i + 1, place: i + 1 })),
       delta: [] as Ranked[],
+      removed: [] as string[],
       revision: "r0",
     };
     vi.mocked(api).mockImplementation((path) => {
       const q = params(path as string);
       if (q.has("counts")) return Promise.resolve(countsOf(fixture.rows)) as ReturnType<typeof api>;
       if (q.has("since")) {
-        return Promise.resolve({ sessions: q.get("since") === fixture.revision ? [] : fixture.delta, remove: [], added: [], has_more: false,
+        const current = q.get("since") === fixture.revision;
+        return Promise.resolve({ sessions: current ? [] : fixture.delta, remove: current ? [] : fixture.removed, added: [], has_more: false,
           total: fixture.rows.length, revision: fixture.revision }) as ReturnType<typeof api>;
       }
       const cursor = q.get("cursor");
@@ -377,13 +379,43 @@ describe("stable presentation over paged transport (#11801)", () => {
     const identity = (r: Ranked) => r.id;
     const rankedList = new SessionList<Ranked>("/sessions", identity, transport);
     await rankedList.load();
-    await act(async () => root.render(<PagedSessionList root={rankedList} path="/sessions" identity={identity} compare={transport} event="sessions_list"
-      grouping={{ dimension: "machine", bar: null, label: "Machine", query, rowOrder: { compare: stable } }}
+    const render = async (compare = stable) => act(async () => root.render(<PagedSessionList root={rankedList} path="/sessions" identity={identity} compare={transport} event="sessions_list"
+      grouping={{ dimension: "machine", bar: null, label: "Machine", query, rowOrder: { compare } }}
       placeOf={(r) => ({ machine: r.machine, project: r.project, group: r.group })}
       renderRow={(r) => <span tabIndex={0} data-row={r.id}>{r.id}</span>} />));
+    await render();
     await settle();
-    return { fixture, rankedList };
+    return { fixture, rankedList, render };
   }
+
+  it("keeps the second page and focus when an archive refreshes the group order (#51341)", async () => {
+    const { fixture, render } = await showRankedPages();
+    await act(async () => more().click());
+    await settle();
+    await act(async () => more().click());
+    await settle();
+    const neighbor = host.querySelector<HTMLElement>('[data-row="r31"]')!;
+    act(() => neighbor.focus());
+    const pages = () => reads("page").filter((path) => !params(path).has("since"));
+    const before = pages();
+
+    // Archiving sends a removal delta and refreshes pins and mutes, giving the group a fresh comparator.
+    fixture.rows = fixture.rows.filter((r) => r.id !== "r32");
+    fixture.removed = ["r32"];
+    fixture.revision = "r1";
+    await act(async () => {
+      hubHint();
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+    await render((a, b) => stable(a, b));
+    await settle();
+    expect(shown()).toEqual([...range(21, 31), ...range(33, 120)]);
+    expect(document.activeElement).toBe(neighbor);
+
+    await render((a, b) => stable(b, a));
+    expect(shown()[0]).toBe("r120");
+    expect(pages()).toEqual(before);
+  });
 
   it("does not displace the preview when activity brings an unloaded row into the loaded prefix", async () => {
     const { fixture, rankedList } = await showRankedPages();
