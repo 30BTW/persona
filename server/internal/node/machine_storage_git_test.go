@@ -35,10 +35,14 @@ func gitStorageReport(t *testing.T, n *Node) proto.MachineGitStorageReport {
 	return repoMirrorCall[proto.MachineGitStorageReport](t, n, proto.MethodMachineGitStorage, struct{}{})
 }
 func TestMachineGitStorageInventoryOwnsAndCountsStoresOnce(t *testing.T) {
+	onEachHome(t, machineGitStorageInventoryOwnsAndCountsStoresOnce)
+}
+
+func machineGitStorageInventoryOwnsAndCountsStoresOnce(t *testing.T, linked bool) {
 	upstream := workspaceRemote(t, "trunk")
-	n, _, _, first := reclaimWorkspace(t, repository.LayoutRoot, upstream)
+	n, _, _, first := reclaimWorkspaceOn(t, linked, repository.LayoutRoot, upstream)
 	second := workspaceCall(t, n, "prepare", nodeStoreRequest(t, n, upstream, "second", ""))
-	legacy := sharedStoreRequest(t, n.home, upstream, "legacy_inventory", "")
+	legacy := nodeStoreRequest(t, n, upstream, "legacy_inventory", "")
 	seedLegacyWorkspace(t, n, legacy, nil)
 	private := workspaceCall(t, n, "prepare", legacy)
 	if second.State != "ready" || private.State != "ready" {
@@ -49,7 +53,7 @@ func TestMachineGitStorageInventoryOwnsAndCountsStoresOnce(t *testing.T) {
 		t.Fatalf("legacy cleanup: %+v", removed)
 	}
 	common := first.Repositories[0].CommonDir
-	unknown := filepath.Join(n.home, "task-todo_unknown")
+	unknown := filepath.Join(resolved(t, n.home), "task-todo_unknown")
 	workspaceGit(t, common, "worktree", "add", "-b", "unknown", unknown, first.Repositories[0].ResolvedCommit)
 	mirror := repoMirrorCall[repository.MirrorInfo](t, n, repository.MethodRepoMirrorEnsure, repository.MirrorEnsureRequest{
 		RepoID: "web", Identity: testRepoIdentity(t, "web"), CloneURL: upstream,
@@ -183,8 +187,12 @@ func TestMachineStorageSelectedReclaimOnlyRemovesConfirmedSafeMembers(t *testing
 	}
 }
 func TestMachineStorageRemovesEmptyWorkspaceAndLegacyPrivateStore(t *testing.T) {
+	onEachHome(t, machineStorageRemovesEmptyWorkspaceAndLegacyPrivateStore)
+}
+
+func machineStorageRemovesEmptyWorkspaceAndLegacyPrivateStore(t *testing.T, linked bool) {
 	upstream := workspaceRemote(t, "trunk")
-	n, _, req, ready := reclaimWorkspace(t, repository.LayoutContainer)
+	n, _, req, ready := reclaimWorkspaceOn(t, linked, repository.LayoutContainer)
 	note := filepath.Join(ready.Plan.RootPath, "notes.txt")
 	content := []byte("Keep the workspace notes\n")
 	if err := os.WriteFile(note, content, 0600); err != nil {
@@ -210,7 +218,7 @@ func TestMachineStorageRemovesEmptyWorkspaceAndLegacyPrivateStore(t *testing.T) 
 		len(got.StorageRemovals) != 1 || got.StorageRemovals[0].FreedBytes == nil || !localws.StoragePathMissing(ready.Plan.RootPath) {
 		t.Fatalf("remove empty workspace: %+v", got)
 	}
-	legacy := sharedStoreRequest(t, n.home, upstream, "legacy_empty", "")
+	legacy := nodeStoreRequest(t, n, upstream, "legacy_empty", "")
 	seedLegacyWorkspace(t, n, legacy, nil)
 	prepared := workspaceCall(t, n, "prepare", legacy)
 	legacy.Reclaim = &taskworkspace.ReclaimRequest{Attempt: 10}

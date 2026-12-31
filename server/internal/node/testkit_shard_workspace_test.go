@@ -202,10 +202,16 @@ func sharedStoreRequest(t *testing.T, home, upstream, name, branch string) taskw
 	return taskworkspace.Request{WorkspaceID: "ws_" + name, OperationID: "op_" + name, Plan: *resolved.Plan}
 }
 
-// seedLegacyWorkspace writes the pre-shared-store layout before preparation.
+// seedLegacyWorkspace writes the pre-shared-store layout before preparation. A node of that era kept the receipt and
+// its private Git stores under the control directory it resolved, so where the state directory is under a link (macOS
+// /tmp) the receipt names each store with the link resolved, as privateCommonDir does (#29930).
 func seedLegacyWorkspace(t *testing.T, n *Node, req taskworkspace.Request, identities map[string]string) string {
 	t.Helper()
-	storage := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID))
+	control, err := n.localWorkspace().ControlDir("task-workspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := filepath.Join(control, taskworkspace.Hash(req.WorkspaceID))
 	if err := os.MkdirAll(storage, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -235,9 +241,18 @@ func seedLegacyWorkspace(t *testing.T, n *Node, req taskworkspace.Request, ident
 
 func reclaimWorkspace(t *testing.T, layout repository.Layout, upstreams ...string) (*Node, *fakeHerdr, taskworkspace.Request, taskworkspace.Record) {
 	t.Helper()
+	return reclaimWorkspaceOn(t, false, layout, upstreams...)
+}
+
+// reclaimWorkspaceOn is reclaimWorkspace with the node's home reached through a link when linked is set (linkNodeHome).
+func reclaimWorkspaceOn(t *testing.T, linked bool, layout repository.Layout, upstreams ...string) (*Node, *fakeHerdr, taskworkspace.Request, taskworkspace.Record) {
+	t.Helper()
 	streamingHerdr()
 	stubProcesses(t, func(context.Context, string) (bool, error) { return false, nil })
 	n, host, home := herdrNode(t)
+	if linked {
+		linkNodeHome(t, n, home)
+	}
 	host.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 	plan := workspacePlan(t, resolved(t, home), layout, upstreams...)
 	// The Manager sends back the plan the node resolved: it names the node's home as the node spells it and only the
@@ -252,6 +267,26 @@ func reclaimWorkspace(t *testing.T, layout repository.Layout, upstreams ...strin
 	}
 	req.Reclaim = &taskworkspace.ReclaimRequest{Attempt: 10}
 	return n, host, req, ready
+}
+
+// linkNodeHome moves n onto a home reached through a link to home, as on a computer whose /home/me is a link to
+// /data/home/me or on macOS, where every temporary directory is under the /tmp or /var link. n names its home and state
+// directory through the link, while the plans it resolves and the stores it keeps spell the folder with the link
+// resolved. Linux tests use it to cover the paths only a linked home spells differently (#29930).
+func linkNodeHome(t *testing.T, n *Node, home string) {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(resolved(t, home), link); err != nil {
+		t.Fatal(err)
+	}
+	n.home, n.dir = link, filepath.Join(link, ".persona")
+}
+
+// onEachHome runs check on the fixture's home and again on the same folder reached through a link (linkNodeHome).
+func onEachHome(t *testing.T, check func(t *testing.T, linked bool)) {
+	t.Helper()
+	t.Run("home", func(t *testing.T) { check(t, false) })
+	t.Run("linked_home", func(t *testing.T) { check(t, true) })
 }
 
 func pluginWorktreeHomeExcludes(t *testing.T, home string) []string {
