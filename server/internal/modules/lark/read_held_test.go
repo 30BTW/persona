@@ -7,8 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/formats"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A /read's answer held for the owner (read_held.go, #14437), on the fake core: where the turn's answer goes, and
@@ -208,5 +212,196 @@ func TestReadAnswerHeldPress(t *testing.T) {
 				t.Fatalf("the group's card: %s", card)
 			}
 		})
+	}
+}
+
+// CodeFeishuReplyBudgetUnavailable is classified as retryable (unreachable), so both direct /read runs
+// and held /read button presses retain the run/card and retry under the original delivery key.
+func TestReadReplyBudgetUnavailableRetainsRunAndKey(t *testing.T) {
+	budgetErr := &rpc.Error{Code: assistantwire.CodeFeishuReplyBudgetUnavailable, Message: "reply budget store unavailable"}
+
+	t.Run("direct /read retains run and original key", func(t *testing.T) {
+		s, _, _ := cotHub(t, false)
+		r, _ := cotRun(s)
+		s.setRunExt(r, readChatKey, testChat)
+		s.setRunExt(r, readDirectKey, "1")
+		var keys []string
+		s.hub.(*fakeHub).answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+			var p map[string]any
+			_ = json.Unmarshal(raw, &p)
+			key, _ := p["uuid"].(string)
+			keys = append(keys, key)
+			if len(keys) == 1 {
+				return nil, budgetErr
+			}
+			return map[string]any{"message_id": "om_group_direct"}, nil
+		})
+		s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+		if got, _ := s.channelRunByID(r.ID); got == nil {
+			t.Fatal("direct /read run finalized on feishu_reply_budget_unavailable instead of retrying")
+		}
+		if reacts := s.hub.(*fakeHub).appParams(AppFeishu, FeishuReact); len(reacts) != 0 {
+			t.Fatalf("marked done before retry succeeded: %v", reacts)
+		}
+		s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+		if got, _ := s.channelRunByID(r.ID); got != nil {
+			t.Fatal("direct /read run did not finish after retry succeeded")
+		}
+		wantKey := readAnswerKey(r.ID, r.WaitFrom(), 0)
+		if len(keys) != 2 || keys[0] != wantKey || keys[1] != wantKey {
+			t.Fatalf("keys = %q, want %q twice", keys, wantKey)
+		}
+	})
+
+	t.Run("held /read press stays retryable with original key", func(t *testing.T) {
+		s, _, _ := cotHub(t, false)
+		s.hub.(*fakeHub).answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
+				Features: FeishuFeatures{Main: true, Cards: true, ReadGroup: true}}, nil
+		})
+		var groupKeys []string
+		s.hub.(*fakeHub).answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+			var p map[string]any
+			_ = json.Unmarshal(raw, &p)
+			if p["chat_id"] == testChat {
+				key, _ := p["uuid"].(string)
+				groupKeys = append(groupKeys, key)
+				if len(groupKeys) == 1 {
+					return nil, budgetErr
+				}
+				return map[string]any{"message_id": "om_group_held"}, nil
+			}
+			return map[string]any{"message_id": "om_dm"}, nil
+		})
+		r, _ := cotRun(s)
+		s.setRunExt(r, readChatKey, testChat)
+		wantKey := readAnswerKey(r.ID, r.WaitFrom(), 0)
+		s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+
+		press := func() *botcard.CardResponse {
+			var a botcard.CardAction
+			a.Action.Value = map[string]any{"a": "rd", "id": wantKey, "do": "post"}
+			a.Context.MessageID = "om_dm"
+			return s.chat().botCardAction(context.Background(), &a, "")
+		}
+		first := press()
+		wantRetry := i18n.T(i18n.Default, "assistant-feishu.read_held_try_again", i18n.Args{
+			"why": i18n.T(i18n.Default, "assistant-feishu.read_held_unreachable"),
+		})
+		if first == nil || first.Card != nil || first.Toast == nil || first.Toast.Content != wantRetry {
+			t.Fatalf("first press = %+v, want retryable toast %q with buttons kept", first, wantRetry)
+		}
+		second := press()
+		if second == nil || second.Card == nil || second.Toast == nil || second.Toast.Content != i18n.T(i18n.Default, "assistant-feishu.read_held_posted") {
+			t.Fatalf("second press = %+v, want posted", second)
+		}
+		if len(groupKeys) != 2 || groupKeys[0] != wantKey || groupKeys[1] != wantKey {
+			t.Fatalf("groupKeys = %q, want %q twice", groupKeys, wantKey)
+		}
+	})
+}
+
+// When a direct multi-card /read answer succeeds on card 1 and hits CodeFeishuReplyBudgetUnavailable on card 2,
+// the run must stay open (no missing-pieces note, no DONE reaction) and retry with the same per-chunk keys.
+func TestReadDirectMultiCardBudgetUnavailableRetriesSubsequentChunk(t *testing.T) {
+	budgetErr := &rpc.Error{Code: assistantwire.CodeFeishuReplyBudgetUnavailable, Message: "reply budget store unavailable"}
+	s, _, _ := cotHub(t, false)
+	r, _ := cotRun(s)
+	s.setRunExt(r, readChatKey, testChat)
+	s.setRunExt(r, readDirectKey, "1")
+	long := strings.Repeat("第一段的内容很多。\n\n", 700) + strings.Repeat("第二段的内容很多。\n\n", 700) + "最后一句"
+
+	wantKey0 := readAnswerKey(r.ID, r.WaitFrom(), 0)
+	wantKey1 := readAnswerKey(r.ID, r.WaitFrom(), 1)
+	var keys []string
+	failCard2 := true
+	s.hub.(*fakeHub).answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+		var p map[string]any
+		_ = json.Unmarshal(raw, &p)
+		key, _ := p["uuid"].(string)
+		keys = append(keys, key)
+		if key == wantKey1 && failCard2 {
+			failCard2 = false
+			return nil, budgetErr
+		}
+		return map[string]any{"message_id": "om_group_" + key}, nil
+	})
+
+	s.finishChannelRun(r, &channel.Result{Answer: long})
+	if got, _ := s.channelRunByID(r.ID); got == nil {
+		t.Fatal("direct multi-card /read run finalized when card 2 hit feishu_reply_budget_unavailable")
+	}
+	if notes := s.hub.(*fakeHub).appParams(AppFeishu, FeishuText); len(notes) != 0 {
+		t.Fatalf("posted missing-pieces note before retry: %v", notes)
+	}
+	if reacts := s.hub.(*fakeHub).appParams(AppFeishu, FeishuReact); len(reacts) != 0 {
+		t.Fatalf("marked DONE before card 2 succeeded: %v", reacts)
+	}
+
+	firstAttemptCalls := len(keys)
+	if firstAttemptCalls != 2 || keys[0] != wantKey0 || keys[1] != wantKey1 {
+		t.Fatalf("first attempt keys = %q, want [%q %q]", keys, wantKey0, wantKey1)
+	}
+
+	s.finishChannelRun(r, &channel.Result{Answer: long})
+	if got, _ := s.channelRunByID(r.ID); got != nil {
+		t.Fatal("direct multi-card /read run did not finish after retry succeeded")
+	}
+	if notes := s.hub.(*fakeHub).appParams(AppFeishu, FeishuText); len(notes) != 0 {
+		t.Fatalf("unexpected missing-pieces note after recovery: %v", notes)
+	}
+	retryKeys := keys[firstAttemptCalls:]
+	if len(retryKeys) < 2 || retryKeys[0] != wantKey0 || retryKeys[1] != wantKey1 {
+		t.Fatalf("retry keys = %q (all=%q), want first two retry keys [%q %q]", retryKeys, keys, wantKey0, wantKey1)
+	}
+}
+
+// When content moderation (230028) triggers the safe fallback card and its reservation hits
+// CodeFeishuReplyBudgetUnavailable, botPostTo must surface that retryable error rather than swallowing it
+// behind the original moderation refusal, so /read retains the run and retries with the same derived key.
+func TestReadModerationFallbackSurfacesBudgetUnavailable(t *testing.T) {
+	budgetErr := &rpc.Error{Code: assistantwire.CodeFeishuReplyBudgetUnavailable, Message: "reply budget store unavailable"}
+	modErr := &botcard.APIError{Op: "reply", Code: 230028, Msg: "sensitive content"}
+	s, _, _ := cotHub(t, false)
+	r, _ := cotRun(s)
+	s.setRunExt(r, readChatKey, testChat)
+	s.setRunExt(r, readDirectKey, "1")
+
+	baseKey := readAnswerKey(r.ID, r.WaitFrom(), 0)
+	derivedKey := formats.AuditDerivedKey(baseKey, "sensitive")
+	var derivedCalls int
+	failFallback := true
+	s.hub.(*fakeHub).answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+		var p map[string]any
+		_ = json.Unmarshal(raw, &p)
+		key, _ := p["uuid"].(string)
+		if key == baseKey {
+			return nil, modErr
+		}
+		if key == derivedKey {
+			derivedCalls++
+			if failFallback {
+				failFallback = false
+				return nil, budgetErr
+			}
+			return map[string]any{"message_id": "om_safe_ok"}, nil
+		}
+		return map[string]any{"message_id": "om_other"}, nil
+	})
+
+	s.finishChannelRun(r, &channel.Result{Answer: "触发审核的文本"})
+	if got, _ := s.channelRunByID(r.ID); got == nil {
+		t.Fatal("direct /read run finalized when moderation fallback hit feishu_reply_budget_unavailable")
+	}
+	if reacts := s.hub.(*fakeHub).appParams(AppFeishu, FeishuReact); len(reacts) != 0 {
+		t.Fatalf("marked DONE before moderation fallback retry succeeded: %v", reacts)
+	}
+
+	s.finishChannelRun(r, &channel.Result{Answer: "触发审核的文本"})
+	if got, _ := s.channelRunByID(r.ID); got != nil {
+		t.Fatal("direct /read run did not finish after moderation fallback retry succeeded")
+	}
+	if derivedCalls != 2 {
+		t.Fatalf("derived fallback calls = %d (key=%q), want 2", derivedCalls, derivedKey)
 	}
 }

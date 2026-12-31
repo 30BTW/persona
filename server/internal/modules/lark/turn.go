@@ -505,8 +505,9 @@ func (f feishuSink) answer(ctx context.Context, r *channel.Run, answer, note str
 		}
 		delivery.AllRefused = delivery.AllRefused && s.h.AnswerDefinitelyRejected(err)
 		if err != nil {
-			if i == 0 && s.h.Unreachable(err) {
-				return err // nothing went out: the whole answer is tried again later
+			if (i == 0 && s.h.Unreachable(err)) || (read && isReplyBudgetUnavailable(err)) {
+				missing = nil
+				return err // nothing went out (or /read budget unavailable): retry later under the same keys
 			}
 			s.logf("bots: answer: %v", err)
 			missing = append(missing, i+1)

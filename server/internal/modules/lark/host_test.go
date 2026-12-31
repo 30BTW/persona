@@ -89,7 +89,9 @@ func TestHostHelpersAnswerAsTheCoreDid(t *testing.T) {
 		{context.DeadlineExceeded, false, true, false}, {context.Canceled, false, false, false},
 		{&rpc.Error{Code: "denied"}, false, false, true}, {&rpc.Error{Code: "stale_connection"}, false, false, false},
 		{&rpc.Error{Code: "store_unavailable"}, false, false, false}, {&rpc.Error{Code: CodeTryAgain}, false, false, false},
+		{&rpc.Error{Code: assistantwire.CodeFeishuReplyBudgetUnavailable}, false, true, false},
 		{codedErr("denied"), false, false, true}, {codedErr("store_unavailable"), false, false, false}, {codedErr(CodeTryAgain), false, false, false},
+		{codedErr(assistantwire.CodeFeishuReplyBudgetUnavailable), false, true, false},
 	} {
 		err := c.err
 		if err != nil {

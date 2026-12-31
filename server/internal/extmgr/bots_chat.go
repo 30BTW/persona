@@ -885,25 +885,10 @@ func (h *Manager) botName(ctx context.Context, api botport.Client, openID string
 	})
 }
 
-// feishuKeyRE is what a caller's key (feishu.post / feishu.text uuid) may be made of: letters, digits, ":", "_" and "-".
-var feishuKeyRE = lazyre.New(`^[A-Za-z0-9:_-]+$`)
-
-// callerKey is the key a call names, cut to max characters, or "" when it names none or one that is not made of the
-// characters above (it is then ignored, and the key is the one the call would have had without it).
-func callerKey(key string, max int) string {
-	if !feishuKeyRE.MatchString(key) {
-		return ""
-	}
-	return cutUTF8(key, max)
-}
+func callerKey(key string, max int) string { return botguard.CallerKey(key, max) }
 
 func cutUTF8(s string, n int) string { return botguard.CutUTF8(s, n) }
 
-// replyOrSend replies to replyTo when its parent still stands, or sends into chatID when replyTo is "". A definitive
-// 230011/230110 (parent withdrawn/deleted, which proves the reply never landed) reroutes the same content to a chat
-// send with a fresh one-shot key and rerouted=true; transport or other failures come back untouched, so one blip
-// never becomes two messages. inThread puts a reply in the parent's thread (reply_in_thread); it means nothing for a
-// send into the chat, so a rerouted send ignores it too.
 func (h *Manager) replyOrSend(ctx context.Context, api botport.Client, chatID, replyTo, msgType, content, replyUUID string, inThread bool) (id string, rerouted bool, err error) {
 	return h.replyOrSendOpt(ctx, api, chatID, replyTo, msgType, content, replyUUID, inThread, false)
 }
@@ -970,8 +955,6 @@ func (h *Manager) botNoteIn(ctx context.Context, api botport.Client, chatID, mes
 	}
 }
 
-// botPost sends a card: as a reply to replyTo, else into the chat. A card Feishu refuses goes again as rich text
-// (fallback, else the card's own Markdown is lost: then a line saying so).
 func (h *Manager) botPost(ctx context.Context, api botport.Client, chatID, replyTo string, card *botcard.Card, fallback string) (string, error) {
 	return h.botPostJSON(ctx, api, chatID, replyTo, card.JSON(), fallback)
 }
@@ -980,10 +963,6 @@ func (h *Manager) botPostJSON(ctx context.Context, api botport.Client, chatID, r
 	return h.botPostJSONKeyed(ctx, api, chatID, replyTo, card, fallback, "", false)
 }
 
-// botPostJSONKeyed is botPostJSON with the caller's key: the same key, the card and its fallback each land once
-// however often the send is made again, and two sends under different keys are two messages even with the same words
-// under one parent. "" is a fresh one-shot key for a send into the chat, the parent-and-content key for a reply.
-// inThread puts a reply (and its rich-text fallback) in the parent's thread.
 func (h *Manager) botPostJSONKeyed(ctx context.Context, api botport.Client, chatID, replyTo, card, fallback, key string, inThread bool) (string, error) {
 	return h.botPostJSONKeyedOpt(ctx, api, chatID, replyTo, card, fallback, key, inThread, false)
 }

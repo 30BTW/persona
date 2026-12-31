@@ -14,11 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Reading a group with /read (bots_read.go, #11803): with read_group on, the owner's "@bot /read …" in any group is
-// handed to the assistant marked as a read, kept as a source and audited; nothing else is, and with the switch off
-// nothing changes. The bot may answer with cards under that message only. All ids are placeholders.
-
-// readOn turns the read_group switch on, as the settings page does.
+// Reading a group with /read (bots_read.go, #11803). All ids are placeholders.
 func (w *botWorld) readOn(t *testing.T) {
 	t.Helper()
 	if code, body := w.do(t, "PUT", "/api/v1/bots/feishu", `{"features":{"read_group":true}}`); code != 200 {
@@ -26,8 +22,6 @@ func (w *botWorld) readOn(t *testing.T) {
 	}
 }
 
-// The switch is off by default: the owner's "@bot /read …" in a group that is not opted in is dropped without a word,
-// as any other command there, and in a topic of an opted-in group it is an ordinary topic message.
 func TestReadGroupOffByDefault(t *testing.T) {
 	w := newBotWorld(t)
 	w.pair(t)
@@ -53,9 +47,7 @@ func TestReadGroupOffByDefault(t *testing.T) {
 	}
 }
 
-// With the switch on, the owner's "@bot /read …" goes to the assistant marked as a read from any group, opted in or not,
-// in a topic or not; it is kept as a source of its own kind and audited without the words. The group does not become one
-// the bot sends into.
+// With the switch on, the owner's "@bot /read …" goes to the assistant marked as a read from any group.
 func TestReadGroupOwnerCommandIsHandedMarked(t *testing.T) {
 	needsLarkModule(t)
 	for _, c := range []struct{ name, chat, thread, text string }{
@@ -114,33 +106,26 @@ func TestReadGroupEverythingElseIsDroppedSilently(t *testing.T) {
 	total := w.api.total()
 	otherAt := []map[string]any{{"key": "@_user_1", "id": map[string]any{"open_id": "ou_someone"}, "name": "Someone"}}
 	for _, c := range []struct {
-		name     string
-		from     string
-		text     string
-		mentions []map[string]any
-		typ      string
+		name, from, text, typ string
+		mentions              []map[string]any
 	}{
-		{"someone else's /read that @s the bot", "ou_stranger", "@_user_1 /read 看下", atBot, ""},
-		{"the owner's /read with no @", "ou_me", "/read 看下", nil, ""},
-		{"the owner's /read @-ing someone else", "ou_me", "@_user_1 /read 看下", otherAt, ""},
-		{"the owner's /reader", "ou_me", "@_user_1 /reader 看下", atBot, ""},
-		{"/read not at the start", "ou_me", "@_user_1 请 /read 看下", atBot, ""},
-		{"the owner's /read as a merged forward", "ou_me", "@_user_1 /read 看下", atBot, "merge_forward"},
-		{"the owner's /read as a picture", "ou_me", "@_user_1 /read 看下", atBot, "image"},
+		{"someone else's /read that @s the bot", "ou_stranger", "@_user_1 /read 看下", "text", atBot},
+		{"the owner's /read with no @", "ou_me", "/read 看下", "text", nil},
+		{"the owner's /read @-ing someone else", "ou_me", "@_user_1 /read 看下", "text", otherAt},
+		{"the owner's /reader", "ou_me", "@_user_1 /reader 看下", "text", atBot},
+		{"/read not at the start", "ou_me", "@_user_1 请 /read 看下", "text", atBot},
+		{"the owner's /read as a merged forward", "ou_me", "@_user_1 /read 看下", "merge_forward", atBot},
+		{"the owner's /read as a picture", "ou_me", "@_user_1 /read 看下", "image", atBot},
 	} {
-		typ := c.typ
-		if typ == "" {
-			typ = "text"
-		}
 		content := textContent(c.text)
-		if typ == "merge_forward" || typ == "image" {
+		if c.typ != "text" {
 			content = `{}`
 		}
 		extra := map[string]any{"chat_type": "group", "chat_id": askChat}
 		if c.mentions != nil {
 			extra["mentions"] = c.mentions
 		}
-		w.send(t, botMessageEvent("om_r_"+strings.ReplaceAll(c.name, " ", "_"), c.from, typ, content, extra))
+		w.send(t, botMessageEvent("om_r_"+strings.ReplaceAll(c.name, " ", "_"), c.from, c.typ, content, extra))
 	}
 	w.quiet(t, total, "om_marker_read")
 	if got := w.handed(); len(got) != 1 {
@@ -151,9 +136,7 @@ func TestReadGroupEverythingElseIsDroppedSilently(t *testing.T) {
 	}
 }
 
-// The send rule for a /read source: cards and short lines under that message go, at most botReadReplies, into its own
-// chat and no other; a send into the group, a card under any other message, a reply naming another chat and a full
-// answer are refused; a reply whose original is gone is not turned into a message of the group.
+// The send rule for a /read source: bounded replies under that message into its own chat only, never detoured.
 func TestReadGroupAnswerGoesUnderTheMessageOnly(t *testing.T) {
 	needsLarkModule(t)
 	w := newBotWorld(t)
@@ -330,4 +313,19 @@ func TestBotMentionWakeSyntheticSourcePermitsOneGroupCard(t *testing.T) {
 		t.Fatal("synthetic sources may only fund one group card")
 	}
 	w.api.find(t, "POST /open-apis/im/v1/messages ", askChat, "interactive")
+}
+
+func TestReadReplyBudgetMissingStoreRefuses(t *testing.T) {
+	w := newBotWorld(t)
+	w.pair(t)
+	w.readOn(t)
+	w.send(t, askEvent("om_rsrc_nostore", "ou_me", "@_user_1 /read check", atBot, nil))
+	eventually(t, 5*time.Second, "taken", func() bool { return len(w.handed()) == 1 })
+	w.h.store = nil
+	before := w.api.total()
+	err := w.sendErr(assistantwire.FeishuPost, map[string]any{"reply_to": "om_rsrc_nostore", "card": botcard.NewCard("t", "green", "a").Markdown("c").JSON(), "uuid": "rd-nostore"})
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != assistantwire.CodeFeishuReplyBudgetUnavailable || strings.Contains(w.api.since(before), "POST /open-apis/im/v1/messages") {
+		t.Fatalf("missing store err=%v calls=%s", err, w.api.since(before))
+	}
 }

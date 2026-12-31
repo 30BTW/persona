@@ -590,6 +590,9 @@ func (s FeishuBotSettings) sourceReportDelayMinutes() int {
 func (s FeishuBotSettings) copy() FeishuBotSettings {
 	s.TopicChats = slices.Clone(s.TopicChats)
 	s.AISources = slices.Clone(s.AISources)
+	for i := range s.AISources {
+		s.AISources[i].ReadReplies = botguard.CloneReadReplies(s.AISources[i].ReadReplies)
+	}
 	if s.NudgeAfter != nil {
 		n := *s.NudgeAfter
 		s.NudgeAfter = &n

@@ -432,7 +432,7 @@ func (s core) postHeldRead(ctx context.Context, l i18n.Lang, id string) readHeld
 }
 
 // readHeldWhy is why a post did not go, in the owner's words, and whether pressing again can help (false: it may,
-// later; Lark or the hub may not have got it).
+// later; Lark or the hub may not have got it, or the /read reply budget could not be saved yet).
 func (s core) readHeldWhy(l i18n.Lang, err error) (why string, final bool) {
 	var refused *rpc.Error
 	switch {

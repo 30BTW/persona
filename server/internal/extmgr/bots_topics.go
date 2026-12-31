@@ -92,6 +92,8 @@ type BotAISource struct {
 	RefSum string `json:"ref_sum,omitempty"`
 	// Ended is how a proxy reply finished: posted, declined, expired, no_reply or failed.
 	Ended string `json:"ended,omitempty"`
+	// ReadReplies tracks keyed /read card reply slots within Lark's 1-hour uuid window.
+	ReadReplies []botguard.ReadReplySlot `json:"read_replies,omitempty"`
 }
 
 const (

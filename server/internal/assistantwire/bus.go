@@ -390,6 +390,9 @@ const (
 	CodeFeishuAPI = "feishu_api"
 	// CodeFeishuSave: the image downloaded, but saving its bytes on the selected machine failed.
 	CodeFeishuSave = "feishu_save"
+	// CodeFeishuReplyBudgetUnavailable: the hub could not persist a new /read reply-budget reservation before sending.
+	// Nothing was sent; callers may retry later under the same delivery key.
+	CodeFeishuReplyBudgetUnavailable = "feishu_reply_budget_unavailable"
 	// CodeChatDenied: the hub refused to send into a chat or to reply to a message in one, because the bot may only use
 	// the owner's private chat and the group chats the owner opted in. Nothing was sent.
 	CodeChatDenied = "chat_denied"

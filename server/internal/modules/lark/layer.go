@@ -244,16 +244,25 @@ func (h host) FeishuCardChartsEnabled(ctx context.Context) bool {
 
 func (h host) Offline(err error) bool { return errors.Is(err, h.ErrOffline) }
 
-// Unreachable: the call did not reach the hub or did not come back.
+func isReplyBudgetUnavailable(err error) bool {
+	var coded interface{ RelayCode() string }
+	var re *rpc.Error
+	return (errors.As(err, &coded) && coded.RelayCode() == assistantwire.CodeFeishuReplyBudgetUnavailable) ||
+		(errors.As(err, &re) && re.Code == assistantwire.CodeFeishuReplyBudgetUnavailable)
+}
+
+// Unreachable: the call did not reach the hub, did not come back, or could not persist a /read reply reservation yet.
 func (h host) Unreachable(err error) bool {
-	return h.Offline(err) || errors.Is(err, rpc.ErrClosed) || errors.Is(err, context.DeadlineExceeded)
+	return h.Offline(err) || errors.Is(err, rpc.ErrClosed) || errors.Is(err, context.DeadlineExceeded) || isReplyBudgetUnavailable(err)
 }
 
 // Answered: the hub refused for good, so a status failure does not consume a push retry.
 func (h host) Answered(err error) bool {
 	var coded interface{ RelayCode() string }
 	var re *rpc.Error
-	retry := func(code string) bool { return code == "store_unavailable" || code == CodeTryAgain } // the hub asks for another try
+	retry := func(code string) bool {
+		return code == "store_unavailable" || code == CodeTryAgain || code == assistantwire.CodeFeishuReplyBudgetUnavailable
+	} // the hub asks for another try
 	if (errors.As(err, &coded) && retry(coded.RelayCode())) || (errors.As(err, &re) && retry(re.Code)) {
 		return false
 	}
