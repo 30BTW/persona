@@ -19,15 +19,15 @@ vi.mock("./store", async (original) => ({ ...(await original<object>()), refresh
 const MIDS = ["m1", "m2"] as const, CHATS = ["home", "side"] as const, HAND = "bot_hand:endpoint";
 type Mid = (typeof MIDS)[number];
 type Sid = (typeof CHATS)[number];
-const DOES = ["rule", "rule for the side chat", "row", "row", "row read late", "hand row", "hand row", "hand row without an id", "chats", "chats", "card", "card again", "refusal of home", "refusal of the side chat", "refusal of the hand row", "reload"] as const;
+const DOES = ["rule", "rule for the side chat", "row", "row", "row read late", "hand row", "hand row", "hand row without an id", "chats", "chats", "card", "card again", "card of an older hub", "refusal of home", "refusal of the side chat", "refusal of the hand row", "reload"] as const;
 type Does = (typeof DOES)[number];
 interface Action { does: Does; mid: Mid }
 /** What a page may go by. `own`: it was told of this chat alone. `of`: the page has seen whose chat it is. `by`: that is known of the shut one. */
 interface Chat { shut: boolean; own: boolean; waits: boolean; listed: boolean; of: boolean; by: boolean }
 /** `ruled`, `alone`: the hub's rules, for the bot and for its side chat. `blocked`: a row said it of the bot. `row`, `hand`: that row is
  *  shut, `own` when it is about itself alone, `said` when it has named the bot. `words`: the page has what the question asks. `guess`:
- *  something else than the hub's own copy of it took them away. */
-interface Told { ruled: boolean; alone: boolean; blocked: boolean; row: boolean; hand: { shut: boolean; own: boolean; said: boolean }; words: boolean; guess: boolean; chats: Record<Sid, Chat> }
+ *  something else than the hub's own copy of it took them away. `older`: the hub's copy says nothing of a bot, whatever its rules are. */
+interface Told { older: boolean; ruled: boolean; alone: boolean; blocked: boolean; row: boolean; hand: { shut: boolean; own: boolean; said: boolean }; words: boolean; guess: boolean; chats: Record<Sid, Chat> }
 type State = Record<Mid, Told>;
 type Seen = { shut: string[]; again: string[]; words: string[] };
 
@@ -58,20 +58,24 @@ function rules(state: State, action: Action): State {
   if (!can(state[action.mid], action)) return state;
   const next = { ...states(state, action) };
   if (action.does.startsWith("rule")) return next;
+  // a card without a bot is of a chat, and that one is shut
+  for (const mid of MIDS) if (next[mid].older && next[mid].words && next[mid].chats.side.shut) next[mid] = { ...next[mid], words: false, guess: true };
   // what was taken away without the hub's word on the question is read once nothing says any more that it is blocked
   let read = false;
   for (const mid of MIDS) {
     const told = next[mid];
-    if (!told.guess || (!told.words && (told.blocked || told.chats.side.shut))) continue;
+    if (!told.guess || (!told.words && ((told.blocked && !told.older) || told.chats.side.shut))) continue;
     read ||= !told.words;
     next[mid] = { ...told, guess: false };
   }
-  if (read) for (const mid of MIDS) next[mid] = { ...next[mid], words: !kept(next[mid]) }; // all that wait
+  if (read) for (const mid of MIDS) next[mid] = { ...next[mid], ...hubCard(next[mid]) }; // all that wait
   return next;
 }
+/** The page has the hub's copy of the card alone, as after a reload. */
+const hubCard = (told: Told): Partial<Told> => (told.older ? { words: !told.chats.side.shut, guess: told.chats.side.shut } : { words: !kept(told) });
 const each = (told: Told, change: (c: Chat, sid: Sid) => Partial<Chat>): Told => ({ ...told, chats: Object.fromEntries(CHATS.map((sid) => [sid, { ...told.chats[sid], ...change(told.chats[sid], sid) }])) as Told["chats"] });
 /** A row says that the bot is blocked: all of it is, and what was told of one chat alone still is. */
-const block = (was: Told): Told => ({ ...(was.blocked ? was : each(was, (c) => ({ waits: c.waits && !c.by, ...(c.of && { shut: true, by: true, waits: false }) }))), blocked: true, words: false, guess: was.guess || was.words });
+const block = (was: Told): Told => ({ ...(was.blocked ? was : each(was, (c) => ({ waits: c.waits && !c.by, ...(c.of && { shut: true, by: true, waits: false }) }))), blocked: true, ...(!was.older && { words: false, guess: was.guess || was.words }) });
 /** The row that said so does not any more: a chat that a list had since is open, any other is asked for. */
 const lift = (was: Told): Told => (was.blocked ? { ...each(was, (c) => (!c.shut || !c.by ? {} : c.listed ? OPEN : { waits: true })), blocked: false, row: false, hand: was.hand.own || !was.hand.said ? was.hand : NO_HAND } : was);
 const alone = (was: Told, only: Sid, by?: true): Told => each(was, (c, sid) => (sid === only ? { shut: true, own: true, waits: false, listed: false, by: by ?? (c.by || c.of) } : {}));
@@ -91,17 +95,21 @@ function states(state: State, { does, mid }: Action): State {
       return now({ ...(was.hand.said ? lift(was) : was), hand: NO_HAND });
     case "hand row without an id": case "refusal of the hand row": return now({ ...was, hand: { ...was.hand, shut: true, own: true } }); // about itself
     case "chats": return now(each(was, (_, sid) => (sid === "side" && was.alone ? {} : was.blocked ? { ...OPEN, shut: true, listed: true, of: true, by: true } : { ...OPEN, of: true })));
-    case "card": return now({ ...alone(was, "side", true), words: false });
-    case "card again": return now({ ...was, words: true });
+    case "card": return now({ ...alone(was, "side", true), words: false, older: false, guess: was.guess || (was.older && was.words) });
+    case "card again": return now({ ...was, words: true, older: false });
+    case "card of an older hub": return now({ ...was, words: true, older: true });
     case "refusal of home": return now(alone(was, "home"));
     case "refusal of the side chat": return now({ ...alone(was, "side"), words: false, guess: was.guess || was.words });
-    case "reload": return Object.fromEntries(MIDS.map((m) => [m, { ...each(state[m], () => ({ listed: false, of: false })), words: !kept(state[m]), guess: false }])) as unknown as State;
+    case "reload": return Object.fromEntries(MIDS.map((m) => [m, { ...each(state[m], () => ({ listed: false, of: false })), guess: false, ...hubCard(state[m]) }])) as unknown as State;
   }
 }
 
 const rows = new Map<Mid, AgentSession>(); // the copy a list still holds
 /** An older hub: it says that the bot is blocked, and what the question asks all the same. */
-const push = (mid: Mid, blocked: boolean) => { botNews({ cards: [card(mid, blocked)] }); changeInteraction(`i-${mid}`, card(mid, blocked)); };
+const push = (mid: Mid, ix: Interaction) => { botNews({ cards: [ix] }); changeInteraction(`i-${mid}`, ix); };
+/** What a hub has that knows nothing of a card's bot. */
+const olderCard = (mid: Mid): Interaction => ({ ...card(mid, false), bot: undefined });
+const listedCard = (mid: Mid, told: Told) => (told.older ? olderCard(mid) : card(mid, kept(told)));
 let truth: State;
 function tell(action: Action) {
   const { does, mid } = action, told = truth[mid];
@@ -114,7 +122,8 @@ function tell(action: Action) {
     case "hand row": return botNews({ rows: [handRow(kept(told), told.ruled)] });
     case "hand row without an id": return botNews({ rows: [handRow(true, false)] });
     case "chats": return botNews({ chats: CHATS.filter((sid) => sid === "home" || !told.alone).map((sid) => chat(mid, sid)) });
-    case "card": case "card again": return push(mid, kept(told));
+    case "card": case "card again": return push(mid, card(mid, kept(told)));
+    case "card of an older hub": return push(mid, olderCard(mid));
     case "refusal of home": return botNews({ refused: `/sessions/${mid}/home/items` });
     case "refusal of the side chat": return botNews({ refused: `/sessions/${mid}/side/items` });
     case "refusal of the hand row": return botNews({ refused: `/agents/sessions/${encodeURIComponent(HAND)}/messages` });
@@ -139,9 +148,9 @@ const model: MbtModel<State, Action, Seen> = {
     localStorage.clear();
     rows.clear();
     resetBotBlockedForTests();
-    const told = (): Told => ({ ruled: false, alone: false, blocked: false, row: false, hand: NO_HAND, words: true, guess: false, chats: { home: { ...OPEN, of: false }, side: { ...OPEN, of: false } } });
+    const told = (): Told => ({ older: false, ruled: false, alone: false, blocked: false, row: false, hand: NO_HAND, words: true, guess: false, chats: { home: { ...OPEN, of: false }, side: { ...OPEN, of: false } } });
     truth = { m1: told(), m2: told() };
-    hub.read = () => { for (const mid of MIDS) changeInteraction(`i-${mid}`, card(mid, kept(truth[mid]))); };
+    hub.read = () => { for (const mid of MIDS) changeInteraction(`i-${mid}`, listedCard(mid, truth[mid])); };
     hub.read();
     return truth;
   },
@@ -164,11 +173,16 @@ const model: MbtModel<State, Action, Seen> = {
     count("one chat of an open bot", !was.blocked && !observed.shut.includes(ROW[mid]) && observed.shut.includes(`${mid}/side`) && !observed.shut.includes(`${mid}/home`));
     count("one chat outlasts its bot's block", does === "row" && was.blocked && !was.ruled && own("side"));
     count("a hand row outlasts its bot's block", does === "row" && mid === "m2" && was.blocked && !was.ruled && was.hand.own && was.hand.said);
+    // the hub's own copy of the card says nothing of the bot, before this and after it
+    const older = does === "card of an older hub" || (was.older && does !== "card" && does !== "card again"), side = `${mid}/side`;
+    count("a card without a bot whose chat is shut", older && observed.shut.includes(side));
+    count("the same over a reload", older && does === "reload" && observed.shut.includes(side));
+    if (older && observed.shut.includes(side) && observed.words.includes(mid)) wrong.push("a card without a bot says what it asks though its chat is shut");
     count("words gone", before.words.length > observed.words.length);
-    count("words back by a read", does !== "card again" && does !== "reload" && before.words.length < observed.words.length);
+    count("words back by a read", !does.startsWith("card") && does !== "reload" && before.words.length < observed.words.length);
     if (JSON.stringify(observed) !== JSON.stringify(want)) wrong.push(`page has ${JSON.stringify(observed)}, the rules say ${JSON.stringify(want)}`);
     if (![...opened, ...closed].every(ours)) wrong.push("the bot of the same id on the other computer changed");
-    if (kept(was) && ["card", ...(was.ruled ? ["row"] : [])].includes(does) && observed.words.includes(mid)) wrong.push("what the question asks is shown though the page was told");
+    if (kept(was) && !older && ["card", ...(was.ruled ? ["row"] : [])].includes(does) && observed.words.includes(mid)) wrong.push("what the question asks is shown though the page was told");
     if (!was.ruled && !was.blocked && closed.some((k) => k !== `${mid}/side` && k !== HAND)) wrong.push("a word about the side chat closed more than that");
     for (const sid of CHATS) if (own(sid) && opened.includes(`${mid}/${sid}`) && does !== "chats") wrong.push(`${sid} was told of alone, and something else than a list that has it opened it`);
     if (closed.length && ["row read late", "reload", "chats"].includes(does) && !was.blocked) wrong.push("closed without a word that it is blocked");
@@ -200,5 +214,5 @@ it("goes by what the hub said last, in any order, and by what that was about", (
     }
     expect(page(), `seed ${seed}`).toEqual({ shut: [], again: [], words: ["m1", "m2"] });
   }
-  for (const [name, least] of Object.entries({ opened: 1000, closed: 1000, "asked for": 300, "one chat of an open bot": 300, "one chat outlasts its bot's block": 50, "a hand row outlasts its bot's block": 25, "words gone": 1000, "words back by a read": 25 })) expect(hits[name] ?? 0, name).toBeGreaterThan(least);
+  for (const [name, least] of Object.entries({ opened: 1000, closed: 1000, "asked for": 300, "one chat of an open bot": 300, "one chat outlasts its bot's block": 50, "a hand row outlasts its bot's block": 25, "words gone": 1000, "words back by a read": 25, "a card without a bot whose chat is shut": 1000, "the same over a reload": 100 })) expect(hits[name] ?? 0, name).toBeGreaterThan(least);
 });
