@@ -414,6 +414,8 @@
   "item_devices_paired_devices_desc": "Show signed-in devices and the connect-device action in Settings.",
   "item_devices_share_setup": "Share Setup Link",
   "item_devices_share_setup_desc": "Share the computer pairing link via the system share sheet.",
+  "item_devices_work_dir": "Work Folder Setting",
+  "item_devices_work_dir_desc": "Show the work folder setting under a computer’s configuration tab.",
   "item_devices_view_mode": "View Switcher",
   "item_devices_view_mode_desc": "Switch between computer cards, capabilities, and assistant resources.",
   "item_file_archive_download": "Download Archive Entry",

@@ -110,10 +110,10 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 		{"core/devices.actions", `
 			core/devices.view-mode=pinned core/devices.load-definition=pinned core/devices.add-computer=pinned
 			core/devices.copy-setup=pinned core/devices.share-setup=pinned core/devices.connection-details=pinned
-			core/devices.paired-devices=pinned`, `
+			core/devices.paired-devices=pinned core/devices.work-dir=hidden`, `
 			core/devices.view-mode=pinned core/devices.load-definition=hidden core/devices.add-computer=pinned
 			core/devices.copy-setup=pinned core/devices.share-setup=pinned core/devices.connection-details=pinned
-			core/devices.paired-devices=pinned`},
+			core/devices.paired-devices=pinned core/devices.work-dir=hidden`},
 		{"core/projects.spaces-actions", `
 			core/projects.space-history=pinned core/projects.space-new-chat=pinned core/projects.space-refresh=pinned
 			core/projects.space-pin=more core/projects.space-mute=more core/projects.space-edit-readme=more

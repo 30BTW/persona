@@ -436,11 +436,13 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     {
       ...items("core/devices.actions", "core/devices.view-mode", "core/devices.load-definition", "core/devices.add-computer",
         "core/devices.copy-setup", "core/devices.share-setup", "core/devices.connection-details",
-        managed("core/devices.paired-devices", "settings-v2.cat_devices", { category: "devices" })),
+        managed("core/devices.paired-devices", "settings-v2.cat_devices", { category: "devices" }),
+        "core/devices.work-dir"),
       migratedHosts: [
         "web/src/views/Machines.tsx",
         "web/src/views/machines/AddComputer.tsx",
         "web/src/views/machines/AddComputerEntry.tsx",
+        "web/src/views/machines/MachineDetail.tsx",
         "web/src/views/settings/Devices.tsx",
         "web/src/views/ConnectionPill.tsx",
       ],

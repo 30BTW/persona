@@ -19,6 +19,7 @@ export const DEVICES_COPY_SETUP = "core/devices.copy-setup" satisfies WebUIPlace
 export const DEVICES_SHARE_SETUP = "core/devices.share-setup" satisfies WebUIPlacementEntryID;
 export const DEVICES_CONNECTION_DETAILS = "core/devices.connection-details" satisfies WebUIPlacementEntryID;
 export const DEVICES_PAIRED_DEVICES = "core/devices.paired-devices" satisfies WebUIPlacementEntryID;
+export const DEVICES_WORK_DIR = "core/devices.work-dir" satisfies WebUIPlacementEntryID;
 
 export const devicesActionsPlacementBinding = {
   region: DEVICES_ACTIONS_REGION,
@@ -30,13 +31,11 @@ export const devicesActionsPlacementBinding = {
     [DEVICES_SHARE_SETUP]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [DEVICES_CONNECTION_DETAILS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [DEVICES_PAIRED_DEVICES]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [DEVICES_WORK_DIR]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
 export type DevicesActionsEntryID = keyof typeof devicesActionsPlacementBinding.entries;
-
-const ALL_ENTRIES = Object.keys(devicesActionsPlacementBinding.entries) as DevicesActionsEntryID[];
-const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
 
 const BUNDLED_VISIBILITY: Readonly<Record<DevicesActionsEntryID, UIPlacementVisibility>> = {
   [DEVICES_VIEW_MODE]: "pinned",
@@ -46,7 +45,11 @@ const BUNDLED_VISIBILITY: Readonly<Record<DevicesActionsEntryID, UIPlacementVisi
   [DEVICES_SHARE_SETUP]: "pinned",
   [DEVICES_CONNECTION_DETAILS]: "pinned",
   [DEVICES_PAIRED_DEVICES]: "pinned",
+  [DEVICES_WORK_DIR]: "hidden",
 };
+
+const ALL_ENTRIES = Object.keys(BUNDLED_VISIBILITY) as DevicesActionsEntryID[];
+const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
 
 export interface ProjectedDevicesActions {
   pinned: readonly DevicesActionsEntryID[];

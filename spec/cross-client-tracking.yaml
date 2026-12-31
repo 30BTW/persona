@@ -3599,3 +3599,40 @@ items:
         - spec/fixtures/passed-up-cards/cases.json
         - web/src/lib/main-chat-cards.ts
         - android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt
+  - id: machine-work-dir
+    title: Per-computer work folder setting
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show the computer's active work folder, source badge (default, custom, environment override, or degraded), and any pending restart change inside a collapsed Advanced group in the computer's Configuration section.
+      - "Call `GET`/`PUT /api/v1/machines/{mid}/work-dir` (capability `work_dir_v1`) with `{\"path\": \"<absolute path>\"}` to save or `{\"path\": \"\"}` to reset to default; never switch live and explain that existing files are not moved automatically."
+      - Disable editing with a clear reason when offline, unsupported (`node_outdated` / missing route), read-only, or overridden by `PERSONA_WORK_DIR`, and map structured error codes cleanly.
+    impact: People on multi-drive computers can keep large rebuildable work trees (`scratch/`, `task-workspaces/`, `repos/`) outside the Persona state directory and recover remotely from a degraded config.
+    rollout: Opt-in per-computer setting under Configuration › Advanced (collapsed by default); untouched installs keep the default state directory with no behavior change.
+    clients:
+      server:
+        status: shipped
+        note: PR 1 (#51165) and PR 2a (#51272) add `machine.work_dir.get`/`set` (`work_dir_v1`), manager relay `GET`/`PUT /api/v1/machines/{mid}/work-dir`, strict path/junction validation, and recoverable degraded startup.
+      web:
+        status: shipped
+        note: Collapsed Advanced disclosure on MachineDetail Configuration tab with `WorkDirSetting`, `useWorkDir` request fencing, localized error mapping (`en`/`zh-Hans`/`ja`), and full unit/fencing tests.
+      ios:
+        status: gap
+        note: Follow-up slice will expose the per-computer work folder setting in native machine configuration.
+      android:
+        status: gap
+        note: Follow-up slice will expose the per-computer work folder setting in native machine configuration.
+      harmony:
+        status: gap
+        note: Follow-up slice will expose the per-computer work folder setting in native machine configuration.
+    desktop_note: Web client covers desktop usage inside MachineDetail; native follow-up is not yet scheduled.
+    exit_bar: Clients read and write `/api/v1/machines/{mid}/work-dir` with restart-deferred semantics, degraded recovery, and clear offline/unsupported/env-override states.
+    evidence:
+      issues: [51147, 51165, 51272]
+      paths:
+        - server/internal/proto/machine_work_dir.go
+        - server/internal/devices/work_dir.go
+        - server/internal/node/machineops/work_dir_setting.go
+        - web/src/views/machines/WorkDirSetting.tsx
+        - web/src/views/machines/useWorkDir.ts
+        - web/src/views/machines/MachineDetail.tsx

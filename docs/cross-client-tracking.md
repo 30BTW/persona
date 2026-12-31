@@ -103,6 +103,7 @@
 | [partial-plan-dismissal](#partial-plan-dismissal) | `P2` | `sync-fix` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [assistant-computer-migration](#assistant-computer-migration) | `P1` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 | [passed-up-conversation-cards](#passed-up-conversation-cards) | `P1` | `sync-fix` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
+| [machine-work-dir](#machine-work-dir) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1837,3 +1838,25 @@
 6. **Evidence**:
    - Issues: [#49160](https://github.com/nwverse/persona/issues/49160)
    - Paths: `spec/fixtures/passed-up-cards/cases.json`, `web/src/lib/main-chat-cards.ts`, `android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt`
+
+### machine-work-dir
+
+**Title:** Per-computer work folder setting · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Show the computer's active work folder, source badge (default, custom, environment override, or degraded), and any pending restart change inside a collapsed Advanced group in the computer's Configuration section.
+   - Call `GET`/`PUT /api/v1/machines/{mid}/work-dir` (capability `work_dir_v1`) with `{"path": "<absolute path>"}` to save or `{"path": ""}` to reset to default; never switch live and explain that existing files are not moved automatically.
+   - Disable editing with a clear reason when offline, unsupported (`node_outdated` / missing route), read-only, or overridden by `PERSONA_WORK_DIR`, and map structured error codes cleanly.
+2. **Impact**: People on multi-drive computers can keep large rebuildable work trees (`scratch/`, `task-workspaces/`, `repos/`) outside the Persona state directory and recover remotely from a degraded config.
+3. **Rollout**: Opt-in per-computer setting under Configuration › Advanced (collapsed by default); untouched installs keep the default state directory with no behavior change.
+4. **Client status**:
+   - **Server** (`shipped`): PR 1 (#51165) and PR 2a (#51272) add `machine.work_dir.get`/`set` (`work_dir_v1`), manager relay `GET`/`PUT /api/v1/machines/{mid}/work-dir`, strict path/junction validation, and recoverable degraded startup.
+   - **Web** (`shipped`): Collapsed Advanced disclosure on MachineDetail Configuration tab with `WorkDirSetting`, `useWorkDir` request fencing, localized error mapping (`en`/`zh-Hans`/`ja`), and full unit/fencing tests.
+   - **iOS** (`gap`): Follow-up slice will expose the per-computer work folder setting in native machine configuration.
+   - **Android** (`gap`): Follow-up slice will expose the per-computer work folder setting in native machine configuration.
+   - **Harmony** (`gap`): Follow-up slice will expose the per-computer work folder setting in native machine configuration.
+   - **Desktop**: Web client covers desktop usage inside MachineDetail; native follow-up is not yet scheduled.
+5. **Exit bar**: Clients read and write `/api/v1/machines/{mid}/work-dir` with restart-deferred semantics, degraded recovery, and clear offline/unsupported/env-override states.
+6. **Evidence**:
+   - Issues: [#51147](https://github.com/nwverse/persona/issues/51147), [#51165](https://github.com/nwverse/persona/issues/51165), [#51272](https://github.com/nwverse/persona/issues/51272)
+   - Paths: `server/internal/proto/machine_work_dir.go`, `server/internal/devices/work_dir.go`, `server/internal/node/machineops/work_dir_setting.go`, `web/src/views/machines/WorkDirSetting.tsx`, `web/src/views/machines/useWorkDir.ts`, `web/src/views/machines/MachineDetail.tsx`
