@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"pgregory.net/rapid"
 )
 
 func readReplyLine(t *testing.T, result string) []byte {
@@ -235,4 +236,74 @@ func TestKBReadCLIRejectsTransportFailure(t *testing.T) {
 	if code != exitUnavailable || !strings.Contains(errOut, "cannot reach the local Persona node") {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
+}
+
+func TestKBReadCLIValidatesFieldTypesAndCompactsOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		result string
+	}{
+		{"search null hits", []string{"search", "--query", "x"}, `{"hits":null}`},
+		{"search string hits", []string{"search", "--query", "x"}, `{"hits":"bad"}`},
+		{"search object hits", []string{"search", "--query", "x"}, `{"hits":{}}`},
+		{"list null items", []string{"list", "--kind", "docs"}, `{"items":null}`},
+		{"list object items", []string{"list", "--kind", "docs"}, `{"items":{}}`},
+		{"get array detail", []string{"get", "--kind", "docs", "--id", "d1"}, `{"detail":[]}`},
+		{"get string detail", []string{"get", "--kind", "docs", "--id", "d1"}, `{"detail":"oops"}`},
+		{"get number detail", []string{"get", "--kind", "docs", "--id", "d1"}, `{"detail":123}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDial{line: readReplyLine(t, tc.result)}
+			code, out, errOut := runCLI(t, d, nil, tc.args...)
+			if code != exitFailed || out != "" || !strings.Contains(errOut, "bad result") {
+				t.Fatalf("%s: code=%d stdout=%q stderr=%q", tc.name, code, out, errOut)
+			}
+		})
+	}
+
+	// Pretty-printed multi-line JSON from the node must be compacted into a single JSON line without mutating input.
+	prettyLine := []byte("{\"ok\":true,\"result\":{\n  \"hits\": [\n    {\"path\": \"docs/a.md\"}\n  ]\n}}")
+	orig := append([]byte(nil), prettyLine...)
+	d := &fakeDial{line: prettyLine}
+	code, out, errOut := runCLI(t, d, nil, "search", "--query", "x")
+	if code != exitOK || errOut != "" {
+		t.Fatalf("pretty search: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if out != "{\"hits\":[{\"path\":\"docs/a.md\"}]}\n" {
+		t.Fatalf("compacted out = %q", out)
+	}
+	if !bytes.Equal(prettyLine, orig) {
+		t.Fatalf("dial buffer was mutated: got %q want %q", prettyLine, orig)
+	}
+
+	// Failing stdout write must not return exitOK.
+	var stderr bytes.Buffer
+	r := runner{dial: d.dial}
+	code = r.run(context.Background(), []string{"search", "--query", "x"}, nil, failingWriter{err: errors.New("broken pipe")}, &stderr)
+	if code != exitFailed || stderr.Len() == 0 {
+		t.Fatalf("stdout write failure: code=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestKBReadCLIValidReadResultProperty(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		cmd := rapid.SampledFrom([]string{"search", "list", "get"}).Draw(rt, "cmd")
+		valKind := rapid.SampledFrom([]string{"array", "object", "null", "string", "number", "bool"}).Draw(rt, "valKind")
+		field := map[string]string{"search": "hits", "list": "items", "get": "detail"}[cmd]
+		rawVal := map[string]string{
+			"array":  `[]`,
+			"object": `{}`,
+			"null":   `null`,
+			"string": `"s"`,
+			"number": `1`,
+			"bool":   `true`,
+		}[valKind]
+		raw := json.RawMessage(`{"` + field + `":` + rawVal + `}`)
+		got := validReadResult(cmd, raw)
+		want := (cmd == "get" && valKind == "object") || ((cmd == "search" || cmd == "list") && valKind == "array")
+		if got != want {
+			rt.Fatalf("validReadResult(%q, %s) = %v, want %v", cmd, raw, got, want)
+		}
+	})
 }

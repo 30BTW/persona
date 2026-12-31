@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"pgregory.net/rapid"
 )
 
 // fakeDial is a nodeclient.Dialer that records the request and returns a canned answer line.
@@ -375,4 +376,257 @@ func TestKBCLIInterrupted(t *testing.T) {
 	if code != exitInterrupted {
 		t.Fatalf("code=%d want %d stderr=%q", code, exitInterrupted, stderr.String())
 	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestKBCLICallKBNodeRejectsMalformedEnvelopes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{"null", "null\n"},
+		{"empty object", "{}\n"},
+		{"missing ok without error", `{"result":{"id":"d1","revision":1}}` + "\n"},
+		{"array", "[]\n"},
+		{"trailing token", `{"ok":true,"result":{"id":"d1","revision":1}} {}` + "\n"},
+		{"non-json whitespace prefix", "\v{\"ok\":true}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDial{line: []byte(tc.line)}
+			code, out, errOut := runCLI(t, d, nil, "put-doc", "--id", "d1", "--title", "T", "--body", "B")
+			if code != exitUnavailable || out != "" || !strings.Contains(errOut, "bad answer") {
+				t.Fatalf("line=%q: code=%d want %d stdout=%q stderr=%q", tc.line, code, exitUnavailable, out, errOut)
+			}
+		})
+	}
+}
+
+func TestKBCLIPutDocRejectsNullOrIncompleteResult(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line string
+	}{
+		{"missing result", `{"ok":true}` + "\n"},
+		{"null result", `{"ok":true,"result":null}` + "\n"},
+		{"empty object result", `{"ok":true,"result":{}}` + "\n"},
+		{"zero revision", `{"ok":true,"result":{"id":"d1","revision":0}}` + "\n"},
+		{"invalid id", `{"ok":true,"result":{"id":"../bad","revision":1}}` + "\n"},
+		{"array result", `{"ok":true,"result":[]}` + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDial{line: []byte(tc.line)}
+			code, out, errOut := runCLI(t, d, nil, "put-doc", "--id", "d1", "--title", "T", "--body", "B")
+			if code != exitFailed || out != "" || !strings.Contains(errOut, "bad result") {
+				t.Fatalf("line=%q: code=%d want %d stdout=%q stderr=%q", tc.line, code, exitFailed, out, errOut)
+			}
+		})
+	}
+}
+
+func TestKBCLIPutDocJSONErrorConsistency(t *testing.T) {
+	checkJSONErr := func(t *testing.T, errOut, wantCode string) {
+		t.Helper()
+		var payload struct {
+			OK    *bool  `json:"ok"`
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(errOut)), &payload); err != nil {
+			t.Fatalf("stderr is not valid JSON: %q (%v)", errOut, err)
+		}
+		if payload.OK == nil || *payload.OK || payload.Code != wantCode || payload.Error == "" {
+			t.Fatalf("json error = %+v, want ok=false code=%q non-empty error", payload, wantCode)
+		}
+	}
+
+	t.Run("flag parse error", func(t *testing.T) {
+		d := &fakeDial{}
+		code, out, errOut := runCLI(t, d, nil, "put-doc", "--json", "--expected-revision", "invalid")
+		if code != exitUsage || out != "" || len(d.requests()) != 0 {
+			t.Fatalf("code=%d out=%q err=%q reqs=%d", code, out, errOut, len(d.requests()))
+		}
+		checkJSONErr(t, errOut, bus.CodeInvalidParams)
+	})
+
+	t.Run("unexpected positional arg", func(t *testing.T) {
+		d := &fakeDial{}
+		code, out, errOut := runCLI(t, d, nil, "put-doc", "--json", "extra")
+		if code != exitUsage || out != "" || len(d.requests()) != 0 {
+			t.Fatalf("code=%d out=%q err=%q reqs=%d", code, out, errOut, len(d.requests()))
+		}
+		checkJSONErr(t, errOut, bus.CodeInvalidParams)
+	})
+
+	t.Run("validation", func(t *testing.T) {
+		d := &fakeDial{}
+		code, out, errOut := runCLI(t, d, nil, "put-doc", "--id", "../bad", "--title", "T", "--body", "B", "--json")
+		if code != exitUsage || out != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		checkJSONErr(t, errOut, bus.CodeInvalidParams)
+	})
+
+	t.Run("unavailable", func(t *testing.T) {
+		d := &fakeDial{err: nodeclient.ErrNoNode}
+		code, out, errOut := runCLI(t, d, nil, "put-doc", "--id", "d1", "--title", "T", "--body", "B", "--json")
+		if code != exitUnavailable || out != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		checkJSONErr(t, errOut, "unavailable")
+	})
+
+	t.Run("bad result", func(t *testing.T) {
+		d := &fakeDial{line: []byte(`{"ok":true,"result":null}` + "\n")}
+		code, out, errOut := runCLI(t, d, nil, "put-doc", "--id", "d1", "--title", "T", "--body", "B", "--json")
+		if code != exitFailed || out != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		checkJSONErr(t, errOut, "failed")
+	})
+
+	t.Run("interrupted", func(t *testing.T) {
+		d := &fakeDial{fn: func(ctx context.Context, _ any) ([]byte, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var stdout, stderr bytes.Buffer
+		r := runner{dial: d.dial}
+		code := r.run(ctx, []string{"put-doc", "--id", "d1", "--title", "T", "--body", "B", "--json"}, nil, &stdout, &stderr)
+		if code != exitInterrupted || stdout.Len() != 0 {
+			t.Fatalf("code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+		}
+		checkJSONErr(t, stderr.String(), "interrupted")
+	})
+}
+
+func TestKBCLIInputJSONStrictAndBoundedReads(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"null", "null"},
+		{"array", "[]"},
+		{"number", "42"},
+		{"empty", "   "},
+		{"trailing object", `{"id":"d1","title":"T","body":"B"} {}`},
+		{"invalid utf8", "{\"id\":\"d1\",\"title\":\"T\",\"body\":\"bad\xffbyte\"}"},
+	} {
+		t.Run("input_json_"+tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, tc.name+".json")
+			if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d := &fakeDial{}
+			code, _, _ := runCLI(t, d, nil, "put-doc", "--input-json", p, "--id", "d1", "--title", "T", "--body", "B")
+			if code != exitUsage || len(d.requests()) != 0 {
+				t.Fatalf("content=%q: code=%d reqs=%d", tc.content, code, len(d.requests()))
+			}
+		})
+	}
+
+	// Explicit empty path flags must fail instead of being silently ignored.
+	for _, args := range [][]string{
+		{"put-doc", "--input-json", "", "--id", "d1", "--title", "T", "--body", "B"},
+		{"put-doc", "--body-file", "", "--id", "d1", "--title", "T"},
+	} {
+		d := &fakeDial{}
+		if code, _, _ := runCLI(t, d, nil, args...); code != exitUsage || len(d.requests()) != 0 {
+			t.Fatalf("args=%v: code=%d want %d", args, code, exitUsage)
+		}
+	}
+
+	// Nil stdin with "-" must fail closed without panicking.
+	d := &fakeDial{}
+	if code, _, _ := runCLI(t, d, nil, "put-doc", "--id", "d1", "--title", "T", "--body-file", "-"); code != exitUsage {
+		t.Fatalf("nil stdin body-file: code=%d want %d", code, exitUsage)
+	}
+	if code, _, _ := runCLI(t, d, nil, "put-doc", "--input-json", "-"); code != exitUsage {
+		t.Fatalf("nil stdin input-json: code=%d want %d", code, exitUsage)
+	}
+
+	// Default bounded file reader rejects directories and files larger than limit without slurping.
+	r := runner{dial: d.dial}
+	if _, err := r.readBytes(dir, nil, 16); err == nil {
+		t.Fatal("readBytes(dir) succeeded; want error")
+	}
+	bigFile := filepath.Join(dir, "big.txt")
+	if err := os.WriteFile(bigFile, bytes.Repeat([]byte("x"), 64), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.readBytes(bigFile, nil, 17); err == nil {
+		t.Fatal("readBytes(oversized file) succeeded; want error")
+	}
+	exactFile := filepath.Join(dir, "exact.txt")
+	if err := os.WriteFile(exactFile, bytes.Repeat([]byte("y"), 16), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.readBytes(exactFile, nil, 17); err != nil || len(got) != 16 {
+		t.Fatalf("readBytes(exact limit) = len %d, %v; want 16, nil", len(got), err)
+	}
+}
+
+func TestKBCLIWriteErrorsAndNilStreams(t *testing.T) {
+	d := &fakeDial{line: resultLine(t, kbwire.DocWriteResult{ID: "d1", Revision: 1, Created: true})}
+	r := runner{dial: d.dial}
+	for _, extra := range [][]string{nil, {"--json"}} {
+		var stderr bytes.Buffer
+		args := append([]string{"put-doc", "--id", "d1", "--title", "T", "--body", "B"}, extra...)
+		code := r.run(context.Background(), args, nil, failingWriter{err: errors.New("broken pipe")}, &stderr)
+		if code != exitFailed || stderr.Len() == 0 {
+			t.Fatalf("args=%v: code=%d stderr=%q, want exitFailed", args, code, stderr.String())
+		}
+	}
+
+	// Nil ctx/stdout/stderr must not panic.
+	var nilCtx context.Context
+	code := r.run(nilCtx, []string{"put-doc", "--id", "d1", "--title", "T", "--body", "B"}, nil, nil, nil)
+	if code != exitOK {
+		t.Fatalf("nil ctx/streams: code=%d want %d", code, exitOK)
+	}
+}
+
+func TestKBCLICallKBNodeEnvelopeProperty(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		kind := rapid.IntRange(0, 4).Draw(rt, "kind")
+		var line []byte
+		switch kind {
+		case 0: // valid ok=true/false envelope
+			okVal := rapid.Bool().Draw(rt, "ok")
+			msg := rapid.StringMatching(`[a-z0-9 _-]{0,20}`).Draw(rt, "msg")
+			b, _ := json.Marshal(kbSockReply{OK: okVal, Error: msg, Result: json.RawMessage(`{"id":"d1","revision":1}`)})
+			line = b
+		case 1: // legacy error without ok
+			msg := rapid.StringMatching(`[a-z0-9 _-]{1,20}`).Draw(rt, "err")
+			b, _ := json.Marshal(map[string]string{"error": msg})
+			line = b
+		case 2: // missing ok and empty/missing error
+			line = []byte(rapid.SampledFrom([]string{`{}`, `{"code":"x"}`, `{"result":{}}`, `{"error":""}`}).Draw(rt, "badObj"))
+		case 3: // non-object JSON
+			line = []byte(rapid.SampledFrom([]string{`null`, `[]`, `123`, `"hi"`, `true`}).Draw(rt, "nonObj"))
+		case 4: // trailing garbage after valid object
+			line = []byte(`{"ok":true} ` + rapid.SampledFrom([]string{`{}`, `null`, `1`, `junk`}).Draw(rt, "trail"))
+		}
+		d := &fakeDial{line: line}
+		rep, err := callKBNode(context.Background(), d.dial, nodeclient.KBPutDocKind, json.RawMessage(`{}`))
+		switch kind {
+		case 0:
+			if err != nil {
+				rt.Fatalf("valid envelope %q failed: %v", line, err)
+			}
+		case 1:
+			if err != nil || rep.OK || rep.Code != "unavailable" || rep.Error == "" {
+				rt.Fatalf("legacy envelope %q = (%+v, %v)", line, rep, err)
+			}
+		default:
+			if err == nil {
+				rt.Fatalf("malformed envelope %q unexpectedly succeeded: %+v", line, rep)
+			}
+		}
+	})
 }

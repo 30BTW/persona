@@ -160,20 +160,41 @@ func (r runner) runRead(ctx context.Context, command string, args []string, stdo
 		fmt.Fprintf(stderr, "personad kb %s: bad result from the Persona node\n", command)
 		return exitFailed
 	}
-	_, _ = stdout.Write(append(rep.Result, '\n'))
+	var out bytes.Buffer
+	if err := json.Compact(&out, rep.Result); err != nil {
+		fmt.Fprintf(stderr, "personad kb %s: bad result from the Persona node\n", command)
+		return exitFailed
+	}
+	out.WriteByte('\n')
+	if _, err := stdout.Write(out.Bytes()); err != nil {
+		fmt.Fprintf(stderr, "personad kb %s: writing output: %v\n", command, err)
+		return exitFailed
+	}
 	return exitOK
 }
 
 // validReadResult pins the success envelope to the existing read RPC and corresponding HTTP JSON fields.
 func validReadResult(command string, raw json.RawMessage) bool {
 	var fields map[string]json.RawMessage
-	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+	if err := decodeSingleJSONObject(raw, &fields, false); err != nil {
 		return false
 	}
-	field := map[string]string{"search": "hits", "list": "items", "get": "detail"}[command]
+	var field string
+	var wantFirst byte
+	switch command {
+	case "search":
+		field, wantFirst = "hits", '['
+	case "list":
+		field, wantFirst = "items", '['
+	case "get":
+		field, wantFirst = "detail", '{'
+	default:
+		return false
+	}
 	value, ok := fields[field]
 	if !ok {
 		return false
 	}
-	return command != "get" || !bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+	trimmed := trimJSONSpace(value)
+	return len(trimmed) > 0 && trimmed[0] == wantFirst && json.Valid(value)
 }

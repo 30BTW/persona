@@ -16,6 +16,7 @@
 package kbcli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,46 @@ type kbSockReply struct {
 	Code   string          `json:"code,omitempty"`
 }
 
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func trimJSONSpace(b []byte) []byte {
+	start := 0
+	for start < len(b) && isJSONSpace(b[start]) {
+		start++
+	}
+	end := len(b)
+	for end > start && isJSONSpace(b[end-1]) {
+		end--
+	}
+	return b[start:end]
+}
+
+// decodeSingleJSONObject decodes exactly one UTF-8 RFC 8259 JSON object (rejecting invalid UTF-8,
+// null, arrays, primitives, leading/trailing non-JSON whitespace, and trailing tokens).
+func decodeSingleJSONObject(raw []byte, dst any, disallowUnknown bool) error {
+	if !utf8.Valid(raw) {
+		return errors.New("invalid UTF-8")
+	}
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("expected one JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if disallowUnknown {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("expected one JSON object")
+	}
+	return nil
+}
+
 // callKBNode sends one request line to the local node and decodes its envelope. A transport failure is returned
 // (wrapping nodeclient.ErrNoNode when nothing listens); a failure the node or manager reported is carried in the
 // reply. An older node answering the legacy {"error":"unknown kind"} line (no "ok") becomes an unavailable reply.
@@ -64,18 +105,27 @@ func callKBNode(ctx context.Context, dial nodeclient.Dialer, kind string, input 
 	if err != nil {
 		return kbSockReply{}, err
 	}
-	var rep kbSockReply
-	if err := json.Unmarshal(line, &rep); err == nil {
-		var probe struct {
-			OK    *bool  `json:"ok"`
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(line, &probe) == nil && probe.OK == nil && probe.Error != "" {
-			return kbSockReply{OK: false, Code: "unavailable", Error: probe.Error}, nil
-		}
-		return rep, nil
+	var wire struct {
+		OK     *bool           `json:"ok"`
+		Result json.RawMessage `json:"result,omitempty"`
+		Error  string          `json:"error,omitempty"`
+		Code   string          `json:"code,omitempty"`
 	}
-	return kbSockReply{}, fmt.Errorf("bad answer from the Persona node: %w", err)
+	if err := decodeSingleJSONObject(line, &wire, false); err != nil {
+		return kbSockReply{}, fmt.Errorf("bad answer from the Persona node: %w", err)
+	}
+	if wire.OK == nil {
+		if wire.Error != "" {
+			return kbSockReply{OK: false, Code: "unavailable", Error: wire.Error}, nil
+		}
+		return kbSockReply{}, errors.New("bad answer from the Persona node: missing ok field")
+	}
+	return kbSockReply{
+		OK:     *wire.OK,
+		Result: wire.Result,
+		Error:  wire.Error,
+		Code:   wire.Code,
+	}, nil
 }
 
 const kbUsage = `usage: personad kb <command>
@@ -127,7 +177,7 @@ type runner struct {
 }
 
 func defaultRunner() runner {
-	return runner{dial: nodeclient.DialInterruptible, readFile: os.ReadFile}
+	return runner{dial: nodeclient.DialInterruptible}
 }
 
 // Main runs `personad kb …` and returns the process exit code.
@@ -136,6 +186,15 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 }
 
 func (r runner) run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, kbUsage)
 		return exitUsage
@@ -207,11 +266,19 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 			fmt.Fprintln(stdout, putDocUsage)
 			return exitOK
 		}
-		fmt.Fprintf(stderr, "personad kb put-doc: %v\n%s\n", err, putDocUsage)
+		if f.jsonOut {
+			writeJSONError(stderr, bus.CodeInvalidParams, err.Error())
+		} else {
+			fmt.Fprintf(stderr, "personad kb put-doc: %v\n%s\n", err, putDocUsage)
+		}
 		return exitUsage
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(stderr, "personad kb put-doc: unexpected arguments %v\n%s\n", fs.Args(), putDocUsage)
+		if f.jsonOut {
+			writeJSONError(stderr, bus.CodeInvalidParams, fmt.Sprintf("unexpected arguments %v", fs.Args()))
+		} else {
+			fmt.Fprintf(stderr, "personad kb put-doc: unexpected arguments %v\n%s\n", fs.Args(), putDocUsage)
+		}
 		return exitUsage
 	}
 	set := map[string]bool{}
@@ -219,16 +286,16 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 
 	w, err := r.buildWrite(&f, set, stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "personad kb put-doc: %v\n", err)
+		putDocError(stderr, f.jsonOut, bus.CodeInvalidParams, err.Error())
 		return exitUsage
 	}
 	if err := validateWrite(w); err != nil {
-		fmt.Fprintf(stderr, "personad kb put-doc: %v\n", err)
+		putDocError(stderr, f.jsonOut, bus.CodeInvalidParams, err.Error())
 		return exitUsage
 	}
 	raw, err := json.Marshal(w)
 	if err != nil {
-		fmt.Fprintf(stderr, "personad kb put-doc: cannot encode the document: %v\n", err)
+		putDocError(stderr, f.jsonOut, bus.CodeInvalidParams, fmt.Sprintf("cannot encode the document: %v", err))
 		return exitUsage
 	}
 
@@ -237,14 +304,14 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 	rep, err := callKBNode(callCtx, r.dial, nodeclient.KBPutDocKind, raw)
 	if err != nil {
 		if ctx.Err() != nil { // Ctrl-C / SIGTERM: the dial hung up and the node withdrew the call
-			fmt.Fprintln(stderr, "personad kb put-doc: interrupted")
+			putDocError(stderr, f.jsonOut, "interrupted", "interrupted")
 			return exitInterrupted
 		}
 		if errors.Is(err, nodeclient.ErrNoNode) {
-			fmt.Fprintln(stderr, "personad kb put-doc: the Persona node on this machine is not reachable: is the resident node running and connected to its hub?")
+			putDocError(stderr, f.jsonOut, "unavailable", "the Persona node on this machine is not reachable: is the resident node running and connected to its hub?")
 			return exitUnavailable
 		}
-		fmt.Fprintf(stderr, "personad kb put-doc: cannot reach the local Persona node: %v\n", err)
+		putDocError(stderr, f.jsonOut, "unavailable", fmt.Sprintf("cannot reach the local Persona node: %v", err))
 		return exitUnavailable
 	}
 	if !rep.OK {
@@ -256,22 +323,25 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 		if msg == "" {
 			msg = "the node or hub rejected the write"
 		}
-		if f.jsonOut {
-			writeJSONError(stderr, code, msg)
-		} else {
-			fmt.Fprintf(stderr, "personad kb put-doc: %s\n", msg)
-		}
+		putDocError(stderr, f.jsonOut, code, msg)
 		return exitForCode(code)
 	}
 	var res kbwire.DocWriteResult
-	if err := json.Unmarshal(rep.Result, &res); err != nil {
-		fmt.Fprintf(stderr, "personad kb put-doc: bad result from the Persona node: %v\n", err)
+	if err := decodeSingleJSONObject(rep.Result, &res, false); err != nil || !kbwire.ValidDocID(string(res.ID)) || res.Revision <= 0 {
+		msg := "bad result from the Persona node"
+		if err != nil {
+			msg = fmt.Sprintf("bad result from the Persona node: %v", err)
+		}
+		putDocError(stderr, f.jsonOut, "failed", msg)
 		return exitFailed
 	}
 	if f.jsonOut {
 		enc := json.NewEncoder(stdout)
 		enc.SetEscapeHTML(false)
-		_ = enc.Encode(res)
+		if err := enc.Encode(res); err != nil {
+			putDocError(stderr, true, "failed", fmt.Sprintf("writing output: %v", err))
+			return exitFailed
+		}
 		return exitOK
 	}
 	state := "updated"
@@ -285,7 +355,10 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 	if res.Sensitive {
 		sensitive = " [sensitive]"
 	}
-	fmt.Fprintf(stdout, "personad kb put-doc: %s revision %d (%s)%s\n", res.ID, res.Revision, state, sensitive)
+	if _, err := fmt.Fprintf(stdout, "personad kb put-doc: %s revision %d (%s)%s\n", res.ID, res.Revision, state, sensitive); err != nil {
+		putDocError(stderr, false, "failed", fmt.Sprintf("writing output: %v", err))
+		return exitFailed
+	}
 	return exitOK
 }
 
@@ -293,7 +366,10 @@ func (r runner) runPutDoc(ctx context.Context, args []string, stdin io.Reader, s
 func (r runner) buildWrite(f *putDocFlags, set map[string]bool, stdin io.Reader) (kbwire.DocWrite, error) {
 	var w kbwire.DocWrite
 	fromInput := false
-	if f.inputJSON != "" {
+	if set["input-json"] {
+		if strings.TrimSpace(f.inputJSON) == "" {
+			return w, errors.New("--input-json path must not be empty")
+		}
 		if f.inputJSON == "-" && f.bodyFile == "-" && set["body-file"] {
 			return w, errors.New("stdin can supply only one of --input-json and --body-file")
 		}
@@ -301,14 +377,8 @@ func (r runner) buildWrite(f *putDocFlags, set map[string]bool, stdin io.Reader)
 		if err != nil {
 			return w, fmt.Errorf("reading --input-json: %w", err)
 		}
-		dec := json.NewDecoder(strings.NewReader(string(raw)))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&w); err != nil {
+		if err := decodeSingleJSONObject(raw, &w, true); err != nil {
 			return w, fmt.Errorf("invalid --input-json DocWrite: %w", err)
-		}
-		var extra any
-		if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-			return w, errors.New("invalid --input-json: expected one JSON object")
 		}
 		fromInput = true
 	}
@@ -353,6 +423,9 @@ func (r runner) buildWrite(f *putDocFlags, set map[string]bool, stdin io.Reader)
 	case bodySet:
 		w.Body = f.body
 	case bodyFileSet:
+		if strings.TrimSpace(f.bodyFile) == "" {
+			return w, errors.New("--body-file path must not be empty")
+		}
 		raw, err := r.readBytes(f.bodyFile, stdin, 1<<20+1)
 		if err != nil {
 			return w, fmt.Errorf("reading --body-file: %w", err)
@@ -370,9 +443,15 @@ func (r runner) buildWrite(f *putDocFlags, set map[string]bool, stdin io.Reader)
 	return w, nil
 }
 
-// readBytes reads a file path, or stdin when path is "-", bounded by limit+1 bytes.
+// readBytes reads a file path, or stdin when path is "-", bounded by limit-1 bytes (limit is max+1).
 func (r runner) readBytes(path string, stdin io.Reader, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return nil, errors.New("invalid read limit")
+	}
 	if path == "-" {
+		if stdin == nil {
+			return nil, errors.New("stdin is unavailable")
+		}
 		b, err := io.ReadAll(io.LimitReader(stdin, limit))
 		if err != nil {
 			return nil, err
@@ -382,11 +461,29 @@ func (r runner) readBytes(path string, stdin io.Reader, limit int64) ([]byte, er
 		}
 		return b, nil
 	}
-	b, err := r.readFile(path)
+	if r.readFile != nil {
+		b, err := r.readFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(b)) > limit-1 {
+			return nil, fmt.Errorf("%s is larger than %d bytes", path, limit-1)
+		}
+		return b, nil
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) > limit-1 {
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.IsDir() {
+		return nil, fmt.Errorf("%s is a directory", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) >= limit {
 		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit-1)
 	}
 	return b, nil
@@ -429,10 +526,8 @@ func validateWrite(w kbwire.DocWrite) error {
 	if len(body) > kbwire.DocWriteMaxBodyBytes {
 		return fmt.Errorf("body must be at most %d bytes", kbwire.DocWriteMaxBodyBytes)
 	}
-	if cat, ok := kbwire.NormalizeCategory(w.Category); !ok {
+	if _, ok := kbwire.NormalizeCategory(w.Category); !ok {
 		return fmt.Errorf("--category must be a lowercase slug of at most %d characters", kbwire.DocWriteMaxCategoryLen)
-	} else {
-		w.Category = cat
 	}
 	if len(w.Tags) > kbwire.DocWriteMaxTags {
 		return fmt.Errorf("at most %d tags", kbwire.DocWriteMaxTags)
@@ -464,6 +559,16 @@ func exitForCode(code string) int {
 	}
 }
 
+func putDocError(stderr io.Writer, jsonOut bool, code, msg string) {
+	if jsonOut {
+		writeJSONError(stderr, code, msg)
+		return
+	}
+	fmt.Fprintf(stderr, "personad kb put-doc: %s\n", msg)
+}
+
 func writeJSONError(w io.Writer, code, msg string) {
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "code": code, "error": msg})
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(map[string]any{"ok": false, "code": code, "error": msg})
 }
