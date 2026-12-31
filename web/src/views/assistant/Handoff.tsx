@@ -237,8 +237,13 @@ export type GroupedDisplayLine =
 const isBackgroundFoldRound = (d: DisplayLine): d is Extract<DisplayLine, { kind: "chat" }> & { line: BackgroundFoldLine } =>
   d.kind === "chat" && d.line.kind === "supervision" && d.line.foldCategory !== undefined;
 
-const isStandaloneRoutineSupervision = (d: DisplayLine): d is Extract<DisplayLine, { kind: "chat" }> & { line: SupervisionGroupLine } =>
-  d.kind === "chat" && d.line.kind === "supervision" && d.line.foldCategory === undefined && isRoutineSupervisionRound(d.line);
+const isStandaloneRoutineSupervision = (d: DisplayLine, opts: GroupAssistantOptions): d is Extract<DisplayLine, { kind: "chat" }> & { line: SupervisionGroupLine } =>
+  opts.coalesceBackground === true
+  && (!opts.foldClasses || opts.foldClasses.has("supervision"))
+  && d.kind === "chat"
+  && d.line.kind === "supervision"
+  && d.line.foldCategory === undefined
+  && isRoutineSupervisionRound(d.line);
 
 const isServerBackgroundFold = (d: DisplayLine): d is Extract<DisplayLine, { kind: "chat" }> & { line: ServerBackgroundFoldLine } =>
   d.kind === "chat" && d.line.kind === "background_fold";
@@ -350,11 +355,11 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
   // background fold's existing conditional item keeps its source condition (Core UI governance compares it).
   const isBackgroundFoldDisplay = (d: DisplayLine): boolean =>
     isBackgroundFoldRound(d)
-    || isStandaloneRoutineSupervision(d)
     || isServerBackgroundFold(d)
     || isInternalReviewDisplay(d, opts)
     || (opts.coalesceBackground === true && (
-      isSourceCoalescedFeedDisplay(d, opts)
+      isStandaloneRoutineSupervision(d, opts)
+      || isSourceCoalescedFeedDisplay(d, opts)
       || isVerdictedFeedDisplay(d, opts)
       || (opts.autoRollover !== false && isAutoRolloverDisplay(d))
     ));
@@ -385,7 +390,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
           groupLines.push(d.line);
           bgCount++;
           allInboxForward = false;
-        } else if (isStandaloneRoutineSupervision(d)) {
+        } else if (isStandaloneRoutineSupervision(d, opts)) {
           entries.push({ kind: "chat", id: d.id, line: d.line });
           groupLines.push(d.line);
           routineCount++;

@@ -1213,7 +1213,7 @@ describe("consecutive routine supervision check folding", () => {
     expect(summarizeFoldGroup(emptyLines)).toBe("自動巡回 2 回 · 異常なし");
   });
 
-  it("groups 2+ consecutive non-folded routine supervision rounds in groupAssistantLines while keeping review rounds separate", () => {
+  it("groups 2+ consecutive non-folded routine supervision rounds only when background folding is enabled, keeping review and urgent_call rounds visible", () => {
     const routine1 = chatLines([
       supervisionInput("nr1-u#0", 1, at("2026-12-10T09:10:00Z")),
       { id: "nr1-tu#0", seq: 2, ts: at("2026-12-10T09:10:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "nrc1", tool_name: "supervision_finish", tool_input: { visibility: "silent", summary: "First check ok" } },
@@ -1229,13 +1229,32 @@ describe("consecutive routine supervision check folding", () => {
       { id: "nrv-tu#0", seq: 8, ts: at("2026-12-10T09:30:02Z"), role: "assistant", kind: "tool_use", tool_use_id: "nrv1", tool_name: "task_review", tool_input: { verdict: "accepted", task_title: "Release" } },
       { id: "nrv-tr#0", seq: 9, ts: at("2026-12-10T09:30:03Z"), role: "user", kind: "tool_result", tool_use_id: "nrv1", text: '{"background":true,"task_title":"Release"}' },
     ], { main: false });
+    const urgent = chatLines([
+      supervisionInput("nru-u#0", 10, at("2026-12-10T09:40:00Z")),
+      { id: "nru-uc#0", seq: 11, ts: at("2026-12-10T09:40:01Z"), role: "assistant", kind: "tool_use", tool_use_id: "nru-u1", tool_name: "urgent_call", tool_input: { title: "Disk full" } },
+      { id: "nru-ur#0", seq: 12, ts: at("2026-12-10T09:40:02Z"), role: "user", kind: "tool_result", tool_use_id: "nru-u1", text: '{"ok":true}' },
+      { id: "nru-sf#0", seq: 13, ts: at("2026-12-10T09:40:03Z"), role: "assistant", kind: "tool_use", tool_use_id: "nru-f1", tool_name: "supervision_finish", tool_input: { visibility: "silent", summary: "Alert sent" } },
+      { id: "nru-sr#0", seq: 14, ts: at("2026-12-10T09:40:04Z"), role: "user", kind: "tool_result", tool_use_id: "nru-f1", text: '{"visibility":"silent"}' },
+    ], { main: false });
     const input: DisplayLine[] = [
       { kind: "chat", id: routine1[0]!.id, line: routine1[0]! },
       { kind: "chat", id: routine2[0]!.id, line: routine2[0]! },
       { kind: "chat", id: review[0]!.id, line: review[0]! },
+      { kind: "chat", id: urgent[0]!.id, line: urgent[0]! },
     ];
-    const grouped = groupAssistantLines(input);
-    expect(grouped.map((g) => g.kind)).toEqual(["background_group", "chat"]);
+
+    // Folding off (default / coalesceBackground: false) preserves expanded rounds.
+    expect(groupAssistantLines(input).map((g) => g.kind)).toEqual(["chat", "chat", "chat", "chat"]);
+    expect(groupAssistantLines(input, { coalesceBackground: false }).map((g) => g.kind)).toEqual(["chat", "chat", "chat", "chat"]);
+
+    // Adopted timeline excluding "supervision" also keeps routine rounds expanded.
+    expect(groupAssistantLines(input, { coalesceBackground: true, foldClasses: new Set(["patrol_followup"]) }).map((g) => g.kind))
+      .toEqual(["chat", "chat", "chat", "chat"]);
+
+    // With background folding active, only the consecutive routine checks fold; review and urgent_call stay visible.
+    const grouped = groupAssistantLines(input, { coalesceBackground: true });
+    expect(grouped.map((g) => g.kind)).toEqual(["background_group", "chat", "chat"]);
     expect(grouped[0]!.kind === "background_group" && grouped[0]!.lines).toHaveLength(2);
+    expect(isRoutineSupervisionGroup([routine1[0] as BackgroundFoldLine, urgent[0] as BackgroundFoldLine])).toBe(false);
   });
 });
