@@ -188,7 +188,7 @@ class ServerModuleBuildsTests(unittest.TestCase):
                 os.chdir(prev_cwd)
 
             self.assertEqual(rc, 0)
-            self.assertIn(["go", "build", "-p", "3", "-tags", "persona_without_alpha", "./..."], seen)
+            self.assertIn(["go", "build", "-p", "3", "-ldflags=-w", "-tags", "persona_without_alpha", "./..."], seen)
             self.assertIn(
                 [
                     "go",
@@ -275,6 +275,7 @@ class ServerBuildSubLanesTests(unittest.TestCase):
             build_cmd = next(cmd for cmd in seen if cmd[:2] == ["go", "build"])
             test_cmd = next(cmd for cmd in seen if cmd[:2] == ["go", "test"])
             self.assertEqual(build_cmd[build_cmd.index("-p") + 1], str(smb.DEFAULT_SINGLE_MODULE_GO_PROCS))
+            self.assertIn("-ldflags=-w", build_cmd)
             self.assertEqual(test_cmd[test_cmd.index("-p") + 1], str(smb.DEFAULT_SINGLE_MODULE_GO_PROCS))
             self.assertIn("-ldflags=-w", test_cmd)
 

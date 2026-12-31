@@ -70,7 +70,7 @@ def run_module_check(server_dir: Path, module_id: str, go_procs: int) -> tuple[s
     started = time.monotonic()
     chunks: list[str] = [f"=== module without {module_id} (tag={tag}, -p {go_procs}) ===\n"]
     commands = (
-        ["go", "build", "-p", str(go_procs), "-tags", tag, "./..."],
+        ["go", "build", "-p", str(go_procs), "-ldflags=-w", "-tags", tag, "./..."],
         [
             "go",
             "test",
