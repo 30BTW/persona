@@ -1,27 +1,31 @@
 #!/usr/bin/env python3
-"""Map literal Gradle project includes to eighteen balanced CI lanes with disjoint, exhaustive lint and unit tests."""
+"""Map literal Gradle project includes to twenty-one balanced CI lanes with disjoint, exhaustive lint and unit tests."""
 import argparse
 from pathlib import Path
 import re
 import sys
 
 # Each lane is one Gradle invocation, so the upstream tasks its parts share run once per lane. The parts are
-# balanced by measured task time across eighteen concurrent lanes to keep the warm critical path <=5 minutes:
-# five disjoint Android lint lanes, debug APK plus module guard and parallel Python checkers, eight disjoint
-# unit-test lanes isolating the heaviest Robolectric modules and splitting :app Debug/Release unit tests, split
-# empty-module-list test and lint lanes, and two parallel disposable real-hub client lanes (core-only and full).
+# balanced by measured task time across twenty-one concurrent lanes to keep the warm critical path <=3m30s:
+# five disjoint Android lint lanes, split APK assembly (`build-apk`) and Python/build-logic guard checks
+# (`build-guards`), ten disjoint unit-test lanes isolating :core:hub, the remaining :core:* modules, :module:*,
+# the heaviest Robolectric features, and :app Debug/Release unit tests, split empty-module-list test and lint
+# lanes, and two parallel disposable real-hub client lanes (core-only and full).
 PARTS = {
     "lint-core-module": ("lint-core", "lint-module"),
     "lint-feature-heavy": ("lint-feature-heavy",),
     "lint-feature-other": ("lint-feature-other",),
     "lint-app": ("lint-app",),
     "lint-platform-spacepro": ("lint-platform-other",),
-    "build-checks": ("build",),
+    "build-apk": ("build",),
+    "build-guards": (),
     "test-feature-chat": ("feature-chat",),
     "test-feature-settings": ("feature-settings",),
     "test-feature-assistant-agents": ("feature-assistant-agents",),
     "test-feature-other": ("feature-other",),
-    "test-core-module": ("core", "module"),
+    "test-core-hub": ("core-hub",),
+    "test-core-other": ("core-other",),
+    "test-modules": ("module",),
     "test-app-debug": ("app-debug",),
     "test-app-release": ("app-release",),
     "test-platform-spacepro": ("platform-other",),
@@ -36,6 +40,9 @@ DEDICATED_TEST_FEATURES = {
     "feature-chat": (":feature:chat",),
     "feature-settings": (":feature:settings",),
     "feature-assistant-agents": (":feature:agents", ":feature:assistant"),
+}
+DEDICATED_TEST_CORES = {
+    "core-hub": (":core:hub",),
 }
 ANDROID_LINT_PLUGIN = re.compile(
     r'id\(\s*"(?:persona\.android\.(?:application|library)|com\.android\.(?:application|library|lint))"\s*\)'
@@ -184,6 +191,16 @@ def part_tasks(projects, part, *, lint_projects=None):
             project + ":test"
             for project in projects
             if test_part(project) == "feature" and project not in dedicated
+        ]
+    if part in DEDICATED_TEST_CORES:
+        wanted = set(DEDICATED_TEST_CORES[part])
+        return [project + ":test" for project in projects if project in wanted]
+    if part == "core-other":
+        dedicated = {project for group in DEDICATED_TEST_CORES.values() for project in group}
+        return [
+            project + ":test"
+            for project in projects
+            if test_part(project) == "core" and project not in dedicated
         ]
     if part == "app-debug":
         return [":app:testDebugUnitTest"] if ":app" in projects else []

@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 usage() {
   printf '%s\n' \
-    'Usage: scripts/ci/android.sh [--lane full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-checks|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-module|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release] [--profile]' \
+    'Usage: scripts/ci/android.sh [--lane full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-apk|build-guards|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-hub|test-core-other|test-modules|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release] [--profile]' \
     '       scripts/ci/android.sh --help' \
     'Requires Bash, Python 3, timeout (or gtimeout), JAVA_HOME pointing to JDK 21,' \
     'and ANDROID_HOME (or ANDROID_SDK_ROOT) pointing to an installed Android SDK.' \
@@ -17,14 +17,14 @@ usage() {
     'Install the Android Rust targets: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android' \
     'Accept SDK licenses using sdkmanager --licenses if required by your SDK tools.' \
     'Toolchain versions are read from android/gradle/libs.versions.toml.' \
-    'No arguments runs the original complete verification. Eighteen CI lanes partition every check cleanly:' \
+    'No arguments runs the original complete verification. Twenty-one CI lanes partition every check cleanly:' \
     'five disjoint lint lanes (lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro);' \
-    'build-checks (parallel checker tests and guards, build-logic :convention:test, debug APK, :app:moduleGuard);' \
-    'eight disjoint unit-test lanes (test-feature-chat, test-feature-settings, test-feature-assistant-agents,' \
-    'test-feature-other, test-core-module, test-app-debug, test-app-release, test-platform-spacepro); split empty-module-list lanes' \
-    '(core-alone-test and core-alone-lint); and split disposable real-hub client lanes' \
+    'build-apk (debug APK and :app:moduleGuard) and build-guards (parallel checker tests and guards, build-logic :convention:test);' \
+    'ten disjoint unit-test lanes (test-feature-chat, test-feature-settings, test-feature-assistant-agents,' \
+    'test-feature-other, test-core-hub, test-core-other, test-modules, test-app-debug, test-app-release, test-platform-spacepro);' \
+    'split empty-module-list lanes (core-alone-test and core-alone-lint); and split disposable real-hub client lanes' \
     '(hub-edition-core-only and hub-edition-full).' \
-    'Together the eighteen lanes run every included module test once (release unit tests included) and every Android module lint once.' \
+    'Together the twenty-one lanes run every included module test once (release unit tests included) and every Android module lint once.' \
     'compile-release compiles only the Kotlin the release APK compiles (:app:compileReleaseKotlin and the' \
     'modules it depends on), as the PR-time check does (#27133): no NDK, Rust, lint, tests or signing.' \
     '--profile writes Gradle timing reports to android/build/reports/profile/.' \
@@ -42,12 +42,13 @@ usage() {
 }
 LANE=full
 PROFILE=()
-# Dedicated lanes for empty-module-list app checks, disposable real-hub checks, and Python/resource checkers.
+# Dedicated lanes for empty-module-list app checks, disposable real-hub checks, APK assembly, and Python/build-logic guards.
 CORE_ALONE_TEST_LANE=core-alone-test
 CORE_ALONE_LINT_LANE=core-alone-lint
 HUB_CORE_ONLY_LANE=hub-edition-core-only
 HUB_FULL_LANE=hub-edition-full
-CHECKS_LANE=build-checks
+APK_LANE=build-apk
+GUARDS_LANE=build-guards
 while [[ $# -gt 0 ]]; do
   case $1 in
     --help|-h) usage; exit 0 ;;
@@ -61,7 +62,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $LANE in
-  full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-checks|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-module|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release) ;;
+  full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-apk|build-guards|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-hub|test-core-other|test-modules|test-app-debug|test-app-release|test-platform-spacepro|core-alone-test|core-alone-lint|hub-edition-core-only|hub-edition-full|compile-release) ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -229,8 +230,8 @@ run_parallel_checks() {
   rm -rf "$tmpdir"
 }
 
-# The checker tests and resource checks run in the build-checks lane alongside the debug APK and module guard.
-if [[ $LANE == full || $LANE == "$CHECKS_LANE" ]]; then
+# The checker tests and resource checks run in the build-guards lane alongside build-logic :convention:test.
+if [[ $LANE == full || $LANE == "$GUARDS_LANE" ]]; then
   run_parallel_checks \
     'Android shard coverage tests' "$ROOT/scripts/ci" python3 -B test_android_shards.py -- \
     'translation checker tests' "$ROOT/scripts/app" python3 -B test_android_i18n_check.py -- \
@@ -249,19 +250,20 @@ if [[ $LANE == full || $LANE == "$CHECKS_LANE" ]]; then
       --kotlin "$ROOT/android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt" -- \
     'icon meanings' "$ROOT/scripts/app" python3 -B "$ROOT/scripts/assets/gen_icon_meanings.py" --check -- \
     'client domain modules (Android)' "$ROOT/scripts/app" python3 -B ../test/test_client_domain_modules.py AndroidDomain
-  # The module guard's rules (build-logic ModuleGuard); the guard itself, :app:moduleGuard, runs with the lane's tasks.
+  # The module guard's rules (build-logic ModuleGuard); the guard itself, :app:moduleGuard, runs with build-apk.
   cd "$ROOT/android"
   run_check 'module guard tests' bash ./gradlew --no-daemon --no-watch-fs --console=plain --max-workers="$WORKERS" \
     ${GRADLE_JVM_OVERRIDES[@]+"${GRADLE_JVM_OVERRIDES[@]}"} \
+    ${PROFILE[@]+"${PROFILE[@]}"} \
     -p build-logic :convention:test
 fi
 
 # The commit About shows: an explicit value, else the runner's public GITHUB_SHA, else unknown. Never read from git here.
 BUILD_COMMIT=${PERSONA_BUILD_COMMIT:-${GITHUB_SHA:-unknown}}
-# Only APK-producing lanes (full, build-checks) embed the per-commit GITHUB_SHA into persona_build_commit unless
+# Only APK-producing lanes (full, build-apk) embed the per-commit GITHUB_SHA into persona_build_commit unless
 # PERSONA_BUILD_COMMIT was passed explicitly; non-APK lint/test lanes keep the commit key stable ("unknown") so
 # :app remote Gradle Build Cache entries survive across non-Android commits (#51244).
-if [[ -z ${PERSONA_BUILD_COMMIT:-} && $LANE != full && $LANE != "$CHECKS_LANE" ]]; then
+if [[ -z ${PERSONA_BUILD_COMMIT:-} && $LANE != full && $LANE != "$APK_LANE" ]]; then
   BUILD_COMMIT=unknown
 fi
 

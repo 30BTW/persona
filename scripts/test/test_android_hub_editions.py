@@ -208,6 +208,32 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
     def test_hub_script_waits_for_health_modules_marker_projection(self):
         self.assertIn('smoke.wait_for(f"{edition} hub modules marker"', ANDROID_HUB_SOURCE)
 
+    def test_build_hub_programs_builds_only_hub_and_manager_with_stripped_dwarf(self):
+        from unittest import mock
+
+        seen = []
+
+        def fake_run(args, timeout, **kw):
+            seen.append((args, timeout, kw))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(android_hub.smoke, "run", side_effect=fake_run):
+            android_hub.build_hub_programs("persona_core_only", Path("/tmp/bin"))
+            android_hub.build_hub_programs("", Path("/tmp/bin"))
+
+        self.assertEqual(len(seen), 2)
+        core_args = seen[0][0]
+        full_args = seen[1][0]
+        for args in (core_args, full_args):
+            self.assertIn("-ldflags=-w", args)
+            self.assertIn("./cmd/persona-hub", args)
+            self.assertIn("./cmd/persona-manager", args)
+            self.assertNotIn("./cmd/personad", args)
+            self.assertNotIn("./cmd/persona-node", args)
+        self.assertIn("-tags", core_args)
+        self.assertIn("persona_core_only", core_args)
+        self.assertNotIn("-tags", full_args)
+
 
 if __name__ == "__main__":
     unittest.main()
