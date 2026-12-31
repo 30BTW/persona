@@ -438,14 +438,14 @@ func (m *Machine) session(id string) (proto.Session, bool) {
 }
 
 func (m *Machine) setArchived(manager string, list []proto.Session) {
-	m.takeArchivedList(nil, manager, list, false)
+	m.takeArchivedList(nil, manager, assistantwire.FleetArchived{Sessions: list})
 }
 func (m *Machine) setArchivedList(manager string, list []proto.Session, incomplete bool) {
-	m.takeArchivedList(nil, manager, list, incomplete)
+	m.takeArchivedList(nil, manager, assistantwire.FleetArchived{Sessions: list, Incomplete: incomplete})
 }
-func (m *Machine) takeArchivedList(epoch *byte, manager string, list []proto.Session, incomplete bool) {
+func (m *Machine) takeArchivedList(epoch *byte, manager string, p assistantwire.FleetArchived) {
 	m.mu.Lock()
-	sessioncache.TakeArchived(&m.archived, &m.archivedAt, &m.archivedBy, &m.archivedList, epoch, manager, list, incomplete)
+	sessioncache.TakeArchived(&m.archived, &m.archivedAt, &m.archivedBy, &m.archivedList, epoch, manager, p)
 	m.mu.Unlock()
 }
 func (m *Machine) applyArchivedPatch(epoch *byte, manager string, p assistantwire.FleetArchivedPatch) (bool, bool) {
@@ -530,7 +530,7 @@ func (m *Machine) setSessionListState(list []proto.Session, raws []string, incom
 		}
 	}
 	if incomplete {
-		list, raws, m.archived, m.archivedAt = sessioncache.MergeIncompleteMachineLists(list, raws, m.sessions, m.archived, m.archivedAt)
+		list, raws, m.archived, m.archivedAt = sessioncache.MergeIncompleteMachineLists(list, raws, m.archivedList.Without(m.sessions), m.archived, m.archivedAt)
 		m.archivedList.Reset()
 	}
 	if len(m.deletedConversations) > 0 {

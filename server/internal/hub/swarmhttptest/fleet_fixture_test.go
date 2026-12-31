@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -40,6 +41,7 @@ type fleetFixture struct {
 	url     string
 	peer    *rpc.Peer
 	lookups atomic.Int32
+	started atomic.Pointer[proto.Session] // what a start is answered with (start)
 	resyncs chan json.RawMessage
 }
 
@@ -148,6 +150,9 @@ func newFleetFixture(t *testing.T, rows ...proto.Session) *fleetFixture {
 				}
 			}
 			return assistantwire.FleetSessionLookupResult{}, nil
+		case assistantwire.MethodHTTP:
+			body, err := json.Marshal(map[string]any{"session": f.started.Load()})
+			return assistantwire.HTTPResponse{Status: http.StatusOK, Body: body}, err
 		}
 		return struct{}{}, nil
 	}
@@ -214,10 +219,23 @@ func (f *fleetFixture) sessions(t *testing.T, token, query string, wantStatus in
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+"/api/v1/sessions?"+query, nil)
+	return f.request(ctx, t, token, http.MethodGet, "/api/v1/sessions?"+query, wantStatus)
+}
+
+// start has the manager answer a start with row, which no list has.
+func (f *fleetFixture) start(t *testing.T, row proto.Session) {
+	t.Helper()
+	f.started.Store(&row)
+	f.request(t.Context(), t, fleetOwner, http.MethodPost, "/api/v1/assistant/conversations?manager="+fleetManager, http.StatusOK)
+}
+
+func (f *fleetFixture) request(ctx context.Context, t *testing.T, token, method, path string, wantStatus int) []byte {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, method, f.url+path, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-Persona-Client", "cli/dev")
 	req.Header.Set("X-Persona-Client-Protocol", strconv.Itoa(proto.MinClientProtocol))
@@ -233,7 +251,7 @@ func (f *fleetFixture) sessions(t *testing.T, token, query string, wantStatus in
 		t.Fatal(err)
 	}
 	if resp.StatusCode != wantStatus {
-		t.Fatalf("%s: want HTTP %d, got %s %s", query, wantStatus, resp.Status, raw)
+		t.Fatalf("%s: want HTTP %d, got %s %s", path, wantStatus, resp.Status, raw)
 	}
 	return raw
 }

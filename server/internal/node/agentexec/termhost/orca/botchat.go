@@ -8,7 +8,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcawire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // BlockedFolders are the computer's blocked Agent folders.
@@ -30,6 +32,43 @@ func RefuseBlockedBot(ctx context.Context, method string, raw json.RawMessage, p
 		}
 	}
 	return nil
+}
+
+// AboutChats has a first look at a call to the node: it answers proto.MethodSessionsBots, and refuses what RefuseBlockedBot does. done is
+// false for a call that goes on as any other.
+func AboutChats(ctx context.Context, method string, raw json.RawMessage, path func() string, homes *orcahost.BotHomes, cwd func(session string) string,
+	dirs BlockedFolders) (answer any, err error, done bool) {
+	if method == proto.MethodSessionsBots {
+		var req proto.SessionsBotsRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		return chatsOfBots(path(), req.Sessions), nil, true
+	}
+	err = RefuseBlockedBot(ctx, method, raw, path, homes, cwd, dirs)
+	return nil, err, err != nil
+}
+
+// chatsOfBots are those of sessions that the book at path has as a bot's chat, closed ones and earlier Home Chats too. It goes by the
+// session's id and the bot's: a chat whose bot the book knows by its name alone is left out.
+func chatsOfBots(path string, sessions []wireids.SessionID) proto.SessionsBots {
+	asked := map[string]bool{}
+	for _, id := range sessions {
+		asked[id.String()] = true
+	}
+	book, living, got := OpenBook(path).byOrca, map[orcawire.BotID]string{}, proto.SessionsBots{Chats: []proto.SessionOfBot{}}
+	for _, e := range book {
+		if e.Home {
+			living[e.BotID] = e.Cwd
+		}
+	}
+	for _, e := range book {
+		if e.BotID != "" && asked[e.Persona] {
+			got.Chats = append(got.Chats, proto.SessionOfBot{SessionID: wireids.SessionID(e.Persona), Bot: proto.BotRef{ID: proto.BotID(e.BotID), Name: e.Bot},
+				Folder: e.Cwd, Home: living[e.BotID]})
+		}
+	}
+	return got
 }
 
 // BlockedBotChat: the Persona session is a chat of a bot whose folder blocks says is blocked. A chat is a bot's when the bridge

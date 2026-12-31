@@ -121,18 +121,6 @@ func ArchiveBusy(s proto.Session) bool {
 // OfBot reports whether the record says that its session is a bot's chat.
 func (r record) OfBot() bool { return r.Session.Hierarchy != nil && r.Session.Hierarchy.Bot != nil }
 
-// withBot is r, written before records said it, with whose chat row is; false when r says it, or row is no bot's.
-func (r record) withBot(row proto.Session) (record, bool) {
-	bot := keptBot(row)
-	if bot == nil || r.OfBot() {
-		return r, false
-	}
-	s := r.Session.Expand()
-	s.SetBot(bot)
-	r.Session = KeepSession(s)
-	return r, true
-}
-
 // SplitTail splits keys by their records' Archived flag, preserving key order: restored first, archived second.
 func SplitTail(records map[string]Record, keys []string) (restored, archived []string) {
 	for _, key := range keys {

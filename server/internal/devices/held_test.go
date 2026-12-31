@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // heldMem is the settings and held_operations in memory, as db.DB keeps them.
@@ -396,6 +397,8 @@ type heldNode struct {
 	guarded []string
 	listed  []string                 // the sessions it lists; nil: s1 and s2
 	bots    map[string]proto.Session // those of them that are a bot's chats
+	// whose answers proto.MethodSessionsBots; nil: an older node, which does not know it.
+	whose func(asked []wireids.SessionID) (proto.SessionsBots, error)
 	// items are what session.items answers, by session; reads counts those calls. itemsGate, when set, holds a read
 	// until it is closed (reading is told when one waits there); itemsErr fails the next read.
 	items     map[string][]proto.Item
@@ -441,6 +444,13 @@ func (n *heldNode) dial(context.Context) (net.Conn, error) {
 	managerSide, nodeSide := net.Pipe()
 	p := rpc.New("n", nodeSide)
 	p.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		if n.whose != nil && method == proto.MethodSessionsBots {
+			var req proto.SessionsBotsRequest
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, err
+			}
+			return n.whose(req.Sessions)
+		}
 		switch method {
 		case "node.info":
 			info := proto.NodeInfo{Hostname: "box", OS: "linux", Arch: "amd64", Home: "/home/me", Version: "test"}

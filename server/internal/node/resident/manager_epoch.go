@@ -136,6 +136,7 @@ var readOnlyManagerEpochMethods = map[string]bool{
 	"sessions.list":                 true,
 	"sessions.history":              true,
 	"sessions.exists":               true,
+	"sessions.bots":                 true,
 	"sessions.search":               true,
 	"session.items":                 true,
 	"session.item":                  true,

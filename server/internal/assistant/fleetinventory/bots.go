@@ -139,9 +139,9 @@ func BlockedChats(devices any) BlocksChat {
 
 // BlockedBots are the keys of the chats of bots in a blocked folder on machine, which nobody is given a row of: not in a list, not
 // archived, and not by its id. Their computer leaves them out itself. This is for the moment before it does, for one that is away or
-// older, and for the rows that are made here of what is kept of a chat. The devices know the chats that were listed since they run, and a
+// older, and for the rows that are made here of what is kept of a chat. The devices know the chats that were ever listed, and a listed
 // row says itself whether it is a bot's.
-func BlockedBots(devices any, machine string, rows []proto.Session) map[[2]string]bool {
+func BlockedBots(devices any, machine string, groups ...[]proto.Session) map[[2]string]bool {
 	var keys map[[2]string]bool
 	add := func(session string) {
 		if keys == nil {
@@ -154,9 +154,10 @@ func BlockedBots(devices any, machine string, rows []proto.Session) map[[2]strin
 			add(session)
 		}
 	}
-	if blocks := BlockedChats(devices); blocks != nil {
+	blocks := BlockedChats(devices)
+	for _, rows := range groups {
 		for i := range rows {
-			if rows[i].IsBot() {
+			if blocks != nil && rows[i].IsBot() {
 				if _, blocked := blocks(machine, rows[i].SessionID, rows[i].Cwd); blocked {
 					add(rows[i].SessionID)
 				}
@@ -172,11 +173,25 @@ func WithoutBlockedBots(machine string, list []proto.Session, devices any) []pro
 }
 
 // ArchivedBots are the bots' chats among the rows that machine's archive alone has, which are made only when they are told
-// (archiveread.Part.Keys). None while no folder is blocked there: BlockedBots looks at them, and nobody else.
+// (archiveread.Part.Keys). None while no folder is blocked there: BlockedBots looks at them, and nobody else. A record from before records
+// said whose chat it is does not: devices ask machine about the ones from its Orca that they do not know (devices.LearnBotChats).
 func ArchivedBots(devices any, machine string, part archiveread.Part) (rows []proto.Session) {
 	d, ok := devices.(interface{ BlocksAgentFolder(id, folder string) bool })
-	if len(part.Keys) == 0 || !ok || !d.BlocksAgentFolder(machine, "") {
+	if !ok || !d.BlocksAgentFolder(machine, "") {
 		return nil
+	}
+	if d, ok := devices.(interface {
+		LearnBotChats(machine string, kept func() []string)
+	}); ok {
+		d.LearnBotChats(machine, func() (sessions []string) {
+			defer part.Read()()
+			for _, rec := range part.Records {
+				if kept := &rec.Session; kept.MachineID == machine && kept.SourceKind == proto.SourceRuntime && kept.SourceInstanceID == proto.EngineOrca {
+					sessions = append(sessions, kept.SessionID)
+				}
+			}
+			return sessions
+		})
 	}
 	defer part.Read()()
 	for _, key := range part.Keys {

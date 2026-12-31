@@ -258,7 +258,7 @@ type Machine struct {
 	claudeDirsMu sync.Mutex
 	// hiddenDirs is the machine's hidden Agent folders, cached (agentdirs.go).
 	hiddenDirs hiddenDirsCache
-	// botChats are the chats of the machine's bots (bot_blocked.go).
+	// botChats are the chats of the machine's bots (bot_chats.go).
 	botChats botChats
 	// herdrSessionsBlocked is the machine's blocked named herdr sessions, cached (herdrsessions.go).
 	herdrSessionsBlocked herdrSessionsCache
@@ -1075,7 +1075,7 @@ func isReadOnlyDeviceMethod(method string) bool {
 	}
 	switch method {
 	case "ping", proto.MethodDebugTraceQuery, "telemetry.spans",
-		"sessions.history", "sessions.exists", "session.item", "session.image",
+		"sessions.history", "sessions.exists", proto.MethodSessionsBots, "session.item", "session.image",
 		"session.skills", "session.echo_status",
 		"herdr.server.status", "herdr.sessions.list",
 		"launchers.list", "launchers.models", "start.status",
@@ -1365,7 +1365,7 @@ func (m *Machine) takeRows(list []proto.Session) proto.SessionOffsets {
 		list[i].Title = transcript.ListTitle(list[i].Title)
 		offsets.Record(list[i].SessionID, i)
 	}
-	m.botChats.note(list)
+	m.noteBotChats(list)
 	return offsets
 }
 

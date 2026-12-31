@@ -205,7 +205,11 @@ func TestHeldMessagesForABlockedBot(t *testing.T) {
 		t.Errorf("deleted while blocked: %d %v", code, body)
 	}
 	want("asked for again", "a failed refused, c failed refused, d waiting")
-	d2 := newTestDevices(t) // the manager started again: no list has had the chats, and their messages still make rows of them
+	// The manager started again, one from before the bots' chats were kept: no list has had them, and their messages still make rows of them.
+	if err := st.PutSetting(ctx, botChatsKey("mac"), botChatBook{}); err != nil {
+		t.Fatal(err)
+	}
+	d2 := newTestDevices(t)
 	d2.opts.Store = st
 	m2 := offlineMachine(d2, "mac", "Studio Mac")
 	if known := d2.BlockedBotChats("mac"); !d2.heldLoad(ctx) || len(known) != 0 {

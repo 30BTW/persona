@@ -767,11 +767,10 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 }
 
 func (s *Service) fleetVisibility(ctx context.Context, cfg Settings, machine string, groups ...[]proto.Session) (map[[2]string]bool, map[string]bool) {
-	hide := logicalrow.CloneHiddenKeys(s.reviewerSessions())
+	hide := logicalrow.MergeHiddenKeys(logicalrow.CloneHiddenKeys(s.reviewerSessions()), fleetinventory.BlockedBots(s.agentDirs, machine, groups...))
 	for _, rows := range groups {
 		if len(rows) > 0 {
-			hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(ctx, machine, rows), s.shadowedAssistantKeys(cfg, machine, rows),
-				fleetinventory.BlockedBots(s.agentDirs, machine, rows))
+			hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(ctx, machine, rows), s.shadowedAssistantKeys(cfg, machine, rows))
 		}
 	}
 	return hide, fleetinventory.CollectReviewWorktrees(machine, mustSessionReviews(s), func(e sessionReview) (string, string) { return e.MachineID, e.Worktree })

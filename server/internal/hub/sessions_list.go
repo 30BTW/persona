@@ -141,7 +141,7 @@ func (h *Hub) indexStampedLocked(mid string, list []proto.Session, stamp bool, m
 	h.listCache.NoteAlignment(mid, plan.Aligned)
 	h.listCache.TransportIndex().ReplaceOwned(mid, plan.Manager, plan.Items)
 	h.listCache.IndexTold(pass, plan, h.reported.told.Of(toldHost{h}, mid))
-	h.listCache.MarkPass(mid, list)
+	h.listCache.MarkIndexed(mid)
 	if len(plan.CrossParents) > 0 || h.listCache.HasCrossFolds() {
 		h.updateCrossFoldedLocked(mid, plan.CrossParents)
 		h.reindexCrossDependentsLocked(mid)

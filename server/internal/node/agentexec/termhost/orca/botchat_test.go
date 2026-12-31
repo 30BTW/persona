@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // blockedDirs are a computer's rules that block what is in one folder; "" blocks nothing.
@@ -95,5 +97,48 @@ func TestRefuseBlockedBot(t *testing.T) {
 	// A computer without bots goes by its rules as before.
 	if BlockedBotChat("", new(orcahost.BotHomes), "run", cwd, blockedDirs(home).AgentPathBlocked) {
 		t.Error("a chat is refused where no bot is known")
+	}
+}
+
+// The computer says of the sessions it is asked about, and of no other, which it has listed as a bot's chat, closed ones too: by their id
+// and the bot's. It says so whether or not a folder is blocked, and never by a folder or a name alone.
+func TestWhichSessionsAreABotsChats(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chats.json")
+	book, now := OpenBook(path), time.Unix(1_700_000_000, 0)
+	id := map[string]wireids.SessionID{}
+	for _, e := range []Entry{
+		{Orca: "home", Agent: "codex", Cwd: "/bots/helper", Bot: "Helper", BotID: "b1", Home: true},
+		{Orca: "side", Agent: "claude", Provider: "22222222-1234-5678-90ab-cdef12345678", Cwd: "/work/site", Bot: "Helper", BotID: "b1"},
+		{Orca: "homeless", Agent: "codex", Cwd: "/bots/third", Bot: "Third", BotID: "b3"},
+		{Orca: "by-name", Agent: "codex", Cwd: "/bots/helper", Bot: "Helper"},
+		{Orca: "plain", Agent: "codex", Cwd: "/bots/helper"},
+		{Orca: "not-asked", Agent: "codex", Cwd: "/bots/helper", Bot: "Helper", BotID: "b1"},
+	} {
+		id[e.Orca] = wireids.SessionID(book.Note(e, now).Persona)
+	}
+	book.Flush(now, true)
+	raw, _ := json.Marshal(proto.SessionsBotsRequest{Sessions: []wireids.SessionID{id["home"], id["side"], id["homeless"], id["by-name"], id["plain"], "unknown", ""}})
+	for _, dirs := range []blockedDirs{"", "/bots/helper"} {
+		answer, err, done := AboutChats(context.Background(), proto.MethodSessionsBots, raw, func() string { return path }, nil, func(string) string { return "" }, dirs)
+		got, _ := answer.(proto.SessionsBots)
+		if err != nil || !done || len(got.Chats) != 3 {
+			t.Fatalf("%+v, %v, %t", answer, err, done)
+		}
+		slices.SortFunc(got.Chats, func(a, b proto.SessionOfBot) int { return strings.Compare(a.Folder, b.Folder) })
+		for i, want := range []proto.SessionOfBot{
+			{SessionID: id["home"], Bot: proto.BotRef{ID: "b1", Name: "Helper"}, Folder: "/bots/helper", Home: "/bots/helper"},
+			{SessionID: id["homeless"], Bot: proto.BotRef{ID: "b3", Name: "Third"}, Folder: "/bots/third"},
+			{SessionID: id["side"], Bot: proto.BotRef{ID: "b1", Name: "Helper"}, Folder: "/work/site", Home: "/bots/helper"},
+		} {
+			if got.Chats[i] != want {
+				t.Errorf("%+v, want %+v", got.Chats[i], want)
+			}
+		}
+	}
+	if answer, err, done := AboutChats(context.Background(), proto.MethodSessionsBots, json.RawMessage(`{"sessions":[]}`), func() string { return "" }, nil, nil, blockedDirs("")); err != nil || !done || len(answer.(proto.SessionsBots).Chats) != 0 {
+		t.Errorf("asked of none: %+v, %v", answer, err)
+	}
+	if _, err, done := AboutChats(context.Background(), "session.info", json.RawMessage(`{"session_id":"x"}`), func() string { return path }, nil, func(string) string { return "" }, blockedDirs("")); err != nil || done {
+		t.Errorf("another call: %v, %t", err, done)
 	}
 }

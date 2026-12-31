@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func archivedRow(id, title string) proto.Session {
@@ -296,4 +297,42 @@ func TestArchivedPatchIncompleteAndSendFailureFallback(t *testing.T) {
 	if !slices.Equal(events, want) {
 		t.Fatalf("events = %v, want %v", events, want)
 	}
+}
+
+// The hub is told which sessions nobody is given a row of: all of them with each whole list, and with a patch when they changed, also when
+// no archived row did. An older hub reads none of it.
+func TestArchivedTellsWhatIsWithheld(t *testing.T) {
+	h, hide := &sessionspatch.History{}, map[[2]string]bool{{"m1", "s2"}: true, {"m2", "elsewhere"}: true}
+	part := archiveread.Part{Rows: []proto.Session{archivedRow("s1", "One"), archivedRow("s2", "Two")}}
+	var event string
+	var withheld *[]wireids.SessionID
+	var rows int
+	tell := func(what string, patch bool, wantEvent string, wantRows int, want ...wireids.SessionID) {
+		t.Helper()
+		event, withheld, rows = "", nil, 0
+		h.TellArchivedPatch("m1", part, hide, patch, func(string, []proto.Session) {}, func(e string, params any) error {
+			event = e
+			switch p := params.(type) {
+			case assistantwire.FleetArchived:
+				withheld, rows = p.Withheld, len(p.Sessions)
+			case assistantwire.FleetArchivedPatch:
+				withheld, rows = p.Withheld, len(p.Upsert)+len(p.Remove)
+			}
+			return nil
+		})
+		if event != wantEvent || rows != wantRows || (withheld == nil) != (want == nil) || withheld != nil && !slices.Equal(*withheld, want) {
+			t.Errorf("%s: %q with %d rows and %v, want %q, %d and %v", what, event, rows, withheld, wantEvent, wantRows, want)
+		}
+	}
+	tell("the whole list", true, assistantwire.EventFleetArchived, 1, "s2")
+	tell("nothing new", true, "", 0)
+	hide[[2]string{"m1", "live"}] = true
+	tell("a session that is not archived", true, assistantwire.EventFleetArchivedPatch, 0, "live", "s2")
+	part.Rows[0].Title = "Another"
+	tell("a row alone", true, assistantwire.EventFleetArchivedPatch, 1)
+	delete(hide, [2]string{"m1", "s2"})
+	delete(hide, [2]string{"m1", "live"})
+	tell("lifted", true, assistantwire.EventFleetArchivedPatch, 1, []wireids.SessionID{}...)
+	h.ResetArchived()
+	tell("a hub without patches", false, assistantwire.EventFleetArchived, 2, []wireids.SessionID{}...)
 }
