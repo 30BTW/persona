@@ -110,13 +110,15 @@ internal fun ToDecidePanel(
     val canAnswer = requestBlock == null && !busy && !request.answerLocked && !request.isSupervisorHeld && !terminalOnly &&
         (!uncertain || request.answerDeliveryState != null) && !linkVisible && !RequestExpiry.expired(request.expiresAt, now)
     val skip = if (canAnswer && noSkip == null) AnswerBuilder.build(request, AnswerAction.CancelQuestion, AnswerDraft()).resolution else null
+    val cancel: () -> Unit = { skip?.let(currentAnswer) }
+    QuestionCancellationConfirmation(cancellationGuard, skip != null, request.headline.text(), cancel)
     val reviewModel = remember(request) { SessionReviewPresentation.cardOf(request) }
     val actions: @Composable (Boolean, () -> Unit) -> Unit = { fullPage, collapse ->
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
             if (onViewSource != null) JTextButton(stringResource(R.string.chat_to_decide_view_source), onViewSource)
             if (!terminalOnly && (skip != null || noSkip != null || request.canCancel == true)) JTextButton(
-                stringResource(R.string.chat_to_decide_skip), { skip?.let(currentAnswer) },
-                modifier = Modifier.questionCancellationTapGuard(cancellationGuard), enabled = skip != null,
+                stringResource(R.string.chat_to_decide_skip), cancel,
+                modifier = Modifier.questionCancellationTapGuard(cancellationGuard, skip != null, cancel), enabled = skip != null,
             )
             if (onDiscardLocal != null && !request.isSupervisorHeld && !terminalOnly && request.isLocalDiscard(requestBlock)) JTextButton(
                 stringResource(R.string.chat_card_discard_local), onDiscardLocal, enabled = !busy && !linkVisible && !request.answerLocked,

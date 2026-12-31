@@ -1506,3 +1506,13 @@ list: keep "none yet" apart from an empty one. Run a race test often enough to c
 The card of a bot's chat says `bot.blocked` and names the bot, and the app locked the whole bot. The server says it of one chat as well,
 when only the folder that chat works in is blocked. Widening a word because it carries a bigger name takes messages off the queue and
 notices off the shade that have nothing to do with it. Hold what the word is about, and ask the one who speaks for the rest.
+
+## A click is not always a touch (#50669)
+
+Holding back early touches on a question card's Skip (#36795) left the other way in open: `ACTION_CLICK` from an accessibility service
+goes straight to the control's `onClick`. Services that dismiss start-up ads press any clickable node whose text reads "Skip" as soon
+as it shows. With one of them on, opening the chat is enough to cancel its question; an approval, whose Skip is disabled, stays. A
+control that ends something for good must tell the two apart. `performTouchInput` never reaches this path, so press it in the test
+through the view's `accessibilityNodeProvider`. Do not refuse the click outright, since switch and voice control use it too: ask first
+(`QuestionCancellationTapGuard`). `isSensitiveData` alone does not help: it needs Android 14, and such a service may declare itself an
+accessibility tool.

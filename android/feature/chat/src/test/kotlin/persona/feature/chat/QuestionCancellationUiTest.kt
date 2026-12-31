@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -332,15 +333,90 @@ class QuestionCancellationUiTest {
         assertEquals(listOf(Resolution(cancel = true)), sent)
     }
 
-    @Test fun accessibilityCloseDoesNotWaitForThePointerGuard() {
+    @Test fun aScreenReadersCloseDoesNotWaitForThePointerGuard() {
+        exploreByTouch(true)
         val sent = mutableListOf<Resolution>()
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
                 InteractionPanel(listOf(question), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
             }
         }
-        rule.onNodeWithContentDescription(close).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithContentDescription(close).pressByService()
+        rule.waitForIdle()
         assertEquals(listOf(Resolution(cancel = true)), sent)
+    }
+
+    @Test fun aServicePressingCloseIsAskedAboutBeforeAnythingIsSent() {
+        var dark by mutableStateOf(false)
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                InteractionPanel(listOf(question), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
+            }
+        }
+        rule.onNodeWithContentDescription(close).pressByService()
+        rule.waitForIdle()
+        rule.onNodeWithText(close).assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(close).pressByService()
+        rule.waitForIdle()
+        assertTrue(sent.isEmpty())
+        val output = File("build/question-cancel-asked-shots").also { it.mkdirs() }
+        for (night in listOf(false, true)) {
+            dark = night
+            rule.waitForIdle()
+            val bitmap = rule.onNode(isDialog()).captureToImage().asAndroidBitmap()
+            File(output, if (night) "dark.png" else "light.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        rule.onNodeWithText(close).performClick()
+        rule.onNodeWithText(close).assertDoesNotExist()
+        assertEquals(listOf(Resolution(cancel = true)), sent)
+    }
+
+    /** Runs [check] on both controls that cancel a question: a pending card's close button and Skip of the assistant's panel. */
+    private fun eachControl(check: (control: SemanticsMatcher, enable: (Boolean) -> Unit) -> Unit) {
+        var enabled by mutableStateOf(false)
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                Column {
+                    InteractionPanel(listOf(question), null, 300.dp, if (enabled) null else question.id, emptySet(),
+                        { _, resolution -> sent += resolution }, null, {})
+                    ToDecidePanel(ToDecideCard(question, false), listOf(question.id), 0, ToDecideState(question.id), 300.dp, null,
+                        busy = !enabled, uncertain = false, linkVisible = false, blocked = null, onViewSource = null, onAnswer = { sent += it })
+                }
+            }
+        }
+        for (control in listOf(hasContentDescription(close), hasText("Skip"))) check(control) {
+            enabled = it
+            rule.mainClock.advanceTimeBy(500)
+            rule.waitForIdle()
+        }
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun aDisabledControlIsNotAskedAbout() = eachControl { control, enable ->
+        enable(false)
+        rule.onNode(control).assertIsNotEnabled().pressByService()
+        rule.waitForIdle()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        // The system refuses that click before the control hears of it. The action itself must not ask either.
+        val action = rule.onNode(control).fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.action
+        rule.runOnIdle { action?.invoke() }
+        rule.waitForIdle()
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test fun theQuestionAskedGoesWhenItsControlIsDisabled() = eachControl { control, enable ->
+        enable(true)
+        rule.onNode(control).assertIsEnabled().pressByService()
+        rule.waitForIdle()
+        rule.onNode(isDialog()).assertExists()
+        enable(false)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        enable(true)
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test fun screenshotsAcrossStylesAndReceiptNeverClaimsAnAnswer() {

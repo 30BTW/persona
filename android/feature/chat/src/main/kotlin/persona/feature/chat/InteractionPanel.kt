@@ -173,7 +173,7 @@ internal fun InteractionPanel(
             val canClose = !request.answerLocked && busyId == null && !linkVisible && if (localOnly) onDiscardLocal != null else
                 (request.answerDeliveryState != null || request.id !in uncertainIds) && !RequestExpiry.expired(request.expiresAt, now)
             val cancellationGuard = if (!localOnly && !stoppedWork) rememberQuestionCancellationTapGuard(request.id) else null
-            JIconButton(PhIcons.X, stringResource(if (localOnly) R.string.chat_card_discard_local else R.string.chat_question_close), {
+            val close = {
                 if (canClose) {
                     if (localOnly) onDiscardLocal?.invoke(request)
                     else if (!RequestExpiry.expired(request.expiresAt, Instant.now())) {
@@ -181,7 +181,10 @@ internal fun InteractionPanel(
                         AnswerBuilder.build(request, action).resolution?.let { onResolve(request, it) }
                     }
                 }
-            }, modifier = cancellationGuard?.let { Modifier.questionCancellationTapGuard(it) } ?: Modifier, enabled = canClose)
+            }
+            JIconButton(PhIcons.X, stringResource(if (localOnly) R.string.chat_card_discard_local else R.string.chat_question_close), close,
+                modifier = cancellationGuard?.let { Modifier.questionCancellationTapGuard(it, canClose, close) } ?: Modifier, enabled = canClose)
+            if (cancellationGuard != null) QuestionCancellationConfirmation(cancellationGuard, canClose, request.cardTitle(), close)
         }
     }
     DecisionStack(requests.size, maxHeight, modifier, keyboard = keyboard, keys = ids, counted = counted) { scrolling ->
