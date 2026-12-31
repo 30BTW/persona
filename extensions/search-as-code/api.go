@@ -18,7 +18,8 @@ import (
 )
 
 // The hub program's HTTP API, reached by the assistant's gated `sac` command (assistant/gate.json) through the
-// hub at /api/v1/extensions/search-as-code. The gate decides call by call:
+// hub at /api/v1/extensions/search-as-code or, for a relayed gate, on this program's unix socket (#12904). The gate
+// decides call by call:
 //
 //	GET  /machines                          allowed: the computers, their keys and sync state
 //	GET  /projects/{machine}                allowed: a computer's project names and keys
@@ -224,20 +225,23 @@ func (a *app) apiRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// assistant answers the assistant namespace: credentials for the gated command (this program's address at the
-// hub and the extension's token, whose scopes reach this extension and the machine list only; the gate keeps the
-// token out of the assistant's sight), and summary, which spells a card's routes out for the user.
+// assistant returns the socket and token for the manager's relayed gate, leaving the base address for the
+// node's proxy to fill. It also resolves the routes shown on an approval card.
 func (a *app) assistant(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case "credentials":
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if a.hubURL == "" || a.token == "" {
-			return nil, errors.New("the hub gave no API address or token (permissions.hub not granted)")
+		if a.token == "" {
+			return nil, errors.New("the hub gave no API token (permissions.hub not granted)")
+		}
+		if a.socket == "" {
+			return nil, errors.New("the extension has no HTTP socket for the relayed gate")
 		}
 		return map[string]any{"env": map[string]string{
-			"SAC_BASE":  a.hubURL + "/api/v1/extensions/" + about.ID,
-			"SAC_TOKEN": a.token,
+			"SAC_BASE":   "",
+			"SAC_SOCKET": a.socket,
+			"SAC_TOKEN":  a.token,
 		}}, nil
 	case "summary":
 		var p struct {

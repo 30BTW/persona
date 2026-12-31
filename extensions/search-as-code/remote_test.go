@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -400,14 +402,25 @@ func TestGateAsksBeforeReadingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gate struct {
-		Command, Script, BaseEnv string
-		Secret                   []string
-		Env                      []string
-		Rules                    []struct{ Method, Path, Action string }
+		Command   string   `json:"command"`
+		Script    string   `json:"script"`
+		BaseEnv   string   `json:"base_env"`
+		SocketEnv string   `json:"socket_env"`
+		Secret    []string `json:"secret"`
+		Env       []string `json:"env"`
+		Rules     []struct{ Method, Path, Action string }
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	if err := dec.Decode(&gate); err != nil {
 		t.Fatal(err)
+	}
+	if gate.BaseEnv != "SAC_BASE" || gate.SocketEnv != "SAC_SOCKET" || !slices.Equal(gate.Secret, []string{"SAC_TOKEN"}) {
+		t.Fatalf("gate is not relayed as expected: %+v", gate)
+	}
+	for _, name := range []string{"SAC_BASE", "SAC_SOCKET", "SAC_TOKEN"} {
+		if !slices.Contains(gate.Env, name) {
+			t.Errorf("gate env lacks %s: %v", name, gate.Env)
+		}
 	}
 	if _, err := os.Stat(filepath.Join("skills", gate.Script)); err != nil {
 		t.Fatalf("gate script: %v", err)
@@ -438,16 +451,126 @@ func TestGateAsksBeforeReadingHistory(t *testing.T) {
 			t.Errorf("%s: %s, want %s", call, got, want)
 		}
 	}
+}
 
-	// The credentials name exactly the gate's variables.
+func TestGateCredentialsRequireHTTPSocketAndToken(t *testing.T) {
+	for _, name := range []string{"PERSONA_EXTENSION_SOCKET", "PERSONA_PLUGIN_SOCKET", "JARVIS_EXTENSION_SOCKET", "JARVIS_PLUGIN_SOCKET"} {
+		t.Setenv(name, "")
+	}
+	a := newApp(t.TempDir())
+	a.token = "test-token"
+	if out, err := a.assistant(t.Context(), "credentials", nil); out != nil || err == nil || !strings.Contains(err.Error(), "no HTTP socket") {
+		t.Fatalf("missing HTTP socket: response=%v, error=%v", out, err)
+	}
+	t.Setenv("PERSONA_EXTENSION_SOCKET", "/run/persona/search-as-code.sock")
+	a = newApp(t.TempDir())
+	if out, err := a.assistant(t.Context(), "credentials", nil); out != nil || err == nil || !strings.Contains(err.Error(), "no API token") {
+		t.Fatalf("missing API token: response=%v, error=%v", out, err)
+	}
+}
+
+func TestGateCredentialsPointToBoundHTTPHandler(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "http.sock")
+	t.Setenv("PERSONA_EXTENSION_SOCKET", sock)
 	a, _, _ := newAPIApp(t)
-	out, err := a.assistant(context.Background(), "credentials", nil)
+	out, err := a.assistant(t.Context(), "credentials", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := out.(map[string]any)["env"].(map[string]string)
-	if env["SAC_BASE"] != "http://127.0.0.1:1/api/v1/extensions/search-as-code" || env["SAC_TOKEN"] != "test-token" || len(env) != len(gate.Env) {
-		t.Fatalf("credentials %v", env)
+	if base, ok := env["SAC_BASE"]; !ok || base != "" || env["SAC_SOCKET"] != sock || env["SAC_TOKEN"] != "test-token" || len(env) != 3 {
+		t.Fatalf("unexpected credential fields returned: %v", env)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	serve, err := ext.BindHTTP(ctx, sock, program(a).HTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- serve() }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("unix socket server did not stop")
+		}
+	})
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", env["SAC_SOCKET"])
+	}}, Timeout: 5 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	res, err := client.Get("http://sac/machines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body struct{ Machines []machineStatus }
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || len(body.Machines) != 4 {
+		t.Fatalf("/machines over the Unix socket: %d %+v", res.StatusCode, body.Machines)
+	}
+}
+
+func TestSacScriptUsesOnlyTheApprovalProxy(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	curl := `#!/bin/sh
+if [ "$SAC_TEST_HTTP_ERROR" = 1 ]; then
+  printf '%s\n' '{"error":"approval required"}'
+  exit 22
+fi
+printf '%s\n' "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const base = "http://127.0.0.1:18660/gate"
+	const search = "/search/hub/all/conversation?q=a%2Bb%20c"
+	for _, tt := range []struct {
+		name, base, httpError, output string
+		args                          []string
+		code                          int
+	}{
+		{name: "too few", base: base, args: []string{"GET"}, code: 2, output: "usage: sac METHOD PATH\n"},
+		{name: "unexpected body", base: base, args: []string{"POST", "/restore/hub/entry", `{"unexpected":true}`}, code: 2, output: "usage: sac METHOD PATH\n"},
+		{name: "old node", args: []string{"GET", "/machines"}, code: 2, output: "sac: the local approval proxy is unavailable. Update Persona Link on this computer and start a new Assistant conversation.\n"},
+		{name: "encoded query", base: base, args: []string{"GET", search}, output: "-q\n--globoff\n-sS\n--fail-with-body\n-X\nGET\n--\n" + base + search + "\n"},
+		{name: "HTTP error", base: base, httpError: "1", args: []string{"POST", "/restore/hub/entry"}, code: 22, output: "{\"error\":\"approval required\"}\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			script := filepath.Join("skills", "sac-remote", "scripts", "sac.sh")
+			cmd := exec.CommandContext(t.Context(), bash, append([]string{script}, tt.args...)...)
+			cmd.Env = []string{"PATH=" + dir, "SAC_BASE=" + tt.base, "SAC_TEST_HTTP_ERROR=" + tt.httpError,
+				"SAC_SOCKET=/run/persona/search-as-code.sock", "SAC_TOKEN=test-token"}
+			out, err := cmd.CombinedOutput()
+			code := 0
+			if err != nil {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) {
+					t.Fatal(err)
+				}
+				code = exit.ExitCode()
+			}
+			if code != tt.code || string(out) != tt.output {
+				t.Fatalf("exit=%d, output=%q, want exit=%d, output=%q", code, out, tt.code, tt.output)
+			}
+		})
 	}
 }
 

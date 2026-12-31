@@ -102,17 +102,18 @@ type app struct {
 	scanTimeout          time.Duration
 	executeScan          func(context.Context, *State, SearchProgram, time.Time) *ExecutionResult
 	beforeInvalidate     func()
-	// fleet: the computers a search fans out to (nil without a hub connection); hubURL and token: the hub's API
-	// for this extension, handed to the assistant's gated command.
+	// fleet is the set of computers a search fans out to, nil without a hub connection.
 	fleet         *fleet
 	hub           *ext.Hub
 	hubURL, token string
+	// socket is this program's HTTP Unix socket on the manager's machine.
+	socket string
 	// vec: the central vector index of all computers (semantic_service.go), nil-safe.
 	vec *vecService
 }
 
 func newApp(dir string) *app {
-	return &app{store: newStore(dir), now: time.Now, vec: newVecService()}
+	return &app{store: newStore(dir), now: time.Now, vec: newVecService(), socket: ext.Env().Socket}
 }
 
 func program(a *app) ext.Program {
