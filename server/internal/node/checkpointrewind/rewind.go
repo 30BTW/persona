@@ -1,5 +1,5 @@
-// Package checkpointrewind lists and restores a session's turn checkpoints (Labs: workspace_checkpoint_rewind).
-// It owns the list/restore half of internal/node/checkpoint.go while the node keeps capture and pruning.
+// Package checkpointrewind captures, lists and restores a session's turn checkpoints (Labs: workspace_checkpoint_rewind).
+// It also captures them: Tracker follows the turns, and take writes, publishes and prunes one snapshot.
 //
 //persona:layer library
 package checkpointrewind
@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,14 +51,13 @@ type restore struct {
 	At         time.Time `json:"at"`
 }
 
-// Port is the node's primitives. Git runs with an optional environment; GitDir resolves a worktree's git directory;
-// SessionCwd is the node's last known folder for a session; Backup writes a named safety ref and returns its ref
-// and commit.
+// Port is the node's primitives. Git runs with an optional environment, and GitInput with a standard input too; GitDir
+// is the folder a session's cwd names on this machine; SessionCwd is the node's last known folder for a session.
 type Port interface {
 	Git(ctx context.Context, dir string, env []string, args ...string) (string, error)
+	GitInput(ctx context.Context, dir string, env []string, in io.Reader, args ...string) (string, error)
 	GitDir(cwd string) (string, error)
 	SessionCwd(session string) string
-	Backup(ctx context.Context, cwd, session, ref string) (string, string, error)
 	// WorktreeBase is the managed directory holding the checkpoint fork worktrees for the repository's main
 	// worktree root (the stable common-root identity across main and linked source worktrees).
 	WorktreeBase(root string) string
@@ -197,7 +197,7 @@ func PreviewTurn(ctx context.Context, p Port, session string, turn int64, cwd st
 
 // RestoreTurn puts the working tree back to one turn's snapshot without touching HEAD, branches, the index or history.
 // A pre-restore ref keeps what was there first; only files that differ are written or removed.
-func RestoreTurn(ctx context.Context, p Port, session string, turn int64, cwd string) (map[string]any, error) {
+func RestoreTurn(ctx context.Context, p Port, logf func(string, ...any), session string, turn int64, cwd string) (map[string]any, error) {
 	if strings.TrimSpace(session) == "" || turn <= 0 {
 		return nil, errors.New("session and a positive turn are required")
 	}
@@ -220,17 +220,17 @@ func RestoreTurn(ctx context.Context, p Port, session string, turn int64, cwd st
 		return nil, err
 	}
 	backupRef := fmt.Sprintf("refs/persona/checkpoints/%s/pre-restore-%d", sessionComponent(session), time.Now().UTC().UnixNano())
-	backupRefOut, backupHash, err := p.Backup(ctx, cwd, session, backupRef)
+	backup, err := take(ctx, p, logf, snapshot{cwd: cwd, session: session, ref: backupRef, locked: true})
 	if err != nil {
 		return nil, fmt.Errorf("could not write the pre-restore backup: %w", err)
 	}
 	restored, removed, files, err := applyTree(ctx, p.Git, root, gitDir, hash)
 	if err != nil {
-		return map[string]any{"turn": turn, "ref": target.Ref, "hash": hash, "backup_ref": backupRefOut, "backup_hash": backupHash},
-			fmt.Errorf("restore stopped: %w (the pre-restore snapshot is %s)", err, backupRefOut)
+		return map[string]any{"turn": turn, "ref": target.Ref, "hash": hash, "backup_ref": backup.Ref, "backup_hash": backup.Hash},
+			fmt.Errorf("restore stopped: %w (the pre-restore snapshot is %s)", err, backup.Ref)
 	}
 	sort.Strings(files)
-	return map[string]any{"turn": turn, "ref": target.Ref, "hash": hash, "backup_ref": backupRefOut, "backup_hash": backupHash,
+	return map[string]any{"turn": turn, "ref": target.Ref, "hash": hash, "backup_ref": backup.Ref, "backup_hash": backup.Hash,
 		"restored": restored, "removed": removed, "files": files, "at": time.Now().UTC()}, nil
 }
 

@@ -319,7 +319,7 @@ func (n *Node) settleSessionStart(ctx context.Context, method string, p *session
 	params = n.resolveCallAliases(method, p, params)
 	p.ClearContentTaint = p.ClearContentTaint && nodekit.ClearContentTaintExact(params)
 	if method == "session.start" && p.ResumeSessionID != "" {
-		if err := n.waitCheckpoint(ctx, p.ResumeSessionID); err != nil {
+		if err := n.checkpoints.Wait(ctx, p.ResumeSessionID); err != nil {
 			return nil, release, err
 		}
 	}

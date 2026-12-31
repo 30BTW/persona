@@ -54,6 +54,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
+	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
@@ -333,7 +334,7 @@ type Node struct {
 	watchBook           transcriptindex.WatchBook[*watch]
 	deltaOrder          transcriptindex.DeltaOrder
 	boxDrafts           inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
-	checkpoints         checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
+	checkpoints         checkpointrewind.Tracker   // per-turn working-tree snapshots (checkpoint.go)
 	blockedAt           map[string]time.Time       // session id -> when host status first became blocked without clearing
 	dialogs             paneDialogs                // pane -> the dialog its last screen read showed (dialogstatus.go)
 	pluginAsks          pluginAsks                 // pane -> "Turn on the plugin …?" taken up there (claudeplugin_ask.go)
@@ -1574,7 +1575,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	params = n.resolveCallAliases(method, &p.sessionStartParams, params)
 	if sessionSend {
-		if err := n.waitCheckpoint(ctx, p.SessionID); err != nil {
+		if err := n.checkpoints.Wait(ctx, p.SessionID); err != nil {
 			return nil, err
 		}
 	}

@@ -197,7 +197,8 @@ var movedClusters = []struct {
 	{"node", "node/sessionexec/panes", nil, nil},
 	// Hub watch stdio-silence / transcript rendering (#30709); stdio_stop.go and node.go stay root.
 	{"node", "node/hubwatch", nil, nil},
-	// Checkpoint rewind (#32176) extracted from the retained checkpoint.go and its platform process files.
+	// Checkpoint rewind (#32176), with the captures and their state (#33387), extracted from checkpoint.go, which stays
+	// as the port and the RPC entries.
 	{"node", "node/checkpointrewind", nil, nil},
 	// Steering/queue relay behind the owner turn (#33624); steer.go and the assistant turn/segment/TUI files stay root.
 	{"node", "node/steerrest", nil, nil},

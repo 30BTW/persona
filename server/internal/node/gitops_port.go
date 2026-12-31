@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -44,7 +46,7 @@ func (d gitopsDeps) GHMissing(err error) string { return ghMissing(err) }
 func (d gitopsDeps) Refuse(code, message string) error { return refusal(code, message, nil) }
 
 func (d gitopsDeps) CheckpointRefs(ctx context.Context, root, session string) ([]gitops.CheckpointRef, error) {
-	refs, err := checkpointRefs(ctx, root, session)
+	refs, err := checkpointrewind.Refs(ctx, localws.EnvGit{}.Git, root, session)
 	if err != nil {
 		return nil, err
 	}

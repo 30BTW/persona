@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -47,6 +48,25 @@ func GitTimed(ctx context.Context, dir string, timeout time.Duration, args ...st
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	// ErrWaitDelay: git itself succeeded, and a child its hook left still held the output.
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return out.String(), GitFailed(ctx, args, errb.String(), err)
+	}
+	return out.String(), nil
+}
+
+// EnvGit runs GitCmd with the caller's environment and standard input. Only the caller's context bounds it.
+type EnvGit struct{}
+
+func (g EnvGit) Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return g.GitInput(ctx, dir, env, nil, args...)
+}
+
+func (EnvGit) GitInput(ctx context.Context, dir string, env []string, in io.Reader, args ...string) (string, error) {
+	cmd := GitCmd(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, env...)
+	cmd.Stdin = in
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
 		return out.String(), GitFailed(ctx, args, errb.String(), err)
 	}
 	return out.String(), nil

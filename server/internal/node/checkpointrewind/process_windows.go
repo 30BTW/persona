@@ -1,6 +1,6 @@
 //go:build windows
 
-package node
+package checkpointrewind
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func checkpointProcessAlive(pid int) bool {
+func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

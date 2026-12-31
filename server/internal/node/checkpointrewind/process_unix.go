@@ -1,10 +1,10 @@
 //go:build !windows
 
-package node
+package checkpointrewind
 
 import "syscall"
 
-func checkpointProcessAlive(pid int) bool {
+func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

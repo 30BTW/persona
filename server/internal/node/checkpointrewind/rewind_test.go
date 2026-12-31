@@ -13,23 +13,18 @@ import (
 	"testing"
 	"time"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// repoPort runs real Git in one test repository; Backup writes the pre-restore safety ref the way the node does.
+// repoPort is one test repository, run with the node's own Git.
 type repoPort struct {
+	localws.EnvGit
 	t        *testing.T
 	root     string
 	base     string
 	rootBase bool
-}
-
-func (p repoPort) Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), env...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
 }
 
 func (p repoPort) GitDir(cwd string) (string, error) { return cwd, nil }
@@ -41,27 +36,6 @@ func (p repoPort) WorktreeBase(root string) string {
 		return filepath.Join(filepath.Dir(p.base), filepath.Base(filepath.Clean(root)), "forks")
 	}
 	return p.base
-}
-
-func (p repoPort) Backup(ctx context.Context, cwd, _, ref string) (string, string, error) {
-	idx := filepath.Join(p.t.TempDir(), "backup-index")
-	env := []string{"GIT_INDEX_FILE=" + idx}
-	if _, err := p.Git(ctx, cwd, env, "add", "-A"); err != nil {
-		return "", "", err
-	}
-	tree, err := p.Git(ctx, cwd, env, "write-tree")
-	if err != nil {
-		return "", "", err
-	}
-	hash, err := p.Git(ctx, cwd, nil, "commit-tree", strings.TrimSpace(tree), "-m", "backup")
-	if err != nil {
-		return "", "", err
-	}
-	hash = strings.TrimSpace(hash)
-	if _, err := p.Git(ctx, cwd, nil, "update-ref", ref, hash); err != nil {
-		return "", "", err
-	}
-	return ref, hash, nil
 }
 
 func newRepo(t *testing.T) (string, repoPort) {
@@ -164,7 +138,7 @@ func TestListAndRestoreRefusalsAreTyped(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "removed-worktree")
 	_, err = List(ctx, repoPort{t: t}, "session-1", gone)
 	coded(err, proto.CodeNoFolder)
-	_, err = RestoreTurn(ctx, repoPort{t: t}, "session-1", 1, gone)
+	_, err = RestoreTurn(ctx, repoPort{t: t}, t.Logf, "session-1", 1, gone)
 	coded(err, proto.CodeNoFolder)
 
 	dir, p := newRepo(t)
@@ -174,7 +148,7 @@ func TestListAndRestoreRefusalsAreTyped(t *testing.T) {
 	if re := coded(err, proto.CodeCheckpointsUnreadable); !strings.Contains(re.Message, "for-each-ref failed") {
 		t.Fatalf("message = %q, want the Git failure named", re.Message)
 	}
-	_, err = RestoreTurn(ctx, failingGit{repoPort: p, fail: "for-each-ref"}, "session-1", 1, dir)
+	_, err = RestoreTurn(ctx, failingGit{repoPort: p, fail: "for-each-ref"}, t.Logf, "session-1", 1, dir)
 	coded(err, proto.CodeCheckpointsUnreadable)
 	_, err = List(ctx, failingGit{repoPort: p, fail: "rev-parse"}, "session-1", dir)
 	coded(err, proto.CodeNotGit)
@@ -221,7 +195,7 @@ func TestListAndRestore(t *testing.T) {
 	port.write("new.txt", "local untracked edit\n")
 	port.write("later.txt", "created after the checkpoint\n")
 
-	res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+	res, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +243,7 @@ func TestRestoreMissingTouchesNothing(t *testing.T) {
 	mustGit(t, port, "commit", "-q", "-m", "base")
 	port.write("a.txt", "local\n")
 	before := read(t, dir, "a.txt")
-	if _, err := RestoreTurn(context.Background(), port, "session-1", 7, dir); err == nil {
+	if _, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 7, dir); err == nil {
 		t.Fatal("restoring a turn that was never captured succeeded")
 	}
 	if got := read(t, dir, "a.txt"); got != before {
@@ -296,7 +270,7 @@ func TestRestoreTurnHandlesRenamesUnchangedUntrackedAndStagedState(t *testing.T)
 			t.Fatal(err)
 		}
 
-		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		res, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,7 +322,7 @@ func TestRestoreTurnHandlesRenamesUnchangedUntrackedAndStagedState(t *testing.T)
 			t.Fatal(err)
 		}
 
-		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		res, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -397,7 +371,7 @@ func TestRestoreTurnHandlesRenamesUnchangedUntrackedAndStagedState(t *testing.T)
 		port.write("p/x", "turn two\n")
 		port.write("p/extra", "later\n")
 
-		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		res, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir)
 		if err != nil {
 			t.Fatalf("RestoreTurn failed when tracked path is a directory: %v", err)
 		}
@@ -587,7 +561,7 @@ func TestRestoreAndPreviewPreservePersonaIgnoredPaths(t *testing.T) {
 		}
 		headBefore := strings.TrimSpace(mustGit(t, port, "rev-parse", "HEAD"))
 
-		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		res, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir)
 		if err != nil {
 			t.Fatalf("RestoreTurn: %v", err)
 		}
@@ -645,7 +619,7 @@ func TestRestoreAndPreviewPreservePersonaIgnoredPaths(t *testing.T) {
 		port.write("assets/big.png", "v2-must-stay\n")
 		port.write("a.txt", "v2\n")
 
-		if _, err := RestoreTurn(context.Background(), port, "session-1", 1, dir); err != nil {
+		if _, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir); err != nil {
 			t.Fatalf("RestoreTurn: %v", err)
 		}
 		if got := read(t, dir, "a.txt"); got != "v1\n" {
@@ -679,7 +653,7 @@ func TestRestoreAndPreviewPreservePersonaIgnoredPaths(t *testing.T) {
 		}
 		port.write("a.txt", "turn2\n")
 
-		if _, err := RestoreTurn(context.Background(), port, "session-1", 1, dir); err != nil {
+		if _, err := RestoreTurn(context.Background(), port, t.Logf, "session-1", 1, dir); err != nil {
 			t.Fatalf("RestoreTurn: %v", err)
 		}
 		if got := read(t, dir, "a.txt"); got != "turn1\n" {

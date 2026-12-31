@@ -363,7 +363,7 @@ the node confirmed the send. Side sessions keep working as before.
 ## Workspace checkpoint rewind (Labs `workspace_checkpoint_rewind`)
 
 A finished turn's working tree is already captured in a hidden commit under
-`refs/persona/checkpoints/<session>/<turn>` (`server/internal/node/checkpoint.go`). With this switch on, the message
+`refs/persona/checkpoints/<session>/<turn>` (`server/internal/node/checkpointrewind`). With this switch on, the message
 Rewind menu loads the session's checkpoints (`GET /api/v1/sessions/{mid}/{sid}/checkpoints`) and offers **Code and
 conversation (checkpoint)** beside **Conversation only**. Choosing it opens a lazy confirmation dialog
 (`web/src/pages/rewind/CheckpointRewindDialog.tsx`) that requests a bounded read-only file diff preview

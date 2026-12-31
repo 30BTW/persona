@@ -409,7 +409,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	listing.Place(out, n.home, physicalRoot)    // and in their projects (#8521)
 	n.joinFolderSpaces(out, agents)             // one folder, one space, whichever app placed a session there (folderspace.go)
 	if n.peer != nil {
-		n.noteCheckpointEnds(out)
+		n.checkpoints.NoteEnds(checkpointPort{n: n}, n.logf, out)
 	}
 	n.attachSessionRoutes(out, agents)
 	if probe := n.foregroundStall.Observe(out, now, func(s *proto.Session) bool {

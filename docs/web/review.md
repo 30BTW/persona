@@ -233,8 +233,10 @@ The comment block names its diff in the `Diff:` line (`lib/comments.ts` `DiffSco
 
 A sent or edited message reads it back (`parseDiffLabel`), and the comment card opens the Review panel at its line.
 
-Tests: `server/internal/node/checkpoint_test.go` (the private index and object directory, the read-only guarantee,
-limits, pruning and `git gc`, the pack of a ref written by a stopped update-ref);
+Tests: `server/internal/node/checkpointrewind/snapshot_test.go` (the private index and object directory, the read-only guarantee,
+limits, pruning and `git gc`, the pack of a ref written by a stopped update-ref); `tracker_test.go` beside it (which
+turns are captured, the queue and the wait); `server/internal/node/integration/sessionops/checkpoint_send_test.go` (a
+message waits for the capture);
 `server/internal/node/checkpointrewind/publish_test.go` (reading the ref back after a failed write, the caller's
 cancellation, removing refs to missing commits); `web/src/lib/session-review.test.ts` (the items, a comment's rows,
 drafts and their storage, the message and reading it back); `scripts/test/web_review_e2e.py` against the mock hub's

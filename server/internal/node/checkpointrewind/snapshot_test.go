@@ -1,44 +1,175 @@
-package node
+package checkpointrewind
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func checkpointRefsNow(t *testing.T, r *reviewRepo, session string) []checkpointRef {
+// checkpointRepo is one repository, the node's port to it and a review of its checkpoints.
+type checkpointRepo struct {
+	localws.EnvGit
+	t       *testing.T
+	home    string
+	dir     string
+	reviews *gitops.Service
+	tracker Tracker
+	known   map[string]string // the folder the node last knew of a session
+	hold    func(cwd string)  // set, a capture calls it and is then skipped
+}
+
+func (r *checkpointRepo) GitDir(cwd string) (string, error) {
+	if r.hold != nil {
+		r.hold(cwd)
+		return "", errors.New("held")
+	}
+	return r.reviews.GitDir(cwd)
+}
+func (r *checkpointRepo) SessionCwd(session string) string { return r.known[session] }
+func (r *checkpointRepo) WorktreeBase(string) string       { return filepath.Join(r.home, "forks") }
+
+func (r *checkpointRepo) capture(s snapshot) (ref, error) {
+	return take(context.Background(), r, r.t.Logf, s)
+}
+
+// reviewDeps is what a review of a turn asks of the node.
+type reviewDeps struct {
+	gitops.Deps
+	home string
+}
+
+func (d reviewDeps) Home() string                       { return d.home }
+func (d reviewDeps) GuardRepoPath(string, string) error { return nil }
+func (d reviewDeps) CheckpointRefs(ctx context.Context, root, session string) ([]gitops.CheckpointRef, error) {
+	refs, err := Refs(ctx, localws.EnvGit{}.Git, root, session)
+	out := make([]gitops.CheckpointRef, len(refs))
+	for i, r := range refs {
+		out[i] = gitops.NewCheckpointRef(r.Ref, r.Hash, r.Turn)
+	}
+	return out, err
+}
+
+func gitEnv(t *testing.T) string {
 	t.Helper()
-	refs, err := checkpointRefs(context.Background(), r.dir, session)
+	home := t.TempDir()
+	for name, value := range map[string]string{
+		"HOME": home, "USERPROFILE": home, "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME": "Sample Dev", "GIT_AUTHOR_EMAIL": "dev@example.com",
+		"GIT_COMMITTER_NAME": "Sample Dev", "GIT_COMMITTER_EMAIL": "dev@example.com",
+	} {
+		t.Setenv(name, value)
+	}
+	return home
+}
+
+func checkpointRepoAt(t *testing.T, home, dir string) *checkpointRepo {
+	return &checkpointRepo{t: t, home: home, dir: dir, reviews: gitops.New(reviewDeps{home: home})}
+}
+
+// newCheckpointRepo is a clone of a remote whose main has the files given.
+func newCheckpointRepo(t *testing.T, files map[string]string) *checkpointRepo {
+	t.Helper()
+	home := gitEnv(t)
+	remote, seed, local := filepath.Join(home, "remote.git"), filepath.Join(home, "seed"), filepath.Join(home, "code", "app")
+	runGit(t, home, "init", "-q", "--bare", "--initial-branch=main", remote)
+	runGit(t, home, "init", "-q", "--initial-branch=main", seed)
+	s := checkpointRepoAt(t, home, seed)
+	for name, body := range files {
+		s.write(name, body)
+	}
+	s.git("add", "-A")
+	s.git("commit", "-q", "-m", "Start")
+	s.git("remote", "add", "origin", remote)
+	s.git("push", "-q", "-u", "origin", "main")
+	runGit(t, home, "clone", "-q", remote, local)
+	return checkpointRepoAt(t, home, local)
+}
+
+func (r *checkpointRepo) write(name, body string) {
+	r.t.Helper()
+	p := filepath.Join(r.dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *checkpointRepo) git(args ...string) string {
+	r.t.Helper()
+	return runGit(r.t, r.dir, args...)
+}
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := localws.Git(context.Background(), dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func fileOf(t *testing.T, res *proto.GitReview, path string) proto.GitReviewFile {
+	t.Helper()
+	for _, f := range res.Files {
+		if f.Path == path {
+			return f
+		}
+	}
+	t.Fatalf("%s is not among %v", path, pathsOf(res))
+	return proto.GitReviewFile{}
+}
+
+func pathsOf(res *proto.GitReview) []string {
+	var out []string
+	for _, f := range res.Files {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+// waitFor looks for ok every few milliseconds, for what another process does.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	tick, late := time.NewTicker(10*time.Millisecond), time.NewTimer(5*time.Second)
+	defer tick.Stop()
+	defer late.Stop()
+	for !ok() {
+		select {
+		case <-tick.C:
+		case <-late.C:
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func refsNow(t *testing.T, r *checkpointRepo, session string) []ref {
+	t.Helper()
+	refs, err := Refs(context.Background(), r.Git, r.dir, session)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return refs
 }
 
-func checkpointTempNames(t *testing.T, r *reviewRepo) []string {
+func tempNames(t *testing.T, r *checkpointRepo) []string {
 	t.Helper()
 	dir := strings.TrimSpace(r.git("rev-parse", "--absolute-git-dir"))
 	entries, err := os.ReadDir(dir)
@@ -54,14 +185,14 @@ func checkpointTempNames(t *testing.T, r *reviewRepo) []string {
 	return out
 }
 
-func waitForCheckpointRefs(t *testing.T, r *reviewRepo, session string, want int) []checkpointRef {
+func waitForRefs(t *testing.T, r *checkpointRepo, session string, want int) []ref {
 	t.Helper()
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		refs := checkpointRefsNow(t, r, session)
+		refs := refsNow(t, r, session)
 		if len(refs) >= want {
 			return refs
 		}
@@ -113,7 +244,7 @@ func worktreeDigest(t *testing.T, root string) string {
 }
 
 func TestCheckpointCaptureIsReadOnlyAndSnapshotsTheWorkingTree(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{
+	r := newCheckpointRepo(t, map[string]string{
 		"a.txt":      "one\n",
 		".gitignore": "ignored.txt\n",
 	})
@@ -139,7 +270,7 @@ func TestCheckpointCaptureIsReadOnlyAndSnapshotsTheWorkingTree(t *testing.T) {
 	beforeStatus := r.git("status", "--porcelain=v2", "-z", "--untracked-files=all")
 	beforeWorktree := worktreeDigest(t, r.dir)
 
-	res, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
+	res, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,15 +312,15 @@ func TestCheckpointCaptureIsReadOnlyAndSnapshotsTheWorkingTree(t *testing.T) {
 	if tree := r.git("ls-tree", "-r", "--name-only", res.Ref); strings.Contains(tree, "ignored.txt") {
 		t.Fatalf("ignored file was captured:\n%s", tree)
 	}
-	if temps := checkpointTempNames(t, r); len(temps) != 0 {
+	if temps := tempNames(t, r); len(temps) != 0 {
 		t.Fatalf("temporary checkpoint files were left: %v", temps)
 	}
 }
 
 func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	r.write("carry.txt", "carry\n")
-	first, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
+	first, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,11 +329,11 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("shell edit: %v: %s", err, out)
 	}
-	second, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 2)
+	second, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	res, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1",
 	})
 	if err != nil {
@@ -215,7 +346,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	fileOf(t, res, "shell.txt")
 
 	r.write("live.txt", "live\n")
-	live, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	live, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Live: true,
 	})
 	if err != nil {
@@ -231,7 +362,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	}
 	fileOf(t, live, "live.txt")
 	r.write("carry.txt", "changed carry\n")
-	changed, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	changed, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Live: true,
 	})
 	if err != nil {
@@ -242,7 +373,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 		t.Fatalf("changed untracked checkpoint file = %+v, want added/untracked", carry)
 	}
 
-	pinned, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	pinned, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1",
 		Base: res.Base.Hash, Target: res.Target.Hash, Paths: []string{"shell.txt"},
 	})
@@ -252,7 +383,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	if len(pinned.Files) != 1 || pinned.Files[0].Path != "shell.txt" {
 		t.Fatalf("pinned turn review: %+v", pathsOf(pinned))
 	}
-	targetOnly, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	targetOnly, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Target: second.Hash,
 	})
 	if err != nil {
@@ -261,7 +392,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	if targetOnly.Base.Hash != first.Hash {
 		t.Fatalf("target-only base = %s, want previous checkpoint %s", targetOnly.Base.Hash, first.Hash)
 	}
-	legacy, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	legacy, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Base: r.git("rev-parse", "--short", first.Hash), Live: true,
 	})
 	if err != nil {
@@ -270,7 +401,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	if legacy.Base.Hash != first.Hash || legacy.Target == nil || !legacy.Target.Working {
 		t.Fatalf("legacy turn short base: %+v", legacy)
 	}
-	legacyCompleted, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	legacyCompleted, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Base: r.git("rev-parse", "--short", first.Hash),
 	})
 	if err != nil {
@@ -279,7 +410,7 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 	if legacyCompleted.Base.Hash != first.Hash || legacyCompleted.Target == nil || legacyCompleted.Target.Hash != second.Hash {
 		t.Fatalf("legacy completed turn short base: %+v", legacyCompleted)
 	}
-	_, err = gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	_, err = r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Base: r.git("rev-parse", "--short", second.Hash),
 	})
 	if e, ok := err.(*rpc.Error); !ok || e.Code != proto.CodeNoCheckpoint {
@@ -288,17 +419,17 @@ func TestCheckpointTurnReviewFindsShellChangesAndLiveWork(t *testing.T) {
 }
 
 func TestCheckpointFirstTurnComparesWithHead(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	parent := r.git("rev-parse", "HEAD")
 	r.write("a.txt", "turn change\n")
-	res, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
+	res, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.write("a.txt", "a later user commit\n")
 	r.git("add", "a.txt")
 	r.git("commit", "-q", "-m", "later")
-	got, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	got, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1",
 	})
 	if err != nil {
@@ -307,7 +438,7 @@ func TestCheckpointFirstTurnComparesWithHead(t *testing.T) {
 	if got.Turn != 1 || got.Base.Hash != parent || got.Target == nil || got.Target.Hash != res.Hash {
 		t.Fatalf("first turn review chose %+v", got)
 	}
-	pinned, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	pinned, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1",
 		Base: got.Base.Hash, Target: got.Target.Hash, Paths: []string{"a.txt"},
 	})
@@ -317,7 +448,7 @@ func TestCheckpointFirstTurnComparesWithHead(t *testing.T) {
 	if len(pinned.Files) != 1 || pinned.Files[0].Path != "a.txt" {
 		t.Fatalf("pinned first turn review: %+v", pathsOf(pinned))
 	}
-	shortBase, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	shortBase, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1",
 		Base: r.git("rev-parse", "--short", got.Base.Hash), Target: got.Target.Hash, Paths: []string{"a.txt"},
 	})
@@ -330,16 +461,16 @@ func TestCheckpointFirstTurnComparesWithHead(t *testing.T) {
 }
 
 func TestCheckpointFirstTurnBeforeAnyCommit(t *testing.T) {
-	home := reviewGitEnv(t)
+	home := gitEnv(t)
 	dir := t.TempDir()
-	runPullGit(t, dir, "init", "-q", "--initial-branch=main")
-	r := &reviewRepo{t: t, node: &Node{home: home, state: newRecords()}, dir: dir}
+	runGit(t, dir, "init", "-q", "--initial-branch=main")
+	r := checkpointRepoAt(t, home, dir)
 	r.write("new.txt", "new\n")
-	res, err := r.node.captureCheckpoint(context.Background(), dir, "session-1", 1)
+	res, err := r.capture(snapshot{cwd: dir, session: "session-1", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	got, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: dir, Scope: proto.ReviewTurn, Session: "session-1",
 	})
 	if err != nil {
@@ -349,7 +480,7 @@ func TestCheckpointFirstTurnBeforeAnyCommit(t *testing.T) {
 		t.Fatalf("unborn turn review: %+v", got)
 	}
 	fileOf(t, got, "new.txt")
-	pinned, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	pinned, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: dir, Scope: proto.ReviewTurn, Session: "session-1", Target: res.Hash, Paths: []string{"new.txt"},
 	})
 	if err != nil {
@@ -361,28 +492,28 @@ func TestCheckpointFirstTurnBeforeAnyCommit(t *testing.T) {
 }
 
 func TestCheckpointReviewRefusals(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	_, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
+	_, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1"})
 	if e, ok := err.(*rpc.Error); !ok || e.Code != proto.CodeNoCheckpoint {
 		t.Fatalf("no checkpoint: %v", err)
 	}
-	_, err = gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Live: true})
+	_, err = r.reviews.GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Live: true})
 	if e, ok := err.(*rpc.Error); !ok || e.Code != proto.CodeNoCheckpoint {
 		t.Fatalf("live without a checkpoint: %v", err)
 	}
-	if _, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewTurn}); err == nil {
+	if _, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewTurn}); err == nil {
 		t.Fatal("turn without a session was accepted")
 	}
-	one, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
+	one, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.write("b.txt", "other\n")
-	two, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-2", 1)
+	two, err := r.capture(snapshot{cwd: r.dir, session: "session-2", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
+	_, err = r.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1", Base: one.Hash, Target: two.Hash,
 	})
 	if e, ok := err.(*rpc.Error); !ok || e.Code != proto.CodeBadBase {
@@ -393,53 +524,52 @@ func TestCheckpointReviewRefusals(t *testing.T) {
 func TestCheckpointLimitsSkipAndLeaveNothing(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*reviewRepo)
-		limit checkpointLimits
+		setup func(*checkpointRepo)
+		limit limits
 		want  string
 	}{
 		{
 			name:  "tracked files",
-			setup: func(r *reviewRepo) { r.write("b.txt", "b\n"); r.git("add", "b.txt") },
-			limit: checkpointLimits{maxTracked: 1},
+			setup: func(r *checkpointRepo) { r.write("b.txt", "b\n"); r.git("add", "b.txt") },
+			limit: limits{maxTracked: 1},
 			want:  "too many tracked files",
 		},
 		{
 			name:  "repository too large",
-			setup: func(r *reviewRepo) { r.write("b.txt", "b\n"); r.git("add", "b.txt") },
-			limit: checkpointLimits{disableAbove: 1, maxTracked: 100},
+			setup: func(r *checkpointRepo) { r.write("b.txt", "b\n"); r.git("add", "b.txt") },
+			limit: limits{disableAbove: 1, maxTracked: 100},
 			want:  "repository too large",
 		},
 		{
 			name:  "snapshot bytes",
-			setup: func(r *reviewRepo) { r.write("a.txt", "0123456789\n") },
-			limit: checkpointLimits{maxSnapshotBytes: 1},
+			setup: func(r *checkpointRepo) { r.write("a.txt", "0123456789\n") },
+			limit: limits{maxSnapshotBytes: 1},
 			want:  "snapshot is too large",
 		},
 		{
 			name:  "changed bytes",
-			setup: func(r *reviewRepo) { r.write("a.txt", "0123456789\n") },
-			limit: checkpointLimits{maxChangedBytes: 1},
+			setup: func(r *checkpointRepo) { r.write("a.txt", "0123456789\n") },
+			limit: limits{maxChangedBytes: 1},
 			want:  "changed content is too large",
 		},
 		{
 			name:  "timeout",
-			setup: func(r *reviewRepo) { r.write("a.txt", "changed\n") },
-			limit: checkpointLimits{timeout: time.Nanosecond},
+			setup: func(r *checkpointRepo) { r.write("a.txt", "changed\n") },
+			limit: limits{timeout: time.Nanosecond},
 			want:  "timed out",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+			r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 			tc.setup(r)
-			r.node.checkpoints.limits = tc.limit
-			if _, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1, limits: tc.limit}); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("capture error = %v, want %q", err, tc.want)
 			}
-			if refs := checkpointRefsNow(t, r, "session-1"); len(refs) != 0 {
+			if refs := refsNow(t, r, "session-1"); len(refs) != 0 {
 				t.Fatalf("a skipped capture left refs: %+v", refs)
 			}
-			if temps := checkpointTempNames(t, r); len(temps) != 0 {
+			if temps := tempNames(t, r); len(temps) != 0 {
 				t.Fatalf("a skipped capture left temporary files: %v", temps)
 			}
 		})
@@ -447,16 +577,15 @@ func TestCheckpointLimitsSkipAndLeaveNothing(t *testing.T) {
 }
 
 func TestCheckpointPruneKeepsRefsReachableAcrossGC(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "start\n"})
-	r.node.checkpoints.limits = checkpointLimits{keep: 3}
-	var refs []checkpointRef
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "start\n"})
+	var refs []ref
 	for turn := int64(1); turn <= 4; turn++ {
 		r.write("a.txt", fmt.Sprintf("turn %d\n", turn))
-		if _, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", turn); err != nil {
+		if _, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: turn, limits: limits{keep: 3}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	refs = checkpointRefsNow(t, r, "session-1")
+	refs = refsNow(t, r, "session-1")
 	if len(refs) != 3 || refs[0].Turn != 2 || refs[2].Turn != 4 {
 		t.Fatalf("refs after prune: %+v", refs)
 	}
@@ -472,7 +601,7 @@ func TestCanceledGitLeavesNoLock(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("git is killed on Windows")
 	}
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	head := r.git("rev-parse", "HEAD")
 	in, feed, err := os.Pipe()
 	if err != nil {
@@ -483,7 +612,7 @@ func TestCanceledGitLeavesNoLock(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := gitWithEnvInput(ctx, r.dir, nil, in, "update-ref", "--stdin")
+		_, err := r.GitInput(ctx, r.dir, nil, in, "update-ref", "--stdin")
 		done <- err
 	}()
 	fmt.Fprintf(feed, "start\nupdate refs/persona/checkpoints/s/1 %s\nprepare\n", head)
@@ -501,207 +630,22 @@ func TestCanceledGitLeavesNoLock(t *testing.T) {
 	}
 }
 
-func TestCheckpointEndIsCapturedOffTheCallingPath(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	r.write("a.txt", "working tree\n")
-	start := time.Now()
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusWorking}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusDone}})
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("turn-end handling blocked for %s", elapsed)
-	}
-	refs := waitForCheckpointRefs(t, r, "session-1", 1)
-	if len(refs) != 1 {
-		t.Fatalf("turn-end refs: %+v", refs)
-	}
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusDone}})
-	if len(checkpointRefsNow(t, r, "session-1")) != 1 {
-		t.Fatal("the same turn was captured twice")
-	}
-}
-
-func TestCheckpointQueuesTheNextTurnAndWaitsBeforeItStarts(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	cwds := []string{filepath.Join(r.dir, "a"), filepath.Join(r.dir, "b"), filepath.Join(r.dir, "c")}
-	for _, cwd := range cwds {
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	firstStarted := make(chan struct{})
-	release := make(chan struct{})
-	var mu sync.Mutex
-	var calls []string
-	r.node.checkpoints.capture = func(_ context.Context, cwd, _ string, _ int64) (checkpointResult, error) {
-		mu.Lock()
-		calls = append(calls, cwd)
-		n := len(calls)
-		mu.Unlock()
-		if n == 1 {
-			close(firstStarted)
-			<-release
-		}
-		return checkpointResult{}, nil
-	}
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: cwds[0], Status: proto.StatusWorking}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: cwds[0], Status: proto.StatusDone}})
-	<-firstStarted
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: cwds[1], Status: proto.StatusWorking}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: cwds[1], Status: proto.StatusDone}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: cwds[2], Status: proto.StatusWorking}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: cwds[2], Status: proto.StatusDone}})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	waited := make(chan error, 1)
-	go func() { waited <- r.node.waitCheckpoint(ctx, "session-1") }()
-	select {
-	case err := <-waited:
-		t.Fatalf("wait returned before the capture was done: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-waited:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	mu.Lock()
-	got := append([]string(nil), calls...)
-	mu.Unlock()
-	if !slices.Equal(got, cwds) {
-		t.Fatalf("captures = %v, want FIFO queue %v", got, cwds)
-	}
-}
-
-func TestCheckpointSendWaitsForThePreviousCapture(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	started := make(chan struct{})
-	release := make(chan struct{})
-	r.node.checkpoints.capture = func(context.Context, string, string, int64) (checkpointResult, error) {
-		close(started)
-		<-release
-		return checkpointResult{}, nil
-	}
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusWorking}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusDone}})
-	<-started
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := r.node.send(ctx, "session-1", "next", nil, sendOpts{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("send error = %v, want the capture wait to stop it", err)
-	}
-	close(release)
-}
-
-func TestCheckpointSendContinuesAfterCapture(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	r.node.hosts = host.NewRegistry()
-	started := make(chan struct{})
-	release := make(chan struct{})
-	r.node.checkpoints.capture = func(context.Context, string, string, int64) (checkpointResult, error) {
-		close(started)
-		<-release
-		return checkpointResult{}, nil
-	}
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusWorking}})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusDone}})
-	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- r.node.send(ctx, "session-1", "next", nil, sendOpts{}) }()
-	select {
-	case err := <-done:
-		t.Fatalf("send returned before the capture finished: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-done:
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("send did not continue after the capture: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatalf("send did not continue: %v", ctx.Err())
-	}
-}
-
-func TestCheckpointSendSucceedsAfterCapture(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	n, f, _ := herdrNode(t)
-	logs := &lockedLogBuffer{}
-	n.logger = log.New(logs, "", 0) // message.node's phases on a terminal's path, as its send_timing lines say them
-	f.setScreen("w1:p1", cxEmpty)
-	seedAgents(t, n, f, agentOf("codex", "session-1", proto.StatusIdle, "w1:p1", "w1:t1", "w1", r.dir, ""))
-	started := make(chan struct{})
-	release := make(chan struct{})
-	n.checkpoints.capture = func(context.Context, string, string, int64) (checkpointResult, error) {
-		close(started)
-		<-release
-		return checkpointResult{}, nil
-	}
-	n.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusWorking}})
-	n.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Cwd: r.dir, Status: proto.StatusDone}})
-	<-started
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	params, err := json.Marshal(map[string]any{"session_id": "session-1", "text": "next"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := n.handle(ctx, "session.send", params)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		t.Fatalf("send returned before the capture finished: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("send after capture: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatalf("send did not finish: %v", ctx.Err())
-	}
-	if got := regexp.MustCompile(`phase=\w+ `).FindAllString(logs.String(), -1); strings.Join(got, "") != "phase=checkpoint_waited phase=typing_locked phase=preflight_done phase=input_written " {
-		t.Errorf("phases %q", got)
-	}
-}
-
-func TestCheckpointFirstDoneObservationIsCaptured(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	recordtest.Put(r.node.state, "session-1", recordtest.Row{Cwd: r.dir})
-	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Status: proto.StatusDone}})
-	if refs := waitForCheckpointRefs(t, r, "session-1", 1); len(refs) != 1 {
-		t.Fatalf("first done observation refs: %+v", refs)
-	}
-}
-
 func TestCheckpointRefsSurviveANewNode(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	first, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
+	first, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted := &Node{home: r.node.home, state: newRecords()}
+	restarted := checkpointRepoAt(t, r.home, r.dir)
 	r.write("a.txt", "after restart\n")
-	second, err := restarted.captureCheckpoint(context.Background(), r.dir, "session-1", 0)
+	second, err := restarted.capture(snapshot{cwd: r.dir, session: "session-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.Turn != 2 {
 		t.Fatalf("turn after restart = %d, want 2", second.Turn)
 	}
-	got, err := gitopsService(restarted).GitReview(context.Background(), proto.GitReviewRequest{
+	got, err := restarted.reviews.GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session-1",
 	})
 	if err != nil {
@@ -713,7 +657,7 @@ func TestCheckpointRefsSurviveANewNode(t *testing.T) {
 }
 
 func TestCheckpointCleansCrashedTempFiles(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	gitDir := strings.TrimSpace(r.git("rev-parse", "--absolute-git-dir"))
 	oldPID := os.Getpid() + 100000
 	staleIndex := filepath.Join(gitDir, fmt.Sprintf("persona-checkpoint-index-%d-dead", oldPID))
@@ -728,7 +672,7 @@ func TestCheckpointCleansCrashedTempFiles(t *testing.T) {
 	if err := os.WriteFile(currentIndex, []byte("live"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cleanupCheckpointTemps(gitDir)
+	cleanupTemps(gitDir)
 	if _, err := os.Stat(staleIndex); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stale index remains: %v", err)
 	}
@@ -743,12 +687,12 @@ func TestCheckpointCleansCrashedTempFiles(t *testing.T) {
 // #32447: a locked ref fails the capture and takes its pack away; an update-ref stopped by its deadline after it wrote
 // the ref (a hook holds it there) keeps the pack and the turn. Refs to missing commits go, so every ref reads again.
 func TestCheckpointPackStaysWhileItsRefNeedsIt(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	packs, marks := filepath.Join(r.dir, ".git", "objects", "pack"), filepath.ToSlash(t.TempDir())
 	r.write(".git/refs/persona/checkpoints/session-1/1.lock", "")
 	before, _ := os.ReadDir(packs)
-	_, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
-	if after, _ := os.ReadDir(packs); err == nil || len(after) != len(before) || len(checkpointRefsNow(t, r, "session-1")) != 0 {
+	_, err := r.capture(snapshot{cwd: r.dir, session: "session-1", turn: 1})
+	if after, _ := os.ReadDir(packs); err == nil || len(after) != len(before) || len(refsNow(t, r, "session-1")) != 0 {
 		t.Fatalf("capture onto a locked ref = %v; it left packs (%d, then %d) or refs", err, len(before), len(after))
 	}
 	r.write(".git/refs/persona/checkpoints/old/9", "0e4ad7347448970d5631bc6287ac76c8f7572454\n")
@@ -759,9 +703,7 @@ func TestCheckpointPackStaysWhileItsRefNeedsIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.dir, ".git", "hooks", "reference-transaction"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer func(d time.Duration) { checkpointRefTimeout = d }(checkpointRefTimeout)
-	checkpointRefTimeout, r.node.checkpoints.limits = 3*time.Second, checkpointLimits{timeout: time.Minute}
-	res, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-2", 1)
+	res, err := r.capture(snapshot{cwd: r.dir, session: "session-2", turn: 1, limits: limits{timeout: time.Minute, refTimeout: 3 * time.Second}})
 	if err := os.WriteFile(filepath.Join(marks, "go"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +721,7 @@ func TestCheckpointPackStaysWhileItsRefNeedsIt(t *testing.T) {
 }
 
 func TestCheckpointSameRepoTwoSessionsConcurrent(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	r.write("a.txt", "changed\n")
 	errs := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -787,7 +729,7 @@ func TestCheckpointSameRepoTwoSessionsConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func(session string) {
 			defer wg.Done()
-			_, err := r.node.captureCheckpoint(context.Background(), r.dir, session, 1)
+			_, err := r.capture(snapshot{cwd: r.dir, session: session, turn: 1})
 			errs <- err
 		}(session)
 	}
@@ -799,16 +741,16 @@ func TestCheckpointSameRepoTwoSessionsConcurrent(t *testing.T) {
 		}
 	}
 	for _, session := range []string{"session-1", "session-2"} {
-		if refs := checkpointRefsNow(t, r, session); len(refs) != 1 {
+		if refs := refsNow(t, r, session); len(refs) != 1 {
 			t.Fatalf("%s refs: %+v", session, refs)
 		}
 	}
 }
 
 func TestCheckpointGCLockBlocksConcurrentGC(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	gitDir := strings.TrimSpace(r.git("rev-parse", "--absolute-git-dir"))
-	release, err := acquireCheckpointGCLock(gitDir)
+	release, err := acquireGCLock(gitDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -834,20 +776,20 @@ func TestCheckpointCleanupKeepsALiveProcessTemp(t *testing.T) {
 		_ = child.Process.Kill()
 		_, _ = child.Process.Wait()
 	}()
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	gitDir := strings.TrimSpace(r.git("rev-parse", "--absolute-git-dir"))
 	live := filepath.Join(gitDir, fmt.Sprintf("persona-checkpoint-index-%d-live", child.Process.Pid))
 	if err := os.WriteFile(live, []byte("live"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cleanupCheckpointTemps(gitDir)
+	cleanupTemps(gitDir)
 	if _, err := os.Stat(live); err != nil {
 		t.Fatalf("live process temp was removed: %v", err)
 	}
 }
 
 func TestCheckpointLargeWorkingBlobIsCompared(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	r := newCheckpointRepo(t, map[string]string{"a.txt": "one\n"})
 	big := strings.Repeat("x", 33<<20)
 	r.write("big.bin", big)
 	r.git("add", "big.bin")
@@ -872,72 +814,18 @@ func TestCheckpointLargeWorkingBlobIsCompared(t *testing.T) {
 }
 
 func TestGitReviewUncommittedKeepsCachedRemoval(t *testing.T) {
-	r := newReviewRepo(t, map[string]string{"tracked.txt": "same\n"})
+	r := newCheckpointRepo(t, map[string]string{"tracked.txt": "same\n"})
 	r.git("rm", "--cached", "-q", "tracked.txt")
 	status := r.git("status", "--porcelain")
 	if !strings.Contains(status, "D  tracked.txt") || !strings.Contains(status, "?? tracked.txt") {
 		t.Fatalf("git status = %q", status)
 	}
-	f := fileOf(t, r.review(proto.ReviewUncommitted, ""), "tracked.txt")
+	res, err := r.reviews.GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: proto.ReviewUncommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fileOf(t, res, "tracked.txt")
 	if f.Status != "deleted" {
 		t.Fatalf("uncommitted cached removal = %+v, want deleted", f)
-	}
-}
-
-func TestCheckpointPathBytesLimitAndConcurrencyCap(t *testing.T) {
-	dir := t.TempDir()
-	for _, f := range []struct {
-		name string
-		size int
-	}{{"a.bin", 100}, {"b.bin", 200}, {"c.bin", 5000}} {
-		if err := os.WriteFile(filepath.Join(dir, f.name), make([]byte, f.size), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Stops as soon as total exceeds limit (100+200=300 > 150) without adding c.bin (5000), and marks truncated.
-	if got, scanned, totalFiles, truncated, err := checkpointrewind.MeasurePathBytes(context.Background(), dir, []string{"a.bin", "b.bin", "c.bin"}, 150); err != nil || got != 300 || scanned != 2 || totalFiles != 3 || !truncated {
-		t.Fatalf("MeasurePathBytes = (%d, %d/%d, trunc=%v, %v), want (300, 2/3, true, nil)", got, scanned, totalFiles, truncated, err)
-	}
-
-	// noteCheckpointEnds bounds concurrent background captures to checkpointMaxConcurrent.
-	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	entered := make(chan struct{}, 8)
-	release := make(chan struct{})
-	var cur, peak, done atomic.Int32
-	r.node.checkpoints.capture = func(_ context.Context, _, _ string, _ int64) (checkpointResult, error) {
-		n := cur.Add(1)
-		for {
-			p := peak.Load()
-			if n <= p || peak.CompareAndSwap(p, n) {
-				break
-			}
-		}
-		entered <- struct{}{}
-		<-release
-		cur.Add(-1)
-		done.Add(1)
-		return checkpointResult{}, nil
-	}
-	var rows []proto.Session
-	for i := range 8 {
-		rows = append(rows, proto.Session{SessionID: fmt.Sprintf("sess-%d", i), Cwd: r.dir, Status: proto.StatusDone})
-	}
-	r.node.noteCheckpointEnds(rows)
-	for range checkpointMaxConcurrent {
-		<-entered
-	}
-	select {
-	case <-entered:
-		t.Fatalf("more than %d concurrent captures entered", checkpointMaxConcurrent)
-	default:
-	}
-	close(release)
-	for _, row := range rows {
-		if err := r.node.waitCheckpoint(context.Background(), row.SessionID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if done.Load() != 8 || peak.Load() > checkpointMaxConcurrent {
-		t.Fatalf("done=%d peak=%d, want done=8 peak<=%d", done.Load(), peak.Load(), checkpointMaxConcurrent)
 	}
 }

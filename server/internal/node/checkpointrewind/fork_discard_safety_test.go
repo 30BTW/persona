@@ -2,6 +2,7 @@ package checkpointrewind
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -162,8 +163,8 @@ func (p *lockProbePort) Git(_ context.Context, dir string, _ []string, args ...s
 
 func (p *lockProbePort) GitDir(cwd string) (string, error) { return cwd, nil }
 func (p *lockProbePort) SessionCwd(string) string          { return "" }
-func (p *lockProbePort) Backup(context.Context, string, string, string) (string, string, error) {
-	return "", "", nil
+func (p *lockProbePort) GitInput(context.Context, string, []string, io.Reader, ...string) (string, error) {
+	return "", nil
 }
 func (p *lockProbePort) WorktreeBase(string) string { return p.base }
 
