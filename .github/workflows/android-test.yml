@@ -32,18 +32,18 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 17
+      max-parallel: 18
       matrix:
-        # Seventeen lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
-        lane: [lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro, build-checks, test-feature-chat, test-feature-settings, test-feature-assistant-agents, test-feature-other, test-core-module, test-app, test-platform-spacepro, core-alone-test, core-alone-lint, hub-edition-core-only, hub-edition-full]
+        # Eighteen lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
+        lane: [lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro, build-checks, test-feature-chat, test-feature-settings, test-feature-assistant-agents, test-feature-other, test-core-module, test-app-debug, test-app-release, test-platform-spacepro, core-alone-test, core-alone-lint, hub-edition-core-only, hub-edition-full]
     env:
-      # Heavy self-hosted runners (10–30 vCPU, 28–110 GB RAM) can safely raise Gradle workers, daemon heaps,
+      # Heavy self-hosted runners (9C/34Gi reserved, 30C/110Gi burst) can safely raise Gradle workers, daemon heaps,
       # intra-module test forks, and Terminal VT native build jobs above the 16 GB local defaults.
-      ANDROID_CI_MAX_WORKERS: '8'
-      ANDROID_CI_TEST_FORKS: '6'
+      ANDROID_CI_MAX_WORKERS: '12'
+      ANDROID_CI_TEST_FORKS: '8'
       ANDROID_CI_GRADLE_JVMARGS: '-Xmx12g -Xss2m -Dfile.encoding=UTF-8'
       ANDROID_CI_KOTLIN_JVMARGS: '-Xmx10g -Xss2m'
-      PERSONA_TERMINAL_VT_JOBS: '8'
+      PERSONA_TERMINAL_VT_JOBS: '12'
     outputs:
       commit: ${{ steps.source.outputs.commit }}
     steps:
@@ -229,19 +229,37 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-terminal-vt-artifacts-v1-${{ matrix.lane == 'build-checks' && 'android' || 'host' }}-${{ hashFiles('native/terminal-vt/upstream.json', 'native/terminal-vt/patches/*.patch', 'native/terminal-vt/scripts/build_support.py') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-terminal-vt-artifacts-v1-${{ matrix.lane == 'build-checks' && 'android' || 'host' }}-
-      - name: Restore Go module and build cache for hub edition checks
-        id: hub-go-cache
+      - id: go
+        if: steps.preinstalled.outputs.needs_hub_go == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Restore Go module cache for hub edition checks
+        id: hub-go-mod-cache
         if: steps.preinstalled.outputs.needs_hub_go == 'true'
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: android-hub-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          path: ~/go/pkg/mod
+          key: server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
-            android-hub-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
-            android-hub-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane }}-
-            android-hub-go-v1-${{ runner.os }}-${{ runner.arch }}-
+            server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      - name: Restore Go build cache for hub edition checks
+        id: hub-go-build-cache
+        if: steps.preinstalled.outputs.needs_hub_go == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/go-build
+          key: android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          restore-keys: |
+            android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            android-hub-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane }}-
+            server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-
+      - name: Prepare Go build cache for trimming
+        if: steps.preinstalled.outputs.needs_hub_go == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.hub-go-build-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: scripts/ci/trim-go-cache.sh --prepare
       - name: Android checks
         id: checks
         run: scripts/ci/android.sh --lane '${{ matrix.lane }}' --profile
@@ -251,14 +269,22 @@ jobs:
         with:
           path: ~/.cache/persona/terminal-vt/artifacts
           key: ${{ steps.terminal-vt-cache.outputs.cache-primary-key }}
-      - name: Save Go module and build cache for hub edition checks
-        if: success() && steps.preinstalled.outputs.needs_hub_go == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.hub-go-cache.outputs.cache-hit != 'true'
+      - name: Save Go module cache for hub edition checks
+        if: success() && steps.preinstalled.outputs.needs_hub_go == 'true' && matrix.lane == 'hub-edition-full' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.hub-go-mod-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ steps.hub-go-cache.outputs.cache-primary-key }}
+          path: ~/go/pkg/mod
+          key: ${{ steps.hub-go-mod-cache.outputs.cache-primary-key }}
+      - name: Drop unused Go build cache entries
+        if: success() && steps.preinstalled.outputs.needs_hub_go == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.hub-go-build-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: scripts/ci/trim-go-cache.sh
+      - name: Save Go build cache for hub edition checks
+        if: success() && steps.preinstalled.outputs.needs_hub_go == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.hub-go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.hub-go-build-cache.outputs.cache-primary-key }}
       - name: Save lightweight Gradle dependency JAR cache
         if: success() && steps.preinstalled.outputs.remote_gradle_cache == 'true' && matrix.lane == 'build-checks' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

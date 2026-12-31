@@ -15,6 +15,7 @@ Prints one PASS / FAIL / TIMEOUT verdict. Needs Go, Docker (DOCKER names another
 used by Gradle.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -86,19 +87,40 @@ def start_hub(bindir, home, work, log):
                                 stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
 
 
-def run_gradle(android, fixture, home, timeout):
-    """Run only the opt-in live test, against this phase's explicit sandbox and never the caller's hub."""
+def _gradle_base_command(android, *, daemon=False):
     workers = os.environ.get("ANDROID_CI_MAX_WORKERS", "2")
     jvm_overrides = []
     if os.environ.get("ANDROID_CI_GRADLE_JVMARGS"):
         jvm_overrides.append(f"-Dorg.gradle.jvmargs={os.environ['ANDROID_CI_GRADLE_JVMARGS']}")
     if os.environ.get("ANDROID_CI_KOTLIN_JVMARGS"):
         jvm_overrides.append(f"-Pkotlin.daemon.jvmargs={os.environ['ANDROID_CI_KOTLIN_JVMARGS']}")
-    command = [str(android / "gradlew"), "--no-daemon", "--no-watch-fs", "--console=plain", "--stacktrace",
-               f"--max-workers={workers}", *jvm_overrides, "-PpersonaApplicationId=com.example.persona",
-               "-PpersonaGoogleOAuthScheme=persona.oauth.unset", f"-PpersonaRepoRoot={ROOT}",
-               "-PpersonaBuildCommit=unknown", ":app:testDebugUnitTest", "--tests",
-               "persona.android.CoreOnlyHubLiveTest", "--rerun"]
+    daemon_flag = "--daemon" if daemon else "--no-daemon"
+    return [str(android / "gradlew"), daemon_flag, "--no-watch-fs", "--console=plain", "--stacktrace",
+            f"--max-workers={workers}", *jvm_overrides, "-PpersonaApplicationId=com.example.persona",
+            "-PpersonaGoogleOAuthScheme=persona.oauth.unset", f"-PpersonaRepoRoot={ROOT}",
+            "-PpersonaBuildCommit=unknown"]
+
+
+def prepare_gradle(android, timeout):
+    """Pre-warm Gradle's build-logic, configuration cache, and :app debug unit-test inputs while Go builds the hub."""
+    command = _gradle_base_command(android, daemon=True) + [
+        ":app:compileDebugUnitTestKotlin",
+        ":app:processDebugUnitTestManifest",
+        ":app:packageDebugUnitTestForUnitTest",
+        ":app:generateDebugUnitTestConfig",
+    ]
+    try:
+        result = subprocess.run(command, cwd=android, env=dict(os.environ), timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise TimedOut(f"Android Gradle prepare exceeded {timeout}s") from error
+    check(result.returncode == 0, f"Android Gradle prepare exited {result.returncode}")
+
+
+def run_gradle(android, fixture, home, timeout, *, daemon=False):
+    """Run only the opt-in live test, against this phase's explicit sandbox and never the caller's hub."""
+    command = _gradle_base_command(android, daemon=daemon) + [
+        ":app:testDebugUnitTest", "--tests", "persona.android.CoreOnlyHubLiveTest", "--rerun",
+    ]
     env = dict(os.environ, PERSONA_HOME=str(home / ".persona"), PERSONA_ANDROID_CORE_HUB_FIXTURE=str(fixture))
     try:
         result = subprocess.run(command, cwd=android, env=env, timeout=timeout)
@@ -154,7 +176,7 @@ def validate_proof(proof, edition, run_id, default_off_modules=None):
         check((f"module.{module}" in flags) == expected_flag, f"{edition}: module.{module} has the wrong live flag")
 
 
-def run_phase(parent, android, edition, run_id, keep, gradle_timeout):
+def run_phase(parent, android, edition, run_id, keep, gradle_timeout, *, prewarm_gradle=False, reuse_daemon=False):
     """Build, start and check one edition; always stop only this phase's hub and Postgres container."""
     work = parent / edition
     work.mkdir()
@@ -163,16 +185,24 @@ def run_phase(parent, android, edition, run_id, keep, gradle_timeout):
     hub = None
     try:
         tags = "" if edition == "full" else "persona_core_only"
-        smoke.build(tags, bindir)
-        print(f"{edition}: built server programs ({tags or 'default tags'})", flush=True)
-        database = smoke.postgres(container)
-        port, pairing_token = smoke.free_port(), secrets.token_hex(24)
-        smoke.write_hub_json(home, port, pairing_token, database)
-        base = f"http://127.0.0.1:{port}"
-        listen = f"127.0.0.1:{port}"
-        print(f"{edition}: PERSONA_HOME={home / '.persona'}; sandbox hub will listen on {base}", flush=True)
-        hub = start_hub(bindir, home, work, log)
-        loaded = smoke.wait_ready(hub, base, log, 0)
+        # Overlap Go server build, disposable Postgres startup, and (on the first phase) Gradle warm-up so
+        # Gradle's build-logic + project configuration + :app test inputs complete while the hub is built (#51244).
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            build_future = pool.submit(smoke.build, tags, bindir)
+            postgres_future = pool.submit(smoke.postgres, container)
+            gradle_future = pool.submit(prepare_gradle, android, gradle_timeout) if prewarm_gradle else None
+            build_future.result()
+            print(f"{edition}: built server programs ({tags or 'default tags'})", flush=True)
+            database = postgres_future.result()
+            port, pairing_token = smoke.free_port(), secrets.token_hex(24)
+            smoke.write_hub_json(home, port, pairing_token, database)
+            base = f"http://127.0.0.1:{port}"
+            listen = f"127.0.0.1:{port}"
+            print(f"{edition}: PERSONA_HOME={home / '.persona'}; sandbox hub will listen on {base}", flush=True)
+            hub = start_hub(bindir, home, work, log)
+            loaded = smoke.wait_ready(hub, base, log, 0)
+            if gradle_future is not None:
+                gradle_future.result()
         check((len(loaded) > 0) == (edition == "full"), f"{edition}: manager modules loaded: {loaded}")
         manifest_ids = smoke.module_ids()
         opt_in_ids = set(smoke.opt_in_ids())
@@ -224,7 +254,7 @@ def run_phase(parent, android, edition, run_id, keep, gradle_timeout):
                                       "hub_id": hub_id, "pairing_token": pairing_token, "confirmed_loopback": True,
                                       "default_off_modules": default_off}))
         fixture.chmod(0o600)
-        run_gradle(android, fixture, home, gradle_timeout)
+        run_gradle(android, fixture, home, gradle_timeout, daemon=reuse_daemon)
         proof_path = work / "android-proof.json"
         check(proof_path.is_file(), f"{edition}: Android wrote no proof")
         proof = json.loads(proof_path.read_text())
@@ -276,9 +306,16 @@ def main(argv=None):
     detail = "not run"
     try:
         check((android / "gradlew").is_file(), f"no Android Gradle wrapper at {android}")
+        # On ephemeral CI runners, keep one warm Gradle daemon across prepare_gradle and run_gradle so the
+        # live test skips a second cold JVM/configuration pass, without touching shared local developer daemons.
+        use_ci_daemon = os.environ.get("CI") == "true"
         evidence = {}
-        for edition in editions:
-            evidence[edition] = run_phase(work, android, edition, run_id, args.keep, args.gradle_timeout)
+        for index, edition in enumerate(editions):
+            evidence[edition] = run_phase(
+                work, android, edition, run_id, args.keep, args.gradle_timeout,
+                prewarm_gradle=(use_ci_daemon and index == 0),
+                reuse_daemon=use_ci_daemon,
+            )
         if args.evidence:
             args.evidence.parent.mkdir(parents=True, exist_ok=True)
             args.evidence.write_text(json.dumps({"schema": 1, "run_id": run_id, "phases": evidence}, indent=2) + "\n")

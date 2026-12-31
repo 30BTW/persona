@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Map literal Gradle project includes to seventeen balanced CI lanes with disjoint, exhaustive lint and unit tests."""
+"""Map literal Gradle project includes to eighteen balanced CI lanes with disjoint, exhaustive lint and unit tests."""
 import argparse
 from pathlib import Path
 import re
 import sys
 
 # Each lane is one Gradle invocation, so the upstream tasks its parts share run once per lane. The parts are
-# balanced by measured task time across seventeen concurrent lanes to keep the warm critical path <=5 minutes:
-# five disjoint Android lint lanes, debug APK plus module guard and parallel Python checkers, seven disjoint
-# unit-test lanes isolating the heaviest Robolectric modules, split empty-module-list test and lint lanes, and
-# two parallel disposable real-hub client lanes (core-only and full).
+# balanced by measured task time across eighteen concurrent lanes to keep the warm critical path <=5 minutes:
+# five disjoint Android lint lanes, debug APK plus module guard and parallel Python checkers, eight disjoint
+# unit-test lanes isolating the heaviest Robolectric modules and splitting :app Debug/Release unit tests, split
+# empty-module-list test and lint lanes, and two parallel disposable real-hub client lanes (core-only and full).
 PARTS = {
     "lint-core-module": ("lint-core", "lint-module"),
     "lint-feature-heavy": ("lint-feature-heavy",),
@@ -22,7 +22,8 @@ PARTS = {
     "test-feature-assistant-agents": ("feature-assistant-agents",),
     "test-feature-other": ("feature-other",),
     "test-core-module": ("core", "module"),
-    "test-app": ("app",),
+    "test-app-debug": ("app-debug",),
+    "test-app-release": ("app-release",),
     "test-platform-spacepro": ("platform-other",),
     "core-alone-test": (),
     "core-alone-lint": (),
@@ -184,8 +185,10 @@ def part_tasks(projects, part, *, lint_projects=None):
             for project in projects
             if test_part(project) == "feature" and project not in dedicated
         ]
-    if part == "app":
-        return [":app:test"] if ":app" in projects else []
+    if part == "app-debug":
+        return [":app:testDebugUnitTest"] if ":app" in projects else []
+    if part == "app-release":
+        return [":app:testReleaseUnitTest"] if ":app" in projects else []
     if part == "platform-other":
         return [
             project + ":test"

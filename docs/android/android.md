@@ -1380,13 +1380,11 @@ metadata; the app never guesses it.
 - **Input**: the Gradle property `-PpersonaBuildCommit`, then the environment variable `PERSONA_BUILD_COMMIT`, then `unknown`. An empty value is
   the same as not set. Any other value must be 7 to 64 hex digits (stored lowercase) or `unknown`; otherwise the build fails, so a branch
   name, a path or a stray space never reaches the APK. Gradle does not run git and reads no private configuration for this.
-- **Who passes it**: `scripts/ci/android.sh` (`PERSONA_BUILD_COMMIT`, else the runner's public `GITHUB_SHA`, else `unknown`);
+- **Who passes it**: `scripts/ci/android.sh` (`PERSONA_BUILD_COMMIT`, else the runner's public `GITHUB_SHA` on APK-producing lanes `full` and `build-checks`, else `unknown` so non-APK lint/test lanes keep `:app` remote Gradle Build Cache keys commit-invariant, #51244);
   `scripts/release/android_release_worker.py` (the full sha of the checkout it builds, for main and version-tag builds alike);
   `scripts/app/android.sh release` (this repository's `HEAD`, `unknown` when it cannot be read). Debug, test, lint and shots builds
   pass nothing and show Unknown, unless the caller sets the property or variable. A working tree with uncommitted changes still shows
-  its `HEAD`; the local release does not add a dirty mark. CI passes it on its one Gradle invocation, which runs lint, tests and
-  `:app:assembleDebug` together, so it is not injected only where the APK is produced; doing that would take a second invocation per
-  lane. Whether the changing value costs build or configuration cache hits is not measured.
+  its `HEAD`; the local release does not add a dirty mark.
 - **About**: the row's title is Commit. With a commit it shows the first 12 characters in the code font on one line (no chevron);
   tapping the row copies the whole commit through `rememberCopy()`, with a "Build commit copied" notice. Without one it shows the
   localized Unknown and does nothing on tap. Strings: `strings_about.xml` in `values`, `values-zh`, `values-ja`.
