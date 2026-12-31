@@ -1,7 +1,7 @@
 // Where a message sent from a card sits against the card it answers (plan B, docs/assistant/assistant-views.md): a
 // presentation-only read of the chat's lines, never what the hub stores, the model reads or chat search finds.
 import { createContext } from "react";
-import { cardReply } from "./assistant-card-actions";
+import { cardReply } from "./card-reply";
 import { segmentItemIds } from "./chat-search";
 import type { ChatLine } from "./turns";
 

@@ -29,9 +29,9 @@ import {
   CardItem,
   HtmlRuntime,
   LiveCard,
-  openTargetOf,
   VIEWS_FEATURE,
 } from "./AssistantCard";
+import { openTargetOf } from "./assistant-card-open";
 import { WEB_HTML_RUNTIME_VERIFIED } from "../lib/assistant-html";
 import { applyView, resetCards } from "../lib/assistant-views";
 import type { AssistantView } from "../lib/extension-wire";
@@ -54,6 +54,8 @@ describe("AssistantCard thin first-screen shell", () => {
     for (const forbidden of [
       "./AssistantCardBody",
       "./HtmlCard",
+      "./assistant-card-open",
+      "../lib/assistant-card-actions",
       "../lib/assistant-view",
       "../lib/assistant-html",
       "../lib/assistant-views",
@@ -67,6 +69,14 @@ describe("AssistantCard thin first-screen shell", () => {
     expect(shell).toContain('lazyPage(() => import("./AssistantCardBody").then((m) => m.AssistantCardBody))');
     expect(shell).toContain('lazyPage(() => import("./AssistantCardBody").then((m) => m.LiveCardBody))');
     expect(idleImports(shell)).toEqual([]);
+  });
+
+  it("reads card reply tags without loading open actions into the transcript", () => {
+    for (const file of ["../lib/card-reply-place.ts", "../views/chat/SegmentView.tsx"]) {
+      const imports = staticImports(read(file));
+      expect(imports.some((path) => path.endsWith("/assistant-card-actions")), file).toBe(false);
+      expect(imports.some((path) => path.endsWith("/card-reply")), file).toBe(true);
+    }
   });
 
   it("reads known item names through the lightweight module, not the full extension renderer", async () => {

@@ -1,6 +1,5 @@
 /// <reference types="node" />
-// The chat on every first screen reads only a card's open targets (AssistantCard) and a card reply's tag (SegmentView).
-// Keeping them in assistant-blocks.ts put its block parser, card checks and extension-ui's item list there too.
+// Reply tags are read on the first screen. Card actions and validation load with the renderer.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as actions from "./assistant-card-actions";
@@ -11,6 +10,7 @@ const imports = (code: string) => [...code.matchAll(/^import\s+(?!type\b)[^;]*?f
 
 describe("assistant-card-actions", () => {
   it("keeps assistant-blocks.ts and extension-ui.ts off the first screen", () => {
+    expect(imports(read("./card-reply.ts"))).toEqual(["./is-object"]);
     expect(imports(read("./assistant-card-actions.ts"))).toEqual(["./compatibility"]);
   });
 

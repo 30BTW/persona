@@ -30,7 +30,7 @@ import { messageStream } from "../shell/chat/MessageStream";
 import { useMessageProcessBlocks } from "../shell/chat/message-display-mode";
 import { BlockShareContext, type BlockShareHandler } from "../../ui/block-share";
 import { CardConversation, CardItem } from "../../ui/AssistantCard";
-import { cardReply } from "../../lib/assistant-card-actions";
+import { cardReply } from "../../lib/card-reply";
 import { CardReplyPlaces } from "../../lib/card-reply-place";
 import { InjectedHint, LoopTick, MergedBubble, PeerMessage } from "../shell/chat/Messages";
 import { ModelChangeDivider } from "./ModelChangeDivider";

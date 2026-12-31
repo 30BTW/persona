@@ -18,7 +18,7 @@ import { extIdOf } from "../../lib/extension-api";
 import { uuid } from "../../lib/format";
 import { openLink } from "../../lib/links";
 import { openTarget, requiresOpenConfirmation } from "../../lib/assistant-card-actions";
-import { openTargetOf } from "../../ui/AssistantCard";
+import { openTargetOf } from "../../ui/assistant-card-open";
 import {
   actUI, fieldValues, httpOnlyUI, isUnsupported, pushPage, refreshDelay, renderUI, submitValues, uiPlaces, UI_VERSION,
   type ExtensionSettingsIntent, type UIAction, type UIContext, type UIFilter, type UIItem, type UIMore, type UIPage, type UIPlace, type UIPush, type UISearch, type UITabs, type UIView,

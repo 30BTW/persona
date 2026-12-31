@@ -40,7 +40,7 @@ import {
 } from "../lib/html-runtime/tier-router";
 import { useLinkManager } from "../lib/manager-choice";
 import { useStore } from "../lib/store";
-import { openTargetOf } from "./AssistantCard";
+import { openTargetOf } from "./assistant-card-open";
 import { CardDisplayPortal, DetachedDesktopFrame } from "./HtmlCardOverlay";
 import { useReplacementFocus } from "./modal-background";
 import { Button, cx, Dialog, IconButton, toast } from "./atoms";
