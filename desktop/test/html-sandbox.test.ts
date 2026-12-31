@@ -255,6 +255,7 @@ export const ipcMain = s.ipcMain;
 export const session = s.session;
 export const Notification = s.Notification;
 export const nativeImage = { createFromDataURL: () => ({}) };
+export const shell = { openExternal: async () => {} };
 export class WebContentsView {}`,
         };
       }

@@ -31,6 +31,7 @@
     "electron-updater": "6.8.11"
   },
   "overrides": {
+    "js-yaml": "^4.3.3",
     "minimatch": "11.0.31",
     "tar": "8.2.3",
     "plist": "^5.0.1",

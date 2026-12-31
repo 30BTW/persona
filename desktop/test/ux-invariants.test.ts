@@ -237,7 +237,8 @@ async function loadDesktopIPC(t: test.TestContext) {
 export const app = s.app;
 export const ipcMain = s.ipcMain;
 export const Notification = s.Notification;
-export const nativeImage = { createFromDataURL: () => ({}) };`,
+export const nativeImage = { createFromDataURL: () => ({}) };
+export const shell = { openExternal: async () => {} };`,
         };
       }
       return nextLoad(url, context);

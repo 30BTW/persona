@@ -3,7 +3,7 @@
 // sidebar already read, so drawing the entry asks nothing and starts no extension; the panel asks once it is opened.
 import { useEffect } from "react";
 import { useLoadedExtensionSlot } from "../../lib/extension-slots";
-import { uIConversationID, uIConversationMachineID, type UIConversationKind } from "../../lib/extension-wire";
+import type { UIConversationID, UIConversationKind, UIConversationMachineID } from "../../lib/extension-wire";
 import { otherManager } from "../../lib/manager-choice";
 import { dataSaverEnabled } from "../../lib/lazy-page";
 import { isExtensionPanel, preloadSidePanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
@@ -21,7 +21,7 @@ function preload() {
 export function useConversationPanel(at: { kind: UIConversationKind; sid: string; mid?: string } | null, owner?: string) {
   const { kind, sid = "", mid = "" } = at ?? {};
   useEffect(() => {
-    setShownConversation(kind && sid ? { kind, id: uIConversationID(sid), ...(mid ? { machine_id: uIConversationMachineID(mid) } : {}) } : null);
+    setShownConversation(kind && sid ? { kind, id: sid as UIConversationID, ...(mid ? { machine_id: mid as UIConversationMachineID } : {}) } : null);
   }, [kind, sid, mid]);
   const manager = otherManager(owner);
   const panel = usePanel();
