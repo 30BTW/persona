@@ -506,159 +506,6 @@ func TestReadonlyLauncherRejectedBuiltinFamily(t *testing.T) {
 	}
 }
 
-func TestReadonlyPendingWindowLifecycle(t *testing.T) {
-	const (
-		knownID  = "ro-known-1"
-		finalID  = "ro-final-1"
-		windowID = "ro-window-1"
-	)
-	newState := func() (uint64, map[string]int, map[string]map[uint64]map[string]bool, map[string]bool, map[string]bool, map[string]uint64, map[string]string) {
-		return 0, map[string]int{}, map[string]map[uint64]map[string]bool{},
-			map[string]bool{}, map[string]bool{}, map[string]uint64{}, map[string]string{}
-	}
-	t.Run("successful window releases temporary taint", func(t *testing.T) {
-		seq, pending, windows, tainted, knownTainted, windowSeq, windowOwner := newState()
-		starts := map[string]int{}
-		windowSeqID, finish := BeginReadonlyWindowByID(&seq, &starts, "conn-a", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &windowOwner, nil, nil, knownID)
-		TaintUnknownReadonlySessionsByWindow(starts["conn-a"], map[string]bool{},
-			[]proto.Session{{SessionID: windowID}}, windows, "conn-a", windowSeq, windowOwner, nil, &seq)
-		if windowSeq[windowID] == 0 {
-			t.Fatal("window taint must record a causal sequence")
-		}
-		firstSeq := windowSeq[windowID]
-		TaintUnknownReadonlySessionsByWindow(starts["conn-a"], map[string]bool{},
-			[]proto.Session{{SessionID: windowID}}, windows, "conn-a", windowSeq, windowOwner, nil, &seq)
-		if windowSeq[windowID] != firstSeq {
-			t.Fatalf("first causal sequence must stay stable, got %d want %d", windowSeq[windowID], firstSeq)
-		}
-		if !IsReadonlySessionPending(windowID, pending, windows["conn-a"][windowSeqID], tainted, nil) {
-			t.Fatal("unknown session must be pending during the window")
-		}
-		finish(true, finalID)
-		if len(windows) != 0 {
-			t.Fatalf("window taint survived success: %v", windows)
-		}
-		if tainted[windowID] || tainted[knownID] || tainted[finalID] {
-			t.Fatalf("persistent taint survived success: %v", tainted)
-		}
-		if _, ok := windowSeq[windowID]; ok {
-			t.Fatalf("window sequence survived success: %v", windowSeq)
-		}
-		if IsReadonlySessionPending(windowID, pending, nil, tainted, nil) {
-			t.Fatal("ordinary session must not stay blocked after successful start")
-		}
-	})
-
-	t.Run("failed window promotes unknown sessions persistently", func(t *testing.T) {
-		seq, pending, windows, tainted, knownTainted, windowSeq, windowOwner := newState()
-		starts := map[string]int{}
-		_, finish := BeginReadonlyWindowByID(&seq, &starts, "conn-a", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &windowOwner, nil, nil, knownID)
-		TaintUnknownReadonlySessionsByWindow(starts["conn-a"], map[string]bool{},
-			[]proto.Session{{SessionID: windowID}}, windows, "conn-a", windowSeq, windowOwner, nil, &seq)
-		finish(false, finalID)
-		for _, id := range []string{knownID, finalID, windowID} {
-			if !tainted[id] {
-				t.Fatalf("id %q missing from persistent taint: %v", id, tainted)
-			}
-		}
-		if windowSeq[windowID] == 0 {
-			t.Fatal("failed-window promotion must keep a causal sequence for window ids")
-		}
-		if !IsReadonlySessionPending(windowID, pending, nil, tainted, nil) {
-			t.Fatal("unconfirmed window session must stay blocked after failure")
-		}
-	})
-}
-
-func TestPlainStartTaintDecision(t *testing.T) {
-	const id = "sid-1"
-	tests := []struct {
-		name        string
-		tainted     bool
-		known       bool
-		pending     int
-		bound       string
-		dispatch    bool
-		expectedID  string
-		ownerMatch  bool
-		inWindow    bool
-		seq         uint64
-		plainSeq    uint64
-		wantBlocked bool
-		wantClear   bool
-	}{
-		{name: "clean", wantBlocked: false, wantClear: false},
-		{name: "known failed id never clearable", known: true, seq: 2, plainSeq: 1, wantBlocked: true},
-		{name: "readonly prediction blocks", pending: 1, seq: 2, plainSeq: 1, wantBlocked: true},
-		{name: "readonly prediction blocks even for expected id", pending: 1, expectedID: id, wantBlocked: true},
-		{name: "another prediction for the id blocks", pending: 1, expectedID: "other", wantBlocked: true},
-		{name: "own prediction still blocks inside a window", pending: 1, expectedID: id, inWindow: true, ownerMatch: true, seq: 3, plainSeq: 1, wantBlocked: true},
-		{name: "runtime binding blocks", bound: "agy", seq: 2, plainSeq: 1, wantBlocked: true},
-		{name: "persistent taint before plain start blocks", tainted: true, seq: 1, plainSeq: 5, wantBlocked: true},
-		{name: "window taint older than plain start blocks as laundering", inWindow: true, seq: 1, plainSeq: 1, wantBlocked: true},
-		{name: "window taint after plain start is clearable", inWindow: true, seq: 3, plainSeq: 1, expectedID: id, ownerMatch: true, wantBlocked: false, wantClear: true},
-		{name: "wrong expected id cannot reclaim orphan", inWindow: true, seq: 3, plainSeq: 1, expectedID: "other", ownerMatch: true, wantBlocked: true},
-		{name: "other connection cannot reclaim window", inWindow: true, seq: 3, plainSeq: 1, expectedID: id, ownerMatch: false, wantBlocked: true},
-		{name: "dispatch mark blocks plain row", dispatch: true, seq: 3, plainSeq: 1, expectedID: id, ownerMatch: true, wantBlocked: true},
-		{name: "fork without predicted id cannot reclaim", inWindow: true, seq: 3, plainSeq: 1, ownerMatch: true, wantBlocked: true},
-		{name: "older causal sequence cannot reclaim", inWindow: true, seq: 1, plainSeq: 1, expectedID: id, ownerMatch: true, wantBlocked: true},
-		{name: "unrecorded window taint fails closed", inWindow: true, seq: 0, plainSeq: 0, expectedID: id, ownerMatch: true, wantBlocked: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tainted := map[string]bool{}
-			knownTainted := map[string]bool{}
-			if tt.tainted {
-				tainted[id] = true
-			}
-			if tt.known {
-				knownTainted[id] = true
-			}
-			windowSeq := map[string]uint64{}
-			if tt.seq != 0 {
-				windowSeq[id] = tt.seq
-			}
-			pending := map[string]int{}
-			if tt.pending != 0 {
-				pending[id] = tt.pending
-			}
-			blocked, clearable := PlainStartTaintDecision(
-				id, tainted, knownTainted, windowSeq, pending, tt.inWindow, tt.bound, tt.dispatch,
-				tt.expectedID, tt.ownerMatch, tt.plainSeq,
-			)
-			if blocked != tt.wantBlocked || clearable != tt.wantClear {
-				t.Fatalf("decision = (%v, %v), want (%v, %v)", blocked, clearable, tt.wantBlocked, tt.wantClear)
-			}
-		})
-	}
-}
-
-func TestWindowTaintOwnerIsFirstConnection(t *testing.T) {
-	seq := uint64(0)
-	starts := map[string]int{}
-	windows := map[string]map[uint64]map[string]bool{}
-	windowSeq := map[string]uint64{}
-	owner := map[string]string{}
-	pending := map[string]int{}
-	tainted, knownTainted := map[string]bool{}, map[string]bool{}
-	_, finishA := BeginReadonlyWindowByID(&seq, &starts, "conn-a", &pending, &windows, &tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-	_, finishB := BeginReadonlyWindowByID(&seq, &starts, "conn-b", &pending, &windows, &tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-	rows := []proto.Session{{SessionID: "orphan"}}
-	TaintUnknownReadonlySessionsByWindow(starts["conn-a"], map[string]bool{}, rows, windows, "conn-a", windowSeq, owner, nil, &seq)
-	TaintUnknownReadonlySessionsByWindow(starts["conn-b"], map[string]bool{}, rows, windows, "conn-b", windowSeq, owner, nil, &seq)
-	if owner["orphan"] != "conn-a" {
-		t.Fatalf("owner = %q, want first connection conn-a", owner["orphan"])
-	}
-	ClearWindowTaint("orphan", map[string]bool{}, windowSeq, windows, owner)
-	if _, ok := owner["orphan"]; ok {
-		t.Fatal("window owner survived clear")
-	}
-	finishA(true, "")
-	finishB(true, "")
-}
-
 func TestDirectModesReadonlyReplyAction(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -758,184 +605,6 @@ func TestCommitGuardedModeBlocksAfterConcurrentBind(t *testing.T) {
 	}
 	if eventSends != 0 {
 		t.Fatalf("stale mode event sent %d times, want 0", eventSends)
-	}
-}
-
-func TestWindowTaintExcludesPreExistingOwnersOnReappear(t *testing.T) {
-	const (
-		existingID = "ro-existing-reappear"
-		predicted  = "ro-predicted"
-		unknownID  = "ro-unknown-new"
-	)
-	seq := uint64(0)
-	starts := map[string]int{}
-	pending := map[string]int{}
-	windows := map[string]map[uint64]map[string]bool{}
-	tainted, knownTainted := map[string]bool{}, map[string]bool{}
-	windowSeq := map[string]uint64{}
-	windowOwner := map[string]string{}
-	windowOwners := map[string]map[uint64]map[string]bool{}
-	// At window open the registry owner snapshot already contains the unrelated session and the predicted id.
-	existingOwners := map[string]bool{existingID: true, predicted: true}
-
-	_, finish := BeginReadonlyWindowByID(&seq, &starts, "conn-a", &pending, &windows,
-		&tainted, &knownTainted, &windowSeq, &windowOwner, &windowOwners, existingOwners, predicted)
-
-	if got := windowOwners["conn-a"]; got == nil || got[1] == nil || !got[1][existingID] {
-		t.Fatalf("pre-existing owner snapshot missing: %#v", windowOwners)
-	}
-	if windowOwners["conn-a"][1][predicted] {
-		t.Fatalf("predicted id must not be recorded as a pre-existing owner: %#v", windowOwners)
-	}
-
-	// Push 1 drops the session: the previous snapshot still contains it, so it is ignored and then removed.
-	TaintUnknownReadonlySessionsByWindow(starts["conn-a"], map[string]bool{existingID: true},
-		nil, windows, "conn-a", windowSeq, windowOwner, windowOwners, &seq)
-	// Push 2 re-reports it next to the predicted and a genuinely unknown session.
-	TaintUnknownReadonlySessionsByWindow(starts["conn-a"], map[string]bool{},
-		[]proto.Session{{SessionID: existingID}, {SessionID: predicted}, {SessionID: unknownID}},
-		windows, "conn-a", windowSeq, windowOwner, windowOwners, &seq)
-
-	if WindowContains(windows, existingID) {
-		t.Fatalf("pre-existing reappearing session must not enter the window bucket: %v", windows)
-	}
-	if _, ok := windowOwner[existingID]; ok {
-		t.Fatalf("pre-existing reappearing session must not record a window owner: %v", windowOwner)
-	}
-	if windowSeq[existingID] != 0 {
-		t.Fatalf("pre-existing reappearing session must not record a window seq: %v", windowSeq)
-	}
-	for _, id := range []string{predicted, unknownID} {
-		if !WindowContains(windows, id) {
-			t.Fatalf("id %q must stay window-tainted: %v", id, windows)
-		}
-		if windowOwner[id] != "conn-a" || windowSeq[id] == 0 {
-			t.Fatalf("id %q must record owner and seq, got owner=%q seq=%d", id, windowOwner[id], windowSeq[id])
-		}
-	}
-
-	finish(false, "")
-
-	if tainted[existingID] || knownTainted[existingID] {
-		t.Fatalf("pre-existing session must not be promoted to persistent taint: %v %v", tainted, knownTainted)
-	}
-	for _, id := range []string{predicted, unknownID} {
-		if !tainted[id] {
-			t.Fatalf("id %q must be promoted to persistent taint after failed window: %v", id, tainted)
-		}
-	}
-	if !knownTainted[predicted] || knownTainted[unknownID] {
-		t.Fatalf("only predicted ids join known taint: %v", knownTainted)
-	}
-	if len(windowOwners) != 0 {
-		t.Fatalf("window owner metadata must be cleaned after finish: %#v", windowOwners)
-	}
-}
-
-func TestReadonlyAcceptBlockedConcurrentWindows(t *testing.T) {
-	newState := func() (uint64, map[string]int, map[string]map[uint64]map[string]bool, map[string]bool, map[string]bool, map[string]uint64, map[string]string) {
-		return 0, map[string]int{}, map[string]map[uint64]map[string]bool{},
-			map[string]bool{}, map[string]bool{}, map[string]uint64{}, map[string]string{}
-	}
-	push := func(starts map[string]int, windows map[string]map[uint64]map[string]bool, seq *uint64,
-		windowSeq map[string]uint64, owner map[string]string, conn, id string,
-	) {
-		TaintUnknownReadonlySessionsByWindow(starts[conn], map[string]bool{},
-			[]proto.Session{{SessionID: id}}, windows, conn, windowSeq, owner, nil, seq)
-	}
-
-	t.Run("same connection windows share accepted row until owner succeeds", func(t *testing.T) {
-		seq, pending, windows, tainted, knownTainted, windowSeq, owner := newState()
-		starts := map[string]int{}
-		w1, finish1 := BeginReadonlyWindowByID(&seq, &starts, "conn", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-		_, finish2 := BeginReadonlyWindowByID(&seq, &starts, "conn", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-		push(starts, windows, &seq, windowSeq, owner, "conn", "S1")
-
-		if ReadonlyAcceptBlocked("S1", nil, w1, 0, pending, windows, "conn",
-			tainted, knownTainted, nil) {
-			t.Fatal("row in w1 bucket was rejected by w1")
-		}
-		finish1(true, "S1")
-		finish2(false, "")
-		if tainted["S1"] {
-			t.Fatalf("successful w1 promoted shared row into taint: %v", tainted)
-		}
-	})
-
-	t.Run("row from earlier window blocks a later window", func(t *testing.T) {
-		seq, pending, windows, tainted, knownTainted, windowSeq, owner := newState()
-		starts := map[string]int{}
-		w1, _ := BeginReadonlyWindowByID(&seq, &starts, "conn", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-		push(starts, windows, &seq, windowSeq, owner, "conn", "S0")
-		w2, _ := BeginReadonlyWindowByID(&seq, &starts, "conn", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-
-		if ReadonlyAcceptBlocked("S0", nil, w1, 0, pending, windows, "conn",
-			tainted, knownTainted, nil) {
-			t.Fatal("earlier window should accept its own row")
-		}
-		if !ReadonlyAcceptBlocked("S0", nil, w2, 0, pending, windows, "conn",
-			tainted, knownTainted, nil) {
-			t.Fatal("later window accepted a row owned by an earlier bucket")
-		}
-	})
-
-	t.Run("failed first window blocks concurrent second window", func(t *testing.T) {
-		seq, pending, windows, tainted, knownTainted, windowSeq, owner := newState()
-		starts := map[string]int{}
-		_, finish1 := BeginReadonlyWindowByID(&seq, &starts, "conn", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-		w2, _ := BeginReadonlyWindowByID(&seq, &starts, "conn", &pending, &windows,
-			&tainted, &knownTainted, &windowSeq, &owner, nil, nil)
-		push(starts, windows, &seq, windowSeq, owner, "conn", "S1")
-
-		finish1(false, "S1")
-		if !ReadonlyAcceptBlocked("S1", nil, w2, 0, pending, windows, "conn",
-			tainted, knownTainted, nil) {
-			t.Fatal("failed window did not permanently taint the shared row")
-		}
-	})
-}
-
-func TestFinishReadonlyPendingByIDCleansFinalIDMetadata(t *testing.T) {
-	const (
-		conn    = "conn-a"
-		knownID = "ro-known-final-meta"
-		finalID = "ro-final-meta"
-	)
-	seq := uint64(0)
-	starts := map[string]int{}
-	windows := map[string]map[uint64]map[string]bool{}
-	windowSeq := map[string]uint64{}
-	windowOwner := map[string]string{}
-	pending := map[string]int{}
-	tainted, knownTainted := map[string]bool{}, map[string]bool{}
-
-	_, finish := BeginReadonlyWindowByID(&seq, &starts, conn, &pending, &windows,
-		&tainted, &knownTainted, &windowSeq, &windowOwner, nil, nil, knownID)
-	TaintUnknownReadonlySessionsByWindow(starts[conn], map[string]bool{},
-		[]proto.Session{{SessionID: finalID}}, windows, conn, windowSeq, windowOwner, nil, &seq)
-
-	if windowSeq[finalID] == 0 {
-		t.Fatal("precondition: finalID must have windowSeq metadata")
-	}
-	if owner := windowOwner[finalID]; owner != conn {
-		t.Fatalf("precondition: windowOwner[%s] = %q, want %q", finalID, owner, conn)
-	}
-
-	finish(true, finalID)
-
-	if _, hasSeq := windowSeq[finalID]; hasSeq {
-		t.Fatalf("windowSeq metadata for finalID survived success: %v", windowSeq)
-	}
-	if _, hasOwner := windowOwner[finalID]; hasOwner {
-		t.Fatalf("windowOwner metadata for finalID survived success: %v", windowOwner)
-	}
-	if tainted[finalID] || knownTainted[finalID] {
-		t.Fatalf("accepted finalID must not be persistently tainted: %v %v", tainted, knownTainted)
 	}
 }
 
@@ -1107,7 +776,8 @@ func TestForkCandidateIDs(t *testing.T) {
 }
 
 func TestForkExcludedID(t *testing.T) {
-	owned := map[string]bool{"before": true}
+	owned := func(id string) bool { return id == "before" }
+	none := func(string) bool { return false }
 	otherOwners := map[string]bool{"other-conn": true}
 	otherOwner := func(id string) bool { return otherOwners[id] }
 	known := func(id string) bool { return id == "persisted" }
@@ -1122,7 +792,7 @@ func TestForkExcludedID(t *testing.T) {
 			t.Fatalf("excluded(%q) = true, want false", id)
 		}
 	}
-	if ForkExcludedID(nil, nil, nil)("anything") {
+	if ForkExcludedID(none, nil, nil)("anything") {
 		t.Fatal("nil predicates must exclude nothing")
 	}
 
@@ -1136,7 +806,7 @@ func TestForkExcludedID(t *testing.T) {
 		owner := owners[id]
 		return owner != nil && owner != self
 	}
-	excludedOwners := ForkExcludedID(nil, liveOwner, nil)
+	excludedOwners := ForkExcludedID(none, liveOwner, nil)
 	for _, id := range []string{"typed-nil", "self-conn", "new-id"} {
 		if excludedOwners(id) {
 			t.Fatalf("excludedOwners(%q) = true, want false", id)
@@ -1170,36 +840,6 @@ func TestStartTaintCandidateID(t *testing.T) {
 				t.Fatalf("StartTaintCandidateID(%q, %v) = %q, want %q", tc.id, tc.predicted, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestBeginReadonlyWindowFailureTaintsAllFinalIDs(t *testing.T) {
-	var seq uint64
-	starts := map[string]int{}
-	pending := map[string]int{}
-	windows := map[string]map[uint64]map[string]bool{}
-	tainted := map[string]bool{}
-	knownTainted := map[string]bool{}
-	windowSeq := map[string]uint64{}
-	windowOwner := map[string]string{}
-
-	_, finish := BeginReadonlyWindowByID(&seq, &starts, "rt-1", &pending, &windows,
-		&tainted, &knownTainted, &windowSeq, &windowOwner, nil, nil, "known-id")
-	finish(false, "final-a", "final-b", "")
-
-	for _, id := range []string{"known-id", "final-a", "final-b"} {
-		if !tainted[id] {
-			t.Errorf("tainted missing %q: %#v", id, tainted)
-		}
-		if !knownTainted[id] {
-			t.Errorf("knownTainted missing %q: %#v", id, knownTainted)
-		}
-	}
-	if len(pending) != 0 {
-		t.Errorf("pending should be released after failure, got %#v", pending)
-	}
-	if _, ok := windows["rt-1"]; ok {
-		t.Errorf("window bucket should be removed after failure: %#v", windows)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/secgate/runtimebind"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -113,18 +114,10 @@ type runtimeRegistry struct {
 	// OS process is still alive. Keyed by worker PID; guarded by b.mu.
 	closedWorkers map[int]closedAssistantWorker
 	// initialListGen increments on every runtime's first runtime.sessions delivery; guarded by b.mu.
-	initialListGen          uint64
-	lastFirstListed         string
-	desktopMembershipRev    uint64
-	pendingROStarts         map[*runtimeConn]int
-	pendingROSessions       map[string]int
-	windowTaintedROSessions map[*runtimeConn]map[uint64]map[string]bool
-	taintedROSessions       map[string]bool
-	taintedKnownROSessions  map[string]bool
-	taintedWindowOwner      map[string]*runtimeConn
-	roTaintSeq              uint64
-	taintedWindowSeq        map[string]uint64
-	windowKnownOwners       map[*runtimeConn]map[uint64]map[string]bool
+	initialListGen       uint64
+	lastFirstListed      string
+	desktopMembershipRev uint64
+	roStarts             *runtimebind.Windows // read-only starts under way and what the failed ones left; guarded by b.mu
 }
 
 const (
@@ -188,7 +181,7 @@ type unclaimedID struct {
 const maxKnown = 8192
 
 func newRuntimeRegistry() *runtimeRegistry {
-	b := &runtimeRegistry{conns: map[int]*runtimeConn{}, owner: map[string]*runtimeConn{}, known: map[string]knownSession{}, remoteSessions: map[string]struct{}{}, unclaimed: map[string]unclaimedID{}, warned: map[string]bool{}, lastInstance: map[string]string{}, lastDataDir: map[string]string{}, originStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, guestStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, rejoins: runtimeextras.NewRejoins(time.Now()), cards: resident.NewCardTimes(""), forkLines: runtimereg.NewForkLineCache(4000), pendingROStarts: map[*runtimeConn]int{}, pendingROSessions: map[string]int{}, taintedKnownROSessions: map[string]bool{}, windowTaintedROSessions: map[*runtimeConn]map[uint64]map[string]bool{}, taintedROSessions: map[string]bool{}, taintedWindowSeq: map[string]uint64{}, taintedWindowOwner: map[string]*runtimeConn{}, windowKnownOwners: map[*runtimeConn]map[uint64]map[string]bool{}}
+	b := &runtimeRegistry{conns: map[int]*runtimeConn{}, owner: map[string]*runtimeConn{}, known: map[string]knownSession{}, remoteSessions: map[string]struct{}{}, unclaimed: map[string]unclaimedID{}, warned: map[string]bool{}, lastInstance: map[string]string{}, lastDataDir: map[string]string{}, originStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, guestStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, rejoins: runtimeextras.NewRejoins(time.Now()), cards: resident.NewCardTimes(""), forkLines: runtimereg.NewForkLineCache(4000), roStarts: runtimebind.New(splitRuntimeChild)}
 	b.renewWatches()
 	return b
 }
@@ -746,7 +739,7 @@ func (b *runtimeRegistry) otherConnHasSessionLocked(h *runtimeConn, id string) b
 		return slices.ContainsFunc(o.sessions, func(row proto.Session) bool { return row.SessionID == sid })
 	})
 }
-func (b *runtimeRegistry) acceptForkID(h *runtimeConn, id string, isDesktop bool, gen, capGen uint64, strict bool, plainStartSeq uint64, roWindowID uint64, bindingFacts, stateBindingFacts func() (ids []string, runtimeID string, dispatch, conflict bool), persist func()) error {
+func (b *runtimeRegistry) acceptForkID(h *runtimeConn, id string, isDesktop bool, gen, capGen uint64, start runtimebind.Start, bindingFacts, stateBindingFacts func() (ids []string, runtimeID string, dispatch, conflict bool), persist func()) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, _, err := b.checkPeerGenLocked(h, isDesktop, gen, true); err != nil {
@@ -771,18 +764,17 @@ func (b *runtimeRegistry) acceptForkID(h *runtimeConn, id string, isDesktop bool
 	if conflict || stateConflict {
 		return b.awayErr(h.label())
 	}
+	strict := start.Readonly()
 	if strict {
-		parentIDs := runtimeextras.AppendUniqueNonEmpty(append(append([]string{}, ids...), stateIDs...))
-		if runtimeextras.ReadonlyAcceptBlocked(id, parentIDs, roWindowID, 0, b.pendingROSessions, b.windowTaintedROSessions, h, b.taintedROSessions, b.taintedKnownROSessions, runtimeIDRe.MatchString) ||
+		if b.roStarts.Refuses(start, id, slices.Concat(ids, stateIDs)...) ||
 			b.otherConnHasSessionLocked(h, id) || (boundRT != "" && boundRT != h.id()) || (stateRT != "" && stateRT != h.id()) {
 			return b.awayErr(h.label())
 		}
 	} else {
-		if b.isPendingReadonlyLocked(ids...) || b.isPendingReadonlyLocked(stateIDs...) {
+		if b.roStarts.Pending(ids...) || b.roStarts.Pending(stateIDs...) {
 			return b.awayErr(h.label())
 		}
-		blocked, _ := runtimeextras.PlainStartTaintDecision(id, b.taintedROSessions, b.taintedKnownROSessions, b.taintedWindowSeq, b.pendingROSessions, runtimeextras.WindowContains(b.windowTaintedROSessions, id), boundRT, dispatch || stateDispatch, "", b.taintedWindowOwner[id] == h, plainStartSeq)
-		if blocked || boundRT != "" || stateRT != "" || dispatch || stateDispatch {
+		if _, ok := b.roStarts.CheckPlain(start, id, boundRT != "" || stateRT != "" || dispatch || stateDispatch); !ok {
 			return b.awayErr(h.label())
 		}
 	}
@@ -2313,11 +2305,7 @@ func (b *runtimeRegistry) remove(h *runtimeConn) []string {
 	h.mu.Unlock()
 	delete(b.conns, h.serial)
 	b.watches.Load().Left(h.serial)
-	for id, owner := range b.taintedWindowOwner {
-		if owner == h {
-			delete(b.taintedWindowOwner, id)
-		}
-	}
+	b.roStarts.Left(h.serial)
 	if bumpDesktop {
 		b.desktopMembershipRev++
 	}
@@ -2432,11 +2420,8 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 		list[i].SetRestartGone(false) // runtimes never attest node restart-interrupted absence
 	}
 	b.recordProcessesLocked(h, list)
-	pendingCount := b.pendingROStarts[h]
 	h.mu.Lock()
-	if pendingCount > 0 {
-		runtimeextras.TaintUnknownReadonlySessionsByWindow(pendingCount, runtimeextras.SessionIDSet(h.sessions), list, b.windowTaintedROSessions, h, b.taintedWindowSeq, b.taintedWindowOwner, b.windowKnownOwners, &b.roTaintSeq)
-	}
+	b.roStarts.Observe(h.serial, h.sessions, list)
 	h.sessions = list
 	h.sessionsGen.Add(1)
 	if !h.sessionsListed {
@@ -2521,52 +2506,39 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 	return rewatch, driven
 }
 
-// beginReadonlyStart allocates a window only when allow succeeds under the registry lock; allow must not re-enter it.
-// The returned finish always releases the window; ok reports whether the start may proceed.
-func (b *runtimeRegistry) beginReadonlyStart(h *runtimeConn, allow func() bool, predictedIDs ...string) (uint64, func(bool, ...string), bool) {
-	noop := func(bool, ...string) {}
-	if b == nil || h == nil {
-		return 0, noop, false
-	}
+// beginReadonlyStart opens a window only when allow succeeds under the registry lock; allow must not re-enter it.
+// Every start it opens is settled by finishReadonlyStart.
+func (b *runtimeRegistry) beginReadonlyStart(h *runtimeConn, allow func() bool, predictedIDs ...string) (runtimebind.Start, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if allow != nil && !allow() {
-		return 0, noop, false
+	if !allow() {
+		return runtimebind.Start{}, false
 	}
-	windowID, finish := runtimeextras.BeginReadonlyWindowByID(&b.roTaintSeq, &b.pendingROStarts, h, &b.pendingROSessions, &b.windowTaintedROSessions, &b.taintedROSessions, &b.taintedKnownROSessions, &b.taintedWindowSeq, &b.taintedWindowOwner, &b.windowKnownOwners, runtimeextras.OwnerIDSet(b.owner), predictedIDs...)
-	return windowID, func(succeeded bool, finalIDs ...string) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		finish(succeeded, finalIDs...)
-	}, true
+	return b.roStarts.BeginReadonly(h.serial, runtimeextras.OwnerIDSet(b.owner), predictedIDs...), true
+}
+func (b *runtimeRegistry) finishReadonlyStart(s runtimebind.Start, accepted bool, ids ...string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.roStarts.Finish(s, accepted, ids...)
 }
 
-// beginPlainStart validates a plain start against pending windows and live state under one lock. It predicts no ID:
-// a plain start never skips window taint; causal reclaim happens when the returned row is accepted.
-func (b *runtimeRegistry) beginPlainStart(h *runtimeConn, checkIDs []string, stateStillPlain func() bool) (uint64, bool) {
-	if b == nil || h == nil {
-		return 0, false
-	}
+// beginPlainStart validates a plain start against pending windows and live state under one lock. expected is the id
+// it was given ("": none), checkIDs the sessions it is about.
+func (b *runtimeRegistry) beginPlainStart(h *runtimeConn, expected string, checkIDs []string, stateStillPlain func() bool) (runtimebind.Start, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.isPendingReadonlyLocked(checkIDs...) || (stateStillPlain != nil && !stateStillPlain()) {
-		return b.roTaintSeq, false
+	if b.roStarts.Pending(checkIDs...) || !stateStillPlain() {
+		return runtimebind.Start{}, false
 	}
-	return b.roTaintSeq, true
+	return b.roStarts.BeginPlain(h.serial, expected), true
 }
-func (b *runtimeRegistry) isPendingReadonly(h *runtimeConn, ids ...string) bool {
+func (b *runtimeRegistry) isPendingReadonly(ids ...string) bool {
 	if b == nil {
 		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.isPendingReadonlyLocked(ids...)
-}
-func (b *runtimeRegistry) isPendingReadonlyLocked(ids ...string) bool {
-	if b == nil {
-		return false
-	}
-	return runtimeextras.AnyReadonlySessionPending(ids, b.pendingROSessions, runtimeextras.WindowMaps(b.windowTaintedROSessions), b.taintedROSessions, runtimeIDRe.MatchString)
+	return b.roStarts.Pending(ids...)
 }
 
 // readonlySnapshot reads pending-window and persisted binding state under one registry lock so a late gate cannot mix
@@ -2575,7 +2547,7 @@ func (b *runtimeRegistry) readonlySnapshot(ids []string, lookup func(...string) 
 	if b != nil {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		pending = b.isPendingReadonlyLocked(ids...)
+		pending = b.roStarts.Pending(ids...)
 	}
 	rt, persistedSandbox, dispatch, cwd, conflict = lookup(ids...)
 	return

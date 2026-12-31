@@ -554,7 +554,7 @@ func (n *Node) verifyRuntimeEnforcedReadonlyCall(h *runtimeConn, ids []string, s
 	}
 	generationStale := (expectGen != 0 && h.currentProfileGen() != expectGen) || (expectCapGen != 0 && h.currentCapGen() != expectCapGen)
 	launcher := cmp.Or(st.Launcher(), n.readonlyLauncherForIDs(ids))
-	if !runtimeextras.VerifyReadonlyCallDecision(n.runtimes.isPendingReadonly(h, ids...), generationStale, enforcedRuntime != "", enforcedRuntime == h.id(), persistedSandbox, h.traits().readonlySandbox, h.agySandboxSentLocked(), n.runtimeSupportsEnforcedReadonlyForLauncher(h, launcher)) {
+	if !runtimeextras.VerifyReadonlyCallDecision(n.runtimes.isPendingReadonly(ids...), generationStale, enforcedRuntime != "", enforcedRuntime == h.id(), persistedSandbox, h.traits().readonlySandbox, h.agySandboxSentLocked(), n.runtimeSupportsEnforcedReadonlyForLauncher(h, launcher)) {
 		return readonlyStartUnsupported()
 	}
 	return nil

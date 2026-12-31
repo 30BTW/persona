@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/secgate/runtimebind"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -101,7 +102,7 @@ func (n *Node) checkReadonlySessionIDReplayRoute(ctx context.Context, host, laun
 	}
 	ids := n.readonlySessionIDs(nil, id)
 	boundRT, _, dispatch, _, conflict := n.readonlyBindingForSessionIDs(ids...)
-	if n.runtimes.isPendingReadonly(nil, ids...) || conflict {
+	if n.runtimes.isPendingReadonly(ids...) || conflict {
 		return readonlyStartUnsupported()
 	}
 	owner, _, known := n.runtimes.belongs(id)
@@ -124,7 +125,7 @@ func (n *Node) checkReadonlyResumeHost(host, id string) error {
 	if n == nil || id == "" || n.runtimes == nil {
 		return nil
 	}
-	if n.runtimes.isPendingReadonly(nil, n.readonlySessionIDs(nil, id)...) {
+	if n.runtimes.isPendingReadonly(n.readonlySessionIDs(nil, id)...) {
 		return readonlyStartUnsupported()
 	}
 	if host != "" && n.enforcedReadonlyRuntimeOf(id) != "" && !runtimeextras.ReadonlyResumeHostAllowed(host, n.enforcedReadonlyRuntimeOf(id), engineRuntimes[host] != "") {
@@ -150,7 +151,7 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 	id := p.Resume
 	st, _ := n.state.Get(id)
 	enforcedRT := n.enforcedReadonlyRuntimeOf(id)
-	if n.runtimes.isPendingReadonly(nil, n.readonlySessionIDs(nil, id)...) {
+	if n.runtimes.isPendingReadonly(n.readonlySessionIDs(nil, id)...) {
 		return nil, nil, readonlyStartUnsupported(), true
 	}
 	if _, onEngine := engineRuntimes[n.startKind(ctx)]; onEngine && enforcedRT == "" {
@@ -243,7 +244,7 @@ func (n *Node) readonlyStartReplayDecision(h *runtimeConn, p runtimeStartParams)
 	}
 	ids := n.readonlySessionIDs(h, p.SessionID)
 	_, boundRT, _, dispatch, conflict, _ := n.readonlyCallBinding(h, p.SessionID)
-	enforce, reject := runtimeextras.ReadonlySessionIDReplayDecision(n.runtimes.isPendingReadonly(h, ids...), conflict, boundRT, h.id(), dispatch)
+	enforce, reject := runtimeextras.ReadonlySessionIDReplayDecision(n.runtimes.isPendingReadonly(ids...), conflict, boundRT, h.id(), dispatch)
 	if reject {
 		return false, readonlyStartUnsupported()
 	}
@@ -252,7 +253,7 @@ func (n *Node) readonlyStartReplayDecision(h *runtimeConn, p runtimeStartParams)
 func (n *Node) readonlyStartIDsBlocked(h *runtimeConn, protected bool, ids ...string) bool {
 	return runtimeextras.AnyBlockedID(ids, func(id string) bool {
 		roIDs := n.readonlySessionIDs(h, id)
-		if n.runtimes.isPendingReadonly(h, roIDs...) {
+		if n.runtimes.isPendingReadonly(roIDs...) {
 			return true
 		}
 		boundRT, _, dispatch, _, conflict := n.readonlyBindingForSessionIDs(roIDs...)
@@ -401,34 +402,30 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			}
 		}
 	}
-	finishROStart, roStartOK, roStartID := func(bool, ...string) {}, false, ""
-	roWindowID, plainStartSeq, roPredictedIDs := uint64(0), uint64(0), []string(nil)
-	var beforeOwned map[string]bool
+	var start runtimebind.Start
+	var startAllowed bool
+	var roPredictedIDs []string
+	roStartOK, roStartID := false, ""
 	allowDispatchRO := wantEnforceRO && !enforceRO
 	b := n.runtimes
 	if enforceRO {
 		roPredictedIDs = runtimeextras.AppendUniqueNonEmpty(runtimeextras.AppendUniqueNonEmpty(n.readonlySessionIDs(h, p.Resume), n.readonlySessionIDs(h, p.SessionID)...), n.readonlySessionIDs(h, inputSession)...)
 		allowRO := func() bool {
 			requestedLauncher := cmp.Or(p.Launcher, h.helloLauncher())
-			beforeOwned = runtimeextras.OwnerIDSet(b.owner)
-			return runtimeextras.ReadonlyStartWindowForIDs(h.currentProfileGen(), h.currentCapGen(), startGen, startCapGen, b.isPendingReadonlyLocked, n.readonlyBindingForSessionIDs, n.readonlyLauncherForIDs, n.trustedSandboxSessionIDs, roPredictedIDs, []string{p.Resume, p.SessionID, inputSession}, h.id(), account.sandboxed, h.traits().readonlySandbox, h.agySandboxSentLocked(), runtimeextras.OtherOwner(b.owner, h, p.SessionID, p.Resume, inputSession), requestedLauncher, n.runtimeSupportsEnforcedReadonlyForLauncher(h, requestedLauncher))
+			return runtimeextras.ReadonlyStartWindowForIDs(h.currentProfileGen(), h.currentCapGen(), startGen, startCapGen, b.roStarts.Pending, n.readonlyBindingForSessionIDs, n.readonlyLauncherForIDs, n.trustedSandboxSessionIDs, roPredictedIDs, []string{p.Resume, p.SessionID, inputSession}, h.id(), account.sandboxed, h.traits().readonlySandbox, h.agySandboxSentLocked(), runtimeextras.OtherOwner(b.owner, h, p.SessionID, p.Resume, inputSession), requestedLauncher, n.runtimeSupportsEnforcedReadonlyForLauncher(h, requestedLauncher))
 		}
-		var roOK bool
-		roWindowID, finishROStart, roOK = n.runtimes.beginReadonlyStart(h, allowRO, roPredictedIDs...)
-		if !roOK {
+		if start, startAllowed = b.beginReadonlyStart(h, allowRO, roPredictedIDs...); !startAllowed {
 			return nil, nil, readonlyStartUnsupported()
 		}
-		defer func() { finishROStart(roStartOK, roStartID) }()
+		defer func() { b.finishReadonlyStart(start, roStartOK, roStartID) }()
 	} else {
 		plainIDs := runtimeextras.AppendUniqueNonEmpty(runtimeextras.AppendUniqueNonEmpty(n.readonlySessionIDs(h, p.Resume), n.readonlySessionIDs(h, p.SessionID)...), n.readonlySessionIDs(h, expectedPlainID)...)
 		plainStillWritable := func() bool {
-			return runtimeextras.PlainStartAllowed(h.currentProfileGen(), h.currentCapGen(), startGen, startCapGen, b.isPendingReadonlyLocked, n.readonlyBindingForSessionIDs, plainIDs, allowDispatchRO, n.trustedSandboxSessionIDs, p.Resume, p.SessionID, expectedPlainID)
+			return runtimeextras.PlainStartAllowed(h.currentProfileGen(), h.currentCapGen(), startGen, startCapGen, b.roStarts.Pending, n.readonlyBindingForSessionIDs, plainIDs, allowDispatchRO, n.trustedSandboxSessionIDs, p.Resume, p.SessionID, expectedPlainID)
 		}
-		seq, plainOK := n.runtimes.beginPlainStart(h, plainIDs, plainStillWritable)
-		if !plainOK {
+		if start, startAllowed = b.beginPlainStart(h, expectedPlainID, plainIDs, plainStillWritable); !startAllowed {
 			return nil, nil, readonlyStartUnsupported()
 		}
-		plainStartSeq = seq
 	}
 	sentAt := time.Now()
 	if p.SessionID != "" && wirePrompt != "" {
@@ -523,16 +520,16 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		roEvidence.InsteadModel = instead.Model
 	}
 	if enforceRO && !h.isDaemon() {
-		roStartID = runtimeextras.StartTaintCandidateID(s.SessionID, roPredictedIDs, runtimeIDRe.MatchString, n.readonlyExcludedID(h, beforeOwned))
-		if s.SessionID != "" && !slices.Contains(roPredictedIDs, s.SessionID) && beforeOwned[s.SessionID] {
+		roStartID = runtimeextras.StartTaintCandidateID(s.SessionID, roPredictedIDs, runtimeIDRe.MatchString, n.readonlyExcludedID(h, start))
+		if s.SessionID != "" && !slices.Contains(roPredictedIDs, s.SessionID) && start.AlreadyOwned(s.SessionID) {
 			return nil, nil, readonlyStartUnsupported()
 		}
 	}
 	if enforceRO && !h.isDaemon() && s.PermissionMode != "" && s.PermissionMode != p.PermissionMode {
-		return nil, nil, n.refusedAnswer(ctx, h, p, s.SessionID, beforeOwned, readonlyStartUnsupported())
+		return nil, nil, n.refusedAnswer(ctx, h, p, s.SessionID, start, readonlyStartUnsupported())
 	}
 	acceptedTranscript := runtimeextras.StartTranscriptPath(s.SessionID, row.Transcript, namesTranscript, n.transcriptPath)
-	started, err := n.listStartedAtGenWith(h, startGen, startCapGen, plainStartSeq, expectedPlainID, enforceRO, wantEnforceRO && !enforceRO, false, roWindowID, runtimeextras.OwnPredictionCount(roPredictedIDs, s.SessionID), s, row.Transcript, func(accepted *proto.Session) {
+	started, err := n.listStartedAtGenWith(h, startGen, startCapGen, start, allowDispatchRO, false, s, row.Transcript, func(accepted *proto.Session) {
 		if !runtimeIDRe.MatchString(accepted.SessionID) {
 			return
 		}
@@ -542,7 +539,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		}
 	})
 	if err != nil {
-		return nil, nil, n.refusedAnswer(ctx, h, p, s.SessionID, beforeOwned, err)
+		return nil, nil, n.refusedAnswer(ctx, h, p, s.SessionID, start, err)
 	}
 	roStartOK = enforceRO && roStartID != ""
 	if binding != nil && started.SessionID == inputSession {
@@ -558,11 +555,11 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 }
 
 // refusedAnswer is err, which refuses a new start that h has answered with session id, for its caller. A session that a
-// read-only start made (before: the ones there already, nil for other starts) is closed, and err stays as it is. In a task
+// read-only start made (start knows the ones there already) is closed, and err stays as it is. In a task
 // workspace any other keeps the workspace, as it may run, and err no longer says that nothing was delivered.
-func (n *Node) refusedAnswer(ctx context.Context, h *runtimeConn, p runtimeStartParams, id string, before map[string]bool, err error) error {
+func (n *Node) refusedAnswer(ctx context.Context, h *runtimeConn, p runtimeStartParams, id string, start runtimebind.Start, err error) error {
 	if p.Resume != "" || !runtimeIDRe.MatchString(id) || !sessionexec.ConfirmedNotDelivered(err) ||
-		before != nil && !n.readonlyExcludedID(h, before)(id) && h.closes() && n.closeUnattestedRuntimeSession(ctx, h, id) == nil || localws.LaunchFrom(ctx) == nil {
+		start.Readonly() && !n.readonlyExcludedID(h, start)(id) && h.closes() && n.closeUnattestedRuntimeSession(ctx, h, id) == nil || localws.LaunchFrom(ctx) == nil {
 		return err
 	}
 	if unsaved := localws.LaunchFrom(ctx).KeepRefused(id); unsaved != nil {
@@ -585,17 +582,14 @@ func (n *Node) recordRuntimeStart(h *runtimeConn, s *proto.Session, p runtimeSta
 // listStartedAtGen records a newly started session immediately (before runtime.sessions) and runs recomputeOwners;
 // transcript is the Claude transcript the started row names (runtimetranscript.go, transcriptMoved).
 func (n *Node) listStartedAtGen(h *runtimeConn, startGen uint64, started proto.Session, transcript string) (*proto.Session, error) {
-	n.runtimes.mu.Lock()
-	seq := n.runtimes.roTaintSeq
-	n.runtimes.mu.Unlock()
-	return n.listStartedAtGenWith(h, startGen, 0, seq, "", false, false, false, 0, 0, started, transcript, nil)
+	return n.listStartedAtGenWith(h, startGen, 0, runtimebind.Start{}, false, false, started, transcript, nil)
 }
-func (n *Node) listStartedAtGenWith(h *runtimeConn, startGen, startCapGen, plainStartSeq uint64, expectedID string, enforceRO, allowDispatchRO, forkClaim bool, roWindowID uint64, ownPredicted int, started proto.Session, transcript string, onAccepted func(*proto.Session)) (*proto.Session, error) {
+func (n *Node) listStartedAtGenWith(h *runtimeConn, startGen, startCapGen uint64, start runtimebind.Start, allowDispatchRO, forkClaim bool, started proto.Session, transcript string, onAccepted func(*proto.Session)) (*proto.Session, error) {
 	list := n.normalizeRuntimeSessionsWithForkDenied(h, []proto.Session{started}, nil)
 	if len(list) == 0 {
 		return nil, fmt.Errorf("%s started a session without a valid id", h.label())
 	}
-	s := list[0]
+	s, enforceRO := list[0], start.Readonly()
 	if enforceRO && s.StartError != "" {
 		return nil, fmt.Errorf("%s: %s", h.label(), s.StartError)
 	}
@@ -647,28 +641,24 @@ func (n *Node) listStartedAtGenWith(h *runtimeConn, startGen, startCapGen, plain
 		if h.capGen != startCapGen || (b.owner[s.SessionID] != nil && b.owner[s.SessionID] != h) || conflict || (boundRT != "" && boundRT != hID) {
 			return away()
 		}
-		if runtimeextras.ReadonlyAcceptBlocked(s.SessionID, checkIDs, roWindowID, ownPredicted, b.pendingROSessions, b.windowTaintedROSessions, h, b.taintedROSessions, b.taintedKnownROSessions, runtimeIDRe.MatchString) {
+		if b.roStarts.Refuses(start, s.SessionID, checkIDs...) {
 			return away()
 		}
 	}
-	plainClearable := false
+	var takeBack runtimebind.Clearance
 	if !enforceRO {
 		if allowDispatchRO && h.capGen != startCapGen {
 			return away()
 		}
 		boundRT, _, dispatch, _, conflict := n.readonlyBindingForSessionIDs(checkIDs...)
-		if conflict || (len(checkIDs) > 1 && b.isPendingReadonlyLocked(checkIDs[1:]...)) {
+		if conflict || (len(checkIDs) > 1 && b.roStarts.Pending(checkIDs[1:]...)) {
 			return away()
 		}
-		decisionExpectedID := expectedID
-		if s.StartError != "" {
-			decisionExpectedID = ""
-		}
-		blocked, clearable := runtimeextras.PlainStartTaintDecision(s.SessionID, b.taintedROSessions, b.taintedKnownROSessions, b.taintedWindowSeq, b.pendingROSessions, runtimeextras.WindowContains(b.windowTaintedROSessions, s.SessionID), boundRT, dispatch && !allowDispatchRO, decisionExpectedID, b.taintedWindowOwner[s.SessionID] == h, plainStartSeq)
-		if blocked {
+		c, ok := b.roStarts.CheckPlain(start, s.SessionID, boundRT != "" || dispatch && !allowDispatchRO)
+		if !ok || c != (runtimebind.Clearance{}) && s.StartError != "" {
 			return away()
 		}
-		plainClearable = clearable
+		takeBack = c
 	}
 	sessions := slices.Clone(h.sessions)
 	previous := h.sessions
@@ -713,8 +703,8 @@ func (n *Node) listStartedAtGenWith(h *runtimeConn, startGen, startCapGen, plain
 	}
 	h.mu.Unlock()
 	b.noteStarted(h, s.SessionID, time.Now())
-	if plainClearable && s.StartError == "" && b.owner[s.SessionID] == h {
-		runtimeextras.ClearWindowTaint(s.SessionID, b.taintedROSessions, b.taintedWindowSeq, b.windowTaintedROSessions, b.taintedWindowOwner)
+	if b.owner[s.SessionID] == h {
+		b.roStarts.Clear(takeBack)
 	}
 	var tell *runtimeConn // runs it already, and is to hear that the hub started it (runtime.driven)
 	if o := b.owner[s.SessionID]; o != nil && o != h {

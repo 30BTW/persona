@@ -165,7 +165,7 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		finishAgy(err, false)
 		return res, err
 	}
-	if n.enforcedReadonlyRuntimeOf(id) != "" || n.runtimes.isPendingReadonly(nil, n.readonlySessionIDs(nil, id)...) {
+	if n.enforcedReadonlyRuntimeOf(id) != "" || n.runtimes.isPendingReadonly(n.readonlySessionIDs(nil, id)...) {
 		return nil, readonlyStartUnsupported()
 	}
 	if _, known := n.codexSource(id); known {

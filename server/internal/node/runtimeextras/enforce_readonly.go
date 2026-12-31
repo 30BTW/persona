@@ -461,9 +461,9 @@ func OwnerIDSet[V any](owners map[string]V) map[string]bool {
 
 // ForkExcludedID builds the strict-fork exclusion predicate: ids owned before the fork window, ids currently owned
 // by another connection (otherOwner must report live ownership under the registry lock), or already present in state.
-func ForkExcludedID(owned map[string]bool, otherOwner func(string) bool, knownState func(string) bool) func(string) bool {
+func ForkExcludedID(owned func(string) bool, otherOwner func(string) bool, knownState func(string) bool) func(string) bool {
 	return func(id string) bool {
-		if owned[id] {
+		if owned(id) {
 			return true
 		}
 		if otherOwner != nil && otherOwner(id) {

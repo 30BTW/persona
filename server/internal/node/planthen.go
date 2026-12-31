@@ -8,6 +8,7 @@ import (
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/secgate/runtimebind"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -63,7 +64,7 @@ func (n *Node) trustedSandboxSessionIDs(id string) []string {
 func (n *Node) readonlyForkBlocked(h *runtimeConn, id string) bool {
 	ids := n.readonlySessionIDs(h, id)
 	_, _, _, _, conflict := n.readonlyBindingForSessionIDs(ids...)
-	return n.runtimes.isPendingReadonly(nil, ids...) || conflict
+	return n.runtimes.isPendingReadonly(ids...) || conflict
 }
 func (n *Node) readonlyCallBinding(h *runtimeConn, id string) (ids []string, runtimeID string, persistedSandbox, dispatch, conflict bool, launcher string) {
 	ids = n.readonlySessionIDs(h, id)
@@ -75,8 +76,8 @@ func (n *Node) readonlyLauncherForIDs(ids []string) string {
 }
 
 // readonlyExcludedID builds the start/fork exclusion predicate from the owner snapshot taken under the registry lock.
-func (n *Node) readonlyExcludedID(h *runtimeConn, beforeOwned map[string]bool) func(string) bool {
-	return runtimeextras.ForkExcludedID(beforeOwned, func(id string) bool { owner := n.runtimes.ownerOf(id); return owner != nil && owner != h }, func(id string) bool { _, ok := n.state.Get(id); return ok })
+func (n *Node) readonlyExcludedID(h *runtimeConn, start runtimebind.Start) func(string) bool {
+	return runtimeextras.ForkExcludedID(start.AlreadyOwned, func(id string) bool { owner := n.runtimes.ownerOf(id); return owner != nil && owner != h }, func(id string) bool { _, ok := n.state.Get(id); return ok })
 }
 
 // readonlyActionGate is the shared entry/late gate for compact, queue and rewind actions. It annotates params

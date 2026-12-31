@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/secgate/runtimebind"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -1296,18 +1297,17 @@ func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params m
 	defer n.runtimes.underWay.Begin(h.id(), given)()
 	startCapGen := h.currentCapGen()
 	enforceRO := callParams["enforce_readonly"] == true || callParams["readonly_sandbox"] != nil
-	roWindowID, roSucceeded, roFinalID, roStartOK := uint64(0), false, "", false
-	var beforeOwned map[string]bool
-	roFinish := func(bool, ...string) {}
+	var start runtimebind.Start
+	roSucceeded, roFinalID := false, ""
 	if enforceRO {
-		roWindowID, roFinish, roStartOK = n.runtimes.beginReadonlyStart(h, func() bool {
-			beforeOwned = runtimeextras.OwnerIDSet(n.runtimes.owner)
+		var ok bool
+		start, ok = n.runtimes.beginReadonlyStart(h, func() bool {
 			return h.currentProfileGen() == cmp.Or(roGen, startGen) && h.currentCapGen() == cmp.Or(roCapGen, startCapGen) && (roLauncher == "" && n.runtimeSupportsEnforcedReadonly(h) || roLauncher != "" && n.runtimeSupportsEnforcedReadonlyForLauncher(h, roLauncher))
 		})
-		if !roStartOK {
+		if !ok {
 			return nil, false, readonlyStartUnsupported()
 		}
-		defer func() { roFinish(roSucceeded, roFinalID) }()
+		defer func() { n.runtimes.finishReadonlyStart(start, roSucceeded, roFinalID) }()
 	}
 	answered, err := n.startVisitorAs(ctx, h, visitorBefore, given, cwd, "")
 	if err != nil {
@@ -1330,8 +1330,8 @@ func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params m
 		s, err := n.listStartedAtGen(h, startGen, sess, "")
 		return s, isolated, err
 	}
-	roFinalID = runtimeextras.StartTaintCandidateID(sess.SessionID, nil, runtimeIDRe.MatchString, n.readonlyExcludedID(h, beforeOwned))
-	if beforeOwned[sess.SessionID] {
+	roFinalID = runtimeextras.StartTaintCandidateID(sess.SessionID, nil, runtimeIDRe.MatchString, n.readonlyExcludedID(h, start))
+	if start.AlreadyOwned(sess.SessionID) {
 		return nil, false, readonlyStartUnsupported()
 	}
 	if sess.PermissionMode != "" && sess.PermissionMode != proto.ModeDefault {
@@ -1340,7 +1340,7 @@ func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params m
 	if sess.StartError != "" {
 		return nil, false, fmt.Errorf("%s: %s", h.label(), sess.StartError)
 	}
-	s, err := n.listStartedAtGenWith(h, cmp.Or(roGen, startGen), cmp.Or(roCapGen, startCapGen), 0, "", true, false, false, roWindowID, 0, sess, "", onROAccepted)
+	s, err := n.listStartedAtGenWith(h, cmp.Or(roGen, startGen), cmp.Or(roCapGen, startCapGen), start, false, false, sess, "", onROAccepted)
 	if err != nil {
 		return nil, false, err
 	}
