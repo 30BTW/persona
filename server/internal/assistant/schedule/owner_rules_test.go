@@ -60,13 +60,15 @@ type evidenceHost struct {
 	items    map[[2]string][]proto.Item
 	reads    map[[2]string]bool
 	override time.Duration
+	// originsFailed makes TaskOrigins report a cold-read failure: the fail-closed branch marks every agent unreadable.
+	originsFailed bool
 }
 
 func (h *evidenceHost) ScheduledAskAfterOverride() time.Duration { return h.override }
 
 func (h *evidenceHost) ScheduledTodo(string) (ScheduledTodo, bool) { return h.todo, true }
 func (h *evidenceHost) TaskOrigins(context.Context) (map[string]TaskOrigin, bool) {
-	return h.origins, true
+	return h.origins, !h.originsFailed
 }
 func (h *evidenceHost) LastTurnItems(_ context.Context, machine, sid string) ([]proto.Item, bool) {
 	k := [2]string{machine, sid}
@@ -199,6 +201,40 @@ func TestScheduledTodoSnapshotMarksUnreadableAgents(t *testing.T) {
 	key := EvidenceHash([2]string{"box", "worker"})
 	if !snap.Unknown || !snap.Unreadable[key] {
 		t.Fatalf("an unreadable agent is unknown and listed: %+v", snap)
+	}
+}
+
+// An origins cold-read failure is the fail-closed boundary: GlobalUnknown is set and every agent is listed as
+// unreadable even when its turn items are available, because ownership could not be proven.
+func TestScheduledTodoSnapshotOriginsReadFailureMarksEveryAgent(t *testing.T) {
+	h := &evidenceHost{
+		originsFailed: true,
+		items: map[[2]string][]proto.Item{
+			{"box", "worker"}: {{Kind: proto.KindText, Role: "assistant", Text: "answer"}},
+		},
+	}
+	h.todo = evidenceTodo{agents: []ScheduledTodoAgent{
+		evidenceAgent{machine: "box", sid: "worker"},
+		evidenceAgent{machine: "other-box", sid: "replacement"},
+	}, sv: evidenceSupervision{}}
+	c := New(h, WithTestPorts(), WithTodoBook(h))
+	snap, active := c.scheduledTodoSnapshot(context.Background(), Task{ID: "todo-1"}, ScheduleRun{})
+	if !active {
+		t.Fatal("the snapshot is still active when origins could not be read")
+	}
+	if !snap.Unknown || !snap.GlobalUnknown {
+		t.Fatalf("an origins failure must be globally unknown: %+v", snap)
+	}
+	if len(snap.Unreadable) != 2 {
+		t.Fatalf("every agent must be unreadable: %+v", snap.Unreadable)
+	}
+	for _, a := range h.todo.Agents() {
+		if !snap.Unreadable[EvidenceHash([2]string{a.MachineID(), a.SessionID()})] {
+			t.Fatalf("agent %s/%s missing from unreadable set", a.MachineID(), a.SessionID())
+		}
+	}
+	if len(snap.Answers) != 0 {
+		t.Fatalf("no answer is trusted without origins: %+v", snap.Answers)
 	}
 }
 
