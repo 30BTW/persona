@@ -70,13 +70,14 @@ type PreferencesHost interface {
 }
 
 type Preferences struct {
-	journal     Journal
-	store       Store
-	host        PreferencesHost
-	evidence    bool
-	evidenceGen func(context.Context, string) (preferenceEvidenceResult, error)
-	progressKey string
-	scope       string
+	journal       Journal
+	store         Store
+	host          PreferencesHost
+	evidence      bool
+	evidenceGen   func(context.Context, string) (preferenceEvidenceResult, error)
+	progressKey   string
+	scope         string
+	autoMemoryOff func(context.Context) bool
 }
 
 func PreferencesOn(store Store, host PreferencesHost) Preferences {
@@ -102,6 +103,10 @@ func (p Preferences) key() string {
 		return ProgressKey
 	}
 	return p.progressKey
+}
+
+func (p Preferences) automaticMemoryDisabled(ctx context.Context) bool {
+	return p.autoMemoryOff != nil && p.autoMemoryOff(ctx)
 }
 
 func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant string) {
@@ -145,6 +150,9 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		wait(assistantwire.MemoryDreamReasonNoInput, time.Time{})
 		return
 	}
+	if p.automaticMemoryDisabled(ctx) {
+		return
+	}
 	snapshot, err := p.host.Memory(ctx, machine, cwd)
 	if err != nil {
 		wait(assistantwire.MemoryDreamReasonMemory, time.Time{})
@@ -185,6 +193,10 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		return
 	}
 	wait(assistantwire.MemoryDreamReasonDailyLimit, progress.CheckedAt.Add(Interval))
+	if p.automaticMemoryDisabled(ctx) {
+		finish(assistantwire.MemoryDreamStateFailed, assistantwire.MemoryDreamReasonInterrupted)
+		return
+	}
 	var body string
 	var evidenceIDs []string
 	if p.evidence {
@@ -254,6 +266,10 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 	var provenanceErr error
 	blocked := false
 	lockErr := provenance.WithArtifactLock(pStore, dreamArtifactID(machine, change.Cwd), func() error {
+		if p.automaticMemoryDisabled(ctx) {
+			state = Missing
+			return nil
+		}
 		if hasProv {
 			if berr := ensureDreamBaselineLocked(ctx, pStore, machine, session, change); berr != nil {
 				p.host.Log("memory dreaming: seed baseline provenance: %v", berr)

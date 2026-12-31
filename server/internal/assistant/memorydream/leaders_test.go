@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,76 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestLeaderDreamingHonorsAutoMemory(t *testing.T) {
+	t.Setenv("PERSONA_MEMORYLAB", "")
+	for _, tc := range []struct {
+		name          string
+		offAtStart    bool
+		offDuringMain bool
+	}{
+		{"auto memory on", false, false},
+		{"auto memory off", true, false},
+		{"auto memory turned off during the main pass", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var models atomic.Int32
+			h := newBackgroundDreamHost(t, true, func() { models.Add(1) })
+			hello := h.Hello(ctx)
+			hello.Assistant.AutoMemoryOff = tc.offAtStart
+			h.SetHello(hello)
+			h.SetSessions("server", proto.Session{SessionID: "main", Assistant: true, Status: proto.StatusDone},
+				proto.Session{SessionID: "leader", Assistant: true, Status: proto.StatusDone})
+			dir := supervisionstore.Open(nil, "main", "", nil).Shared(new(supervisionstore.Cache), []string{"leader"}, nil, nil)
+			h.binding = h.binding.WithLeaderSources(dir, nil)
+			if err := h.Store().PutSetting(ctx, LeadersSwitchKey, true); err != nil {
+				t.Fatal(err)
+			}
+			var leaderPages, reads, writes int
+			h.HandleCalls(func(_ context.Context, _, method string, params any) (any, error) {
+				args := params.(map[string]any)
+				if method == assistantwire.DeviceSessionItems {
+					if args["session_id"] == "main" {
+						if tc.offDuringMain {
+							hello.Assistant.AutoMemoryOff = true
+							h.SetHello(hello)
+						}
+						return Page{}, nil
+					}
+					leaderPages++
+					return Page{Items: []proto.Item{preferenceOwnerMessage(1, "leader-1", "I prefer short replies.")}}, nil
+				}
+				switch args["op"] {
+				case "dream-read":
+					reads++
+					return Snapshot{Transactional: true, Revision: "initial"}, nil
+				case "dream-apply":
+					writes++
+					return WriteResult{State: Applied}, nil
+				default:
+					t.Fatalf("unexpected device call %s (%v)", method, args)
+					return nil, nil
+				}
+			})
+			New(h).memoryDream(ctx)
+			if tc.offAtStart || tc.offDuringMain {
+				if leaderPages != 0 || reads != 0 || models.Load() != 0 || writes != 0 {
+					t.Fatalf("leader with auto memory off read %d transcript pages, read memory %d times, called %d models, wrote %d times",
+						leaderPages, reads, models.Load(), writes)
+				}
+				return
+			}
+			if leaderPages == 0 || reads != 1 || models.Load() != 1 || writes != 1 {
+				t.Fatalf("enabled leader did not consolidate: transcript pages=%d reads=%d models=%d writes=%d", leaderPages, reads, models.Load(), writes)
+			}
+			var progress Progress
+			if ok, err := h.Store().Setting(ctx, LeaderProgressKey("leader"), &progress); err != nil || !ok || progress.Seq != 1 {
+				t.Fatalf("leader checkpoint = %+v, found=%v, err=%v", progress, ok, err)
+			}
+		})
+	}
+}
 
 func TestLeaderProgressKeyIsScopedPerSession(t *testing.T) {
 	if got := LeaderProgressKey("leader-a"); got != ProgressKey+".leader.leader-a" {

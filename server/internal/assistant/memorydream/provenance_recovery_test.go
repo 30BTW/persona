@@ -4,16 +4,169 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/provenance"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+func TestPreferenceRunStopsWhenAutoMemoryTurnsOff(t *testing.T) {
+	t.Setenv("PERSONA_MEMORYLAB", "")
+	for _, tc := range []struct {
+		name        string
+		duringModel bool
+		wantReads   int
+	}{
+		{"while fetching the transcript", false, 0},
+		{"while generating", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var h *backgroundDreamHost
+			var models atomic.Int32
+			disable := func() {
+				hello := h.Hello(ctx)
+				hello.Assistant.AutoMemoryOff = true
+				h.SetHello(hello)
+			}
+			h = newBackgroundDreamHost(t, true, func() {
+				models.Add(1)
+				if tc.duringModel {
+					disable()
+				}
+			})
+			var reads, applies int
+			h.HandleCalls(func(_ context.Context, _, method string, params any) (any, error) {
+				if method == assistantwire.DeviceSessionItems {
+					if !tc.duringModel {
+						disable()
+					}
+					return Page{Items: []proto.Item{preferenceOwnerMessage(1, "user-1", "I prefer short replies.")}}, nil
+				}
+				switch params.(map[string]any)["op"] {
+				case "dream-read":
+					reads++
+					return Snapshot{Transactional: true, Revision: "initial"}, nil
+				case "dream-apply":
+					applies++
+					return WriteResult{State: Applied}, nil
+				default:
+					return nil, fmt.Errorf("unexpected device call %s (%v)", method, params)
+				}
+			})
+			New(h).memoryDream(ctx)
+			if reads != tc.wantReads || int(models.Load()) != tc.wantReads || applies != 0 {
+				t.Errorf("preference reads/models/applies = %d/%d/%d, want %d/%d/0", reads, models.Load(), applies, tc.wantReads, tc.wantReads)
+			}
+			var progress Progress
+			if _, err := h.Store().Setting(ctx, ProgressKey, &progress); err != nil || progress.Seq != 0 {
+				t.Fatalf("interrupted pass checkpoint = %+v, err=%v", progress, err)
+			}
+		})
+	}
+}
+
+func TestPreferenceRecoveryWithAutoMemoryOff(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, session string
+		published            bool
+	}{
+		{"unsent main intent", progressScopeMain, "main", false},
+		{"unsent leader intent", progressScopeLeader, "leader", false},
+		{"partially published intent and undo", progressScopeMain, "main", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			base := platformtest.NewBase(t)
+			prov := newDreamProvStore()
+			store := &memPlatformProvStore{Store: base.MemStore(), pStore: prov}
+			binding := NewBinding("server", "main", true, func(context.Context) string { return "server" })
+			h := fakeHost{FakeBase: base, store: store, idle: true, binding: binding}
+			journal := At(store)
+			now := time.Now().UTC()
+			run, err := journal.Begin(ctx, assistantwire.MemoryDreamKindPreferences, now, "aaaaaaaaaaaaaaaa")
+			if err != nil {
+				t.Fatal(err)
+			}
+			change := Change{
+				Before: "Previous preference.", After: "New preference.", Cwd: "/home/example", Revision: "before",
+				BeforeRaw: dreamNoteHeader + "Previous preference.\n", AfterRaw: dreamNoteHeader + "New preference.\n",
+				Progress: &Progress{Scope: tc.scope, Session: tc.session, Machine: "server", Seq: 1},
+			}
+			if err := New(h).prepareMemoryDreamChange(ctx, run, change); err != nil {
+				t.Fatal(err)
+			}
+
+			// The manager restarts on the same store after the setting is read as off.
+			hello := base.Hello(ctx)
+			hello.Assistant.AutoMemoryOff = true
+			base.SetHello(hello)
+			var ops []string
+			base.HandleCalls(func(_ context.Context, machine, method string, params any) (any, error) {
+				args := params.(map[string]any)
+				op, _ := args["op"].(string)
+				if machine != "server" || method != assistantwire.DeviceAssistantMemory || args["operation_id"] != run.ID {
+					t.Fatalf("unexpected recovery call %s %s %v", machine, method, args)
+				}
+				ops = append(ops, op)
+				switch op {
+				case "dream-apply":
+					if args["resume_only"] != true {
+						t.Fatal("recovery tried to start a preference write with auto memory off")
+					}
+					if tc.published {
+						return WriteResult{State: Applied}, nil
+					}
+					return WriteResult{State: Missing}, nil
+				case "dream-undo":
+					return WriteResult{State: Undone}, nil
+				default:
+					return nil, fmt.Errorf("unexpected recovery operation %s", op)
+				}
+			})
+			c := New(h)
+			c.RecoverDreamRunsNow(ctx)
+			if active, err := journal.Active(ctx); active != nil || err != nil {
+				t.Fatalf("recovered active=%+v, err=%v", active, err)
+			}
+			status, err := journal.Status(ctx, true, "", now)
+			if err != nil || len(status.History) != 1 || status.History[0].ID != run.ID {
+				t.Fatalf("recovery history = %+v, err=%v", status.History, err)
+			}
+			entry := status.History[0]
+			versions, err := prov.ListArtifactProvenanceHistory(ctx, dreamArtifactID("server", change.Cwd), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.published {
+				if entry.State != dreamFailed || entry.Reason != dreamInterrupted || len(versions) != 0 || !slices.Equal(ops, []string{"dream-apply"}) {
+					t.Fatalf("unsent intent history=%+v versions=%d ops=%v", entry, len(versions), ops)
+				}
+				return
+			}
+			if entry.State != dreamChanged || len(versions) != 1 || versions[0].ContentText != change.AfterRaw {
+				t.Fatalf("published receipt history=%+v versions=%+v", entry, versions)
+			}
+			if _, err := journal.RequestUndo(ctx, string(run.ID), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			c.RecoverDreamRunsNow(ctx)
+			status, err = journal.Status(ctx, true, "", time.Now())
+			if err != nil || len(status.History) != 1 || status.History[0].Change == nil ||
+				status.History[0].Change.Undo != assistantwire.MemoryDreamUndoUndone || !slices.Equal(ops, []string{"dream-apply", "dream-undo"}) {
+				t.Fatalf("undo history=%+v, calls=%v, err=%v", status.History, ops, err)
+			}
+		})
+	}
+}
 
 type idempotentDreamTarget struct {
 	mu        sync.Mutex

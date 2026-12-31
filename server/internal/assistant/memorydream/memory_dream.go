@@ -169,6 +169,10 @@ func recoveryResumeOnly(agedOut, mainDrift, cannotCommit, busy, leaderScope bool
 	return mainDrift && !leaderScope
 }
 
+func (c *Component) autoMemoryOff(ctx context.Context) bool {
+	return c.host.Hello(ctx).Assistant.AutoMemoryOff
+}
+
 func (c *Component) memoryDreamCanCommit(ctx context.Context, b Binding, machine string) bool {
 	current := c.host.Binding(ctx)
 	return ctx.Err() == nil && current.main == b.main && current.same(current.machine, machine) &&
@@ -202,7 +206,11 @@ func (c *Component) dreamTarget(ctx context.Context, b Binding) (string, string,
 
 func (c *Component) memoryDream(ctx context.Context) {
 	b, st := c.host.Binding(ctx), c.host.Store()
-	if st == nil || c.host.Hello(ctx).Assistant.Standby || !b.dreaming {
+	if st == nil {
+		return
+	}
+	assistant := c.host.Hello(ctx).Assistant
+	if assistant.Standby || !b.dreaming || assistant.AutoMemoryOff {
 		return
 	}
 	journal := At(st)
@@ -213,7 +221,7 @@ func (c *Component) memoryDream(ctx context.Context) {
 		}
 		return
 	}
-	preferencesWithEvidenceGate(st, dreamHost{c, b}).Run(ctx, machine, b.main, cwd, b.manager)
+	dreamHost{c, b}.preferences(st).Run(ctx, machine, b.main, cwd, b.manager)
 	// The leader source is opt-in via the component store key and only runs when the root attached the shared
 	// supervised directory. The switch is read here so no root Settings field is needed.
 	if leadersEnabled(ctx, st) && b.hasSupervision {
@@ -234,6 +242,9 @@ const maxLeaderDreamPasses = 2
 // seats never consume the cap, so two already-caught-up leaders cannot starve later seats. Space rows (Health and any
 // other space) and rows whose space/eligibility cannot be read are excluded fail closed, matching the main pass.
 func (c *Component) memoryDreamLeaders(ctx context.Context, b Binding, machine, cwd string, st Store) {
+	if c.autoMemoryOff(ctx) {
+		return
+	}
 	targets := leaderTargets(ctx, b.supervision, b)
 	// Resolve reachability through the Host's device lookup; cwd for the sink is the assistant cwd already used
 	// by the main pass, so leader candidates only need the machine/online facts here.
@@ -268,10 +279,10 @@ func (c *Component) memoryDreamLeaders(ctx context.Context, b Binding, machine, 
 		return c.leaderHasNewInput(ctx, dh, st, leader, now)
 	})
 	for _, leader := range passes {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.autoMemoryOff(ctx) {
 			return
 		}
-		p := preferencesWithEvidenceGate(st, dh).
+		p := dh.preferences(st).
 			WithProgressKey(LeaderProgressKey(leader.session)).
 			WithScope(progressScopeLeader)
 		p.Run(ctx, machine, leader.session, cwd, b.manager)
@@ -421,6 +432,12 @@ type dreamHost struct {
 
 var _ preferenceEvidenceHost = dreamHost{}
 
+func (h dreamHost) preferences(st Store) Preferences {
+	p := preferencesWithEvidenceGate(st, h)
+	p.autoMemoryOff = h.c.autoMemoryOff
+	return p
+}
+
 func (h dreamHost) Recent(ctx context.Context, machine, session string) (Page, error) {
 	var page Page
 	err := h.c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": session, "turns": 8, "lazy_images": true}, &page)
@@ -460,10 +477,13 @@ func generatePreferenceEvidence(ctx context.Context, model memoryDreamJSONModel,
 }
 
 func (h dreamHost) CanWrite(ctx context.Context, machine, session string) bool {
-	return h.c.memoryDreamCanCommit(ctx, h.b, machine) && !h.b.busy(ctx, machine, session)
+	return h.c.memoryDreamCanCommit(ctx, h.b, machine) && !h.b.busy(ctx, machine, session) && !h.c.autoMemoryOff(ctx)
 }
 
 func (h dreamHost) Apply(ctx context.Context, run Run, change Change, resumeOnly bool) (WriteState, error) {
+	if h.c.autoMemoryOff(ctx) {
+		return Missing, nil
+	}
 	return h.c.applyMemoryDream(ctx, run, change, resumeOnly)
 }
 
@@ -575,6 +595,8 @@ func (c *Component) memoryDreamOutcome(ctx context.Context, run Run) (memoryDrea
 	var applyErr error
 	blocked := false
 	lockErr := provenance.WithArtifactLock(pStore, dreamArtifactID(progress.Machine, change.Cwd), func() error {
+		// With automatic memory off, only the node can settle an operation that already started there.
+		resumeOnly := resumeOnly || c.autoMemoryOff(ctx)
 		if hasProv && !resumeOnly {
 			if berr := ensureDreamBaselineLocked(ctx, pStore, progress.Machine, progress.Session, change); berr != nil {
 				return berr
@@ -601,7 +623,7 @@ func (c *Component) memoryDreamOutcome(ctx context.Context, run Run) (memoryDrea
 				}
 			}
 		}
-		state, applyErr = c.applyMemoryDream(ctx, run, change, resumeOnly)
+		state, applyErr = c.applyMemoryDream(ctx, run, change, resumeOnly || c.autoMemoryOff(ctx))
 		if applyErr == nil && hasProv && state == Applied && hasAfterRaw {
 			provReq := dreamProvenanceRequest(run.ID, progress.Machine, progress.Session, change, afterRaw)
 			if rerr := recordDreamProvenanceDedupLocked(ctx, pStore, provReq, run.ID, afterRaw); rerr != nil {
