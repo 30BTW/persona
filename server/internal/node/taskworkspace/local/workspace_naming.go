@@ -55,20 +55,41 @@ func (n *Service) resolveHomeAlias(path string) string {
 	return workspacenaming.PhysicalHomePath(path, n.home, n.workspacePhysicalHome())
 }
 
-// ControlDir follows the configured state prefix only. A link in
-// place of the control directory is inspected solely to classify the refusal.
+// ControlDir follows the configured state prefix for general state and the
+// validated PERSONA_WORK_DIR override for large managed directories
+// (task-workspaces, repos), unless that whole tree was pinned to the state
+// directory at startup because a non-empty legacy directory already existed.
+// A link in place of the control directory is inspected solely to classify the refusal.
 func (n *Service) ControlDir(name string) (string, error) {
-	state, err := n.host.RealPath(filepath.Clean(n.dir))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", errors.New("workspace state path unavailable")
+	base, state, separate, err := n.resolveWorkRoot()
+	if err != nil {
+		return "", taskworkspace.Failure("base_scope_denied", "validation", "", "", "")
 	}
-	path := filepath.Join(state, name)
+	useWork := separate && isManagedWorkControl(name) && !n.usesLegacyControl(name, state)
+	if !useWork {
+		base = state
+	}
+	if useWork {
+		if err := managedworkspace.NoLinks(base); err != nil {
+			return "", taskworkspace.Failure("path_symlink", "validation", "", "", "")
+		}
+		if err := n.host.OffLimitsResolved(base); err != nil {
+			return "", taskworkspace.Failure("base_scope_denied", "validation", "", "", "")
+		}
+	} else {
+		realBase, err := n.host.RealPath(filepath.Clean(base))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", errors.New("workspace state path unavailable")
+		}
+		base = realBase
+	}
+	path := filepath.Join(base, name)
 	err = managedworkspace.NoLinks(path)
 	if errors.Is(err, managedworkspace.ErrSymlink) {
 		code := "path_symlink"
 		if target, err := os.Readlink(path); err == nil {
 			if !filepath.IsAbs(target) {
-				target = state + string(filepath.Separator) + target
+				target = base + string(filepath.Separator) + target
 			}
 			if !n.workspacePathInScope(target, state) {
 				code = "base_scope_denied"
@@ -79,9 +100,36 @@ func (n *Service) ControlDir(name string) (string, error) {
 	return path, err
 }
 
+func (n *Service) legacyControlDir(name string) (string, bool) {
+	_, state, separate, err := n.resolveWorkRoot()
+	if err != nil || !separate || !isManagedWorkControl(name) {
+		return "", false
+	}
+	realState, err := n.host.RealPath(filepath.Clean(state))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	path := filepath.Join(realState, name)
+	if managedworkspace.NoLinks(path) != nil {
+		return "", false
+	}
+	return path, true
+}
+
 func (n *Service) workspacePathInScope(path, state string) bool {
 	real, err := n.host.RealPath(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) || n.host.OffLimitsResolved(real) != nil || workspacenaming.InPrivateState(real, state) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if real == "" {
+		real = filepath.Clean(path)
+	}
+	if n.host.OffLimitsResolved(real) != nil || workspacenaming.InPrivateState(real, state) {
+		return false
+	}
+	if workRoot, _, separate, err := n.resolveWorkRoot(); err != nil {
+		return false
+	} else if separate && workspacenaming.InPrivateState(real, workRoot) {
 		return false
 	}
 	standard := filepath.Join(n.home, ".persona")

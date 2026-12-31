@@ -125,7 +125,7 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 		RelaxedPath: effectivePolicy.AllowLocalDownloadPaths && access.LocalNonInbox(),
 		Cwd:         cwd,
 		Home:        n.home,
-		StateDirs:   []string{n.dir, identity.DataDir(n.home)},
+		StateDirs:   n.workRoots.StateAndWorkDirs(n.home, n.dir),
 		SecretCheck: n.inboxSecretPathDeniedIn,
 	}
 	// Only bypass reads file-driven read loops and notes through path variables as what they are (#15860): every

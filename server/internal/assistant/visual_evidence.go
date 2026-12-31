@@ -696,8 +696,8 @@ func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss acce
 	// Never read uncontained arbitrary paths from the assistant host's filesystem or personal home
 	// directories. Remote agent artifacts require an absolute canonical path strictly inside a
 	// task-bound agent's working directory (TodoAgent.Cwd) and are fetched via node file.chunk RPC
-	// (which also enforces node/pathguard.go secret protections; note PERSONA_HOME/task-workspaces
-	// and repos are node-internal control directories kept off-limits by pathguard.go).
+	// (which also enforces node/pathguard.go secret protections; note task-workspaces and repos
+	// under PERSONA_HOME or PERSONA_WORK_DIR are node-internal control directories kept off-limits).
 	if !strings.HasPrefix(cleanPath, "/") {
 		return "", nil, "invalid_path", errors.New("remote image path must be an absolute path inside the task workspace")
 	}

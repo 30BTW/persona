@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 )
@@ -69,7 +70,8 @@ func (n *Node) offLimits(path string) error {
 	}
 	// The hub's, the node's and the managers' own folders: the credentials in them and the keys beside them (secret.key,
 	// handles.key, hub.key, the APNs .p8), wherever PERSONA_HOME puts the folder.
-	if slices.ContainsFunc(n.inDataDirs(p), dataSecret) {
+	workRels, workFailed := n.workRoots.InWorkDirs(p, n.home, n.dir)
+	if workFailed || slices.ContainsFunc(n.inDataDirs(p), dataSecret) || slices.ContainsFunc(workRels, machineops.WorkSecret) {
 		return localpath.ErrOffLimits
 	}
 	// Agent credentials in every Claude Code config directory and Codex home the node knows (agentsecrets.go).

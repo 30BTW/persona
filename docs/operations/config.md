@@ -16,7 +16,7 @@ Keep the build and deploy config outside the repository so a [clean release work
 
 ## Naming and configuration
 
-Use Persona names for new installs. The canonical binary is `personad`, the connector is `persona-link`, runtime state defaults to `~/.persona`, and build/deploy configuration defaults to `~/.config/persona/config.json`. Use `PERSONA_HOME` and `PERSONA_CONFIG` for explicit overrides. Existing installs can keep the service names, state roots and configuration supported by the [rolling-upgrade compatibility matrix](../protocol/rolling-upgrade-compatibility.md).
+Use Persona names for new installs. The canonical binary is `personad`, the connector is `persona-link`, runtime state defaults to `~/.persona`, and build/deploy configuration defaults to `~/.config/persona/config.json`. Use `PERSONA_HOME` and `PERSONA_CONFIG` for explicit overrides. On multi-drive hosts, a node can also set `PERSONA_WORK_DIR` (see [Optional node work root](#optional-node-work-root-persona_work_dir)). Existing installs can keep the service names, state roots and configuration supported by the [rolling-upgrade compatibility matrix](../protocol/rolling-upgrade-compatibility.md).
 
 The [in-place upgrade checklist](upgrade.md#in-place-upgrade-for-existing-installs) records the supported
 compatibility path and the checks to prepare for an existing install. It does not authorize a production
@@ -841,6 +841,31 @@ Boundaries of this version:
 - The target must be a Codex session in the configured model; other runtimes are not supported as targets yet.
 
 <a id="ddnspublicddns"></a>
+
+## Optional node work root (`PERSONA_WORK_DIR`)
+
+Set `PERSONA_WORK_DIR` in a node's startup environment to relocate only its large, rebuildable managed work
+directories—`scratch/`, `task-workspaces/` (including `stores/`), and `repos/`—to a separate real directory
+(for example, on a secondary data drive on multi-drive hosts). Credentials, configuration, sockets, and
+lightweight state stay under `~/.persona/` (or `PERSONA_HOME`).
+
+- **Default:** When `PERSONA_WORK_DIR` is unset, every path resolves identically to the node state root with no
+  migration required.
+- **Validation (fail-closed):** Only a real absolute path is accepted (no empty or whitespace-only values,
+  relative paths, `..` traversal, extended/device prefixes, filesystem/drive/share roots, home directory itself,
+  OS system directories, or symlinks / Windows NTFS directory junctions anywhere along the path). Values equal to,
+  inside, or enclosing the Persona state directory (`~/.persona`, legacy state dir, or `PERSONA_HOME`), as well as
+  off-limits secret locations, are rejected.
+- **Security guards:** `task-workspaces/` and `repos/` under `PERSONA_WORK_DIR` remain off-limits to remote file
+  reads (`pathguard`). Phone write guards allow uploads inside `<PERSONA_WORK_DIR>/scratch/` while keeping the
+  work root itself, `task-workspaces/`, `repos/`, credentials, `manager.json*`, and subtree moves/deletes of the
+  work root or `scratch/` root refused. Read-only dispatch and OS-sandbox checks honor the configured root and fail
+  closed on invalid settings.
+- **Existing task compatibility:** Existing non-empty `task-workspaces/` or `repos/` directories under the state
+  root continue to be used in place so locks and receipts stay consistent; to move them to `PERSONA_WORK_DIR`,
+  stop the node first and move the directory manually. Existing `scratch/` workspaces under `~/.persona/scratch/`
+  remain recognized per task for continuation. `GuardBackendDeletion` continues to inspect both the new and legacy
+  `task-workspaces/` locations.
 
 ## A dedicated assistant node on an existing computer
 

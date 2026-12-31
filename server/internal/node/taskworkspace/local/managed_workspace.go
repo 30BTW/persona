@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -91,9 +92,9 @@ func (s *Service) PrepareScratch(ctx context.Context, paths ManagedPathHost, req
 	if !nodeproto.ValidScratchID(todoID) {
 		return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("invalid_scratch_id", "scratch workspace todo_id must be 1-96 ASCII letters, digits, hyphens, or underscores starting with a letter or digit", refusalData{})
 	}
-	baseDir := strings.TrimSpace(s.dir)
-	if baseDir == "" {
-		baseDir = identity.DataDir(s.home)
+	workRoot, baseDir, separate, err := s.resolveWorkRoot()
+	if err != nil {
+		return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("scratch_path_unsafe", fmt.Sprintf("managed scratch work root is unsafe: %v", err), refusalData{})
 	}
 	if baseDir == "" || !filepath.IsAbs(baseDir) {
 		return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("scratch_unavailable", "node data directory is unavailable for managed scratch workspaces", refusalData{})
@@ -103,6 +104,23 @@ func (s *Service) PrepareScratch(ctx context.Context, paths ManagedPathHost, req
 		return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("scratch_path_unsafe", fmt.Sprintf("managed scratch base directory is unsafe: %v", err), refusalData{})
 	}
 	scratchRoot := filepath.Join(state, ScratchDirName)
+	displayRoot := state
+	if separate {
+		if err := CheckManagedContainer(workRoot, "managed work root", "scratch_path_unsafe"); err != nil {
+			return nodeproto.ScratchWorkspaceResult{}, err
+		}
+		if err := paths.OffLimitsResolved(workRoot); err != nil {
+			return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("scratch_path_unsafe", err.Error(), refusalData{})
+		}
+		// Keep legacy scratch workspaces under <state>/scratch/<todo_id> usable for continuation/read compatibility.
+		legacyRoot := filepath.Join(state, ScratchDirName)
+		if legacyScratchExists(legacyRoot, todoID) {
+			scratchRoot = legacyRoot
+		} else {
+			scratchRoot = filepath.Join(workRoot, ScratchDirName)
+			displayRoot = workRoot
+		}
+	}
 	metaDir := filepath.Join(scratchRoot, ScratchMetaDirName)
 	target := filepath.Join(scratchRoot, todoID)
 	receiptPath := filepath.Join(metaDir, todoID+".json")
@@ -119,6 +137,9 @@ func (s *Service) PrepareScratch(ctx context.Context, paths ManagedPathHost, req
 	if err := CheckManagedContainer(metaDir, "managed scratch metadata directory", "scratch_path_unsafe"); err != nil {
 		return nodeproto.ScratchWorkspaceResult{}, err
 	}
+	if err := managedworkspace.NoLinks(target); err != nil {
+		return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("scratch_path_unsafe", "managed scratch directory contains a symbolic link or invalid path", refusalData{})
+	}
 	if !paths.SessionScopeAllows(target) {
 		return nodeproto.ScratchWorkspaceResult{}, worktreeRefusal("scratch_out_of_scope", "scratch workspace is outside this node's scope", refusalData{})
 	}
@@ -129,7 +150,7 @@ func (s *Service) PrepareScratch(ctx context.Context, paths ManagedPathHost, req
 		return nodeproto.ScratchWorkspaceResult{}, err
 	}
 
-	visible := visibleScratchPath(paths, state, scratchRoot, target)
+	visible := visibleScratchPath(paths, displayRoot, scratchRoot, target)
 	st, statErr := os.Lstat(target)
 	switch {
 	case statErr == nil:
@@ -169,7 +190,7 @@ func (s *Service) PrepareScratch(ctx context.Context, paths ManagedPathHost, req
 		if err := writeScratchReceipt(receiptPath, todoID, target, fileID); err != nil {
 			return nodeproto.ScratchWorkspaceResult{}, fmt.Errorf("record scratch workspace ownership: %w", err)
 		}
-		return nodeproto.ScratchWorkspaceResult{Path: visibleScratchPath(paths, state, scratchRoot, target), Created: false, Reused: true}, nil
+		return nodeproto.ScratchWorkspaceResult{Path: visibleScratchPath(paths, displayRoot, scratchRoot, target), Created: false, Reused: true}, nil
 
 	case errors.Is(statErr, os.ErrNotExist):
 		if req.DryRun {
@@ -197,7 +218,7 @@ func (s *Service) PrepareScratch(ctx context.Context, paths ManagedPathHost, req
 		if err := writeScratchReceipt(receiptPath, todoID, target, fileID); err != nil {
 			return nodeproto.ScratchWorkspaceResult{}, fmt.Errorf("record scratch workspace ownership: %w", err)
 		}
-		return nodeproto.ScratchWorkspaceResult{Path: visibleScratchPath(paths, state, scratchRoot, target), Created: true, Reused: false}, nil
+		return nodeproto.ScratchWorkspaceResult{Path: visibleScratchPath(paths, displayRoot, scratchRoot, target), Created: true, Reused: false}, nil
 
 	default:
 		return nodeproto.ScratchWorkspaceResult{}, fmt.Errorf("inspect scratch workspace path: %w", statErr)
@@ -537,7 +558,21 @@ func FirstPathSegment(rel string) string {
 	return strings.Split(filepath.ToSlash(rel), "/")[0]
 }
 
-// NoLinksBelow verifies every relative component under base is not a symlink, without rejecting OS ancestors above base.
+func legacyScratchExists(legacyRoot, todoID string) bool {
+	if _, err := os.Lstat(filepath.Join(legacyRoot, todoID)); err == nil {
+		return true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if _, err := os.Lstat(filepath.Join(legacyRoot, ScratchMetaDirName, todoID+".json")); err == nil {
+		return true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return false
+}
+
+// NoLinksBelow verifies every relative component under base is not a symlink or NTFS junction, without rejecting OS ancestors above base.
 func NoLinksBelow(base, rel string) error {
 	cur := base
 	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
@@ -552,7 +587,11 @@ func NoLinksBelow(base, rel string) error {
 		if err != nil {
 			return err
 		}
-		if st.Mode()&os.ModeSymlink != 0 {
+		_, isLink, err := localpath.ReadPathLink(cur, st, false)
+		if err != nil {
+			return err
+		}
+		if isLink {
 			return managedworkspace.ErrSymlink
 		}
 	}

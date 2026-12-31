@@ -22,6 +22,20 @@ func (n *Service) GuardBackendDeletion(path string) error {
 	if err != nil {
 		return err
 	}
+	controls := []string{control}
+	if legacy, ok := n.legacyControlDir("task-workspaces"); ok && legacy != control {
+		controls = append(controls, legacy)
+	}
+	target := realPath(path)
+	for _, root := range controls {
+		if err := guardBackendDeletionIn(root, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func guardBackendDeletionIn(control, target string) error {
 	entries, err := os.ReadDir(control)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -29,7 +43,6 @@ func (n *Service) GuardBackendDeletion(path string) error {
 	if err != nil {
 		return err
 	}
-	target := realPath(path)
 	stores := filepath.Join(control, managedworkspace.StoreDirectory)
 	if localpath.IsInsideOrEqual(target, stores) || localpath.IsInsideOrEqual(stores, target) {
 		if _, err := os.Lstat(stores); !errors.Is(err, os.ErrNotExist) {

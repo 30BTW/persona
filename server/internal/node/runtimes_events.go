@@ -539,12 +539,12 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 
 func (n *Node) runtimeBoundaryDecision(ctx context.Context, ix proto.Interaction, sid, cwd, stCwd string) (proto.Resolution, bool) {
 	return runtimeextras.BoundaryDecision(ctx, n.sessionBoundaryConstraints(sid), n.home, stCwd, cwd, ix,
-		n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd }), n.dir, identity.DataDir(n.home))
+		n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd }), n.workRoots.StateAndWorkDirs(n.home, n.dir)...)
 }
 
 func (n *Node) runtimeDispatchReadonlyDecision(ctx context.Context, ix proto.Interaction, sid, cwd, stCwd string, osSandboxed bool) (proto.Resolution, error) {
 	return runtimeextras.DispatchReadonlyDecision(ctx, ix, cwd,
-		[]string{n.dir, identity.DataDir(n.home)}, osSandboxed,
+		n.workRoots.StateAndWorkDirs(n.home, n.dir), osSandboxed,
 		n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd }))
 }
 
