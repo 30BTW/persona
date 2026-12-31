@@ -34,6 +34,7 @@ type instructionsFleet struct {
 	offline  map[string]bool
 	prepare  func(ctx context.Context, machine string) error // before a node answers (nil: it takes everything)
 	wrote    []string
+	onChange func() // the hub's fleet.devices_changed after an offline/online change
 }
 
 func (f *instructionsFleet) Hello(context.Context) (assistant.Hello, error) {
@@ -110,8 +111,11 @@ func (f *fleetDevices) SessionsWhere(id string, keep func(*proto.Session) bool) 
 
 func (f *instructionsFleet) set(change func()) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	change()
+	f.mu.Unlock()
+	if f.onChange != nil {
+		f.onChange()
+	}
 }
 
 // want fails unless exactly these computers were written since the last call.
@@ -149,6 +153,7 @@ func runInstructionsFleet(t *testing.T, f *instructionsFleet) (aboutMe func(text
 		t.Fatal(err)
 	}
 	s := assistant.New(assistant.Options{Hub: f, Devices: &fleetDevices{instructionsFleet: f}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	f.onChange = func() { s.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil) }
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); s.Run(ctx) }()

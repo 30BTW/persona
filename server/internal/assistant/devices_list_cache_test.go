@@ -44,6 +44,7 @@ func (h *devicesCacheHub) deviceCall(ctx context.Context, p DeviceCall) (json.Ra
 func newDevicesCacheService(t *testing.T) (*Service, *devicesCacheHub, *fakeHub) {
 	t.Helper()
 	h := &devicesCacheHub{Hub: newFakeHub()}
+	h.Hub.(*fakeHub).hello.CacheInvalidationEvents = true
 	s := New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall}, Logf: testLogf(t)})
 	freezeDeviceListCache(s)
 	return s, h, h.Hub.(*fakeHub)

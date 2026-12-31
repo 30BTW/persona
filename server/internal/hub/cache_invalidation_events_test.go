@@ -71,14 +71,10 @@ func TestCacheInvalidationEventsOnHubMutations(t *testing.T) {
 		}
 	}
 
-	// 1. Phone tool registration invalidates phonetools cache.
+	// 1. Phone tool registration invalidates phonetools cache. The store accepts only a live credential.
+	requireNoError(t, h.store.CreateDeviceToken(ctx, db.DeviceToken{ID: "cred-1", Name: "Phone", Kind: "phone", Role: "full"}, "test-hash-cred-1"))
 	drain(phoneEvents)
-	h.writePhoneTools(db.PhoneToolRegistration{
-		DeviceID:     "phone-1",
-		CredentialID: "cred-1",
-		Platform:     "ios",
-		Tools:        []proto.Tool{{Name: "phone_notify"}},
-	})
+	h.writePhoneTools(db.PhoneToolRegistration{DeviceID: "phone-1", CredentialID: "cred-1", Platform: "ios", Tools: []proto.Tool{{Name: "phone_notify"}}})
 	await(phoneEvents, "fleet.phone_tools_changed after writePhoneTools")
 
 	// 2. Machine list broadcast invalidates devicelist cache.
@@ -98,6 +94,7 @@ func TestCacheInvalidationEventsOnHubMutations(t *testing.T) {
 	// 4. Client app update invalidates both devicelist (apps) and phonetools (iPad/OS hints).
 	drain(phoneEvents)
 	drain(deviceEvents)
+	requireThat(t, h.prepareClientApps(ctx), "prepare client apps")
 	h.writeClientAppsLoaded(ctx, []clientAppUpdate{{
 		cred: "cred-1",
 		change: func(prev assistantwire.ClientApp, _ bool) assistantwire.ClientApp {
@@ -124,8 +121,7 @@ func TestCacheInvalidationEventsOnHubMutations(t *testing.T) {
 	h.managersChanged()
 	await(phoneEvents, "fleet.phone_tools_changed after managersChanged")
 
-	// 7. Re-registering an active phone as runtime-CLI-only clears live phone presence
-	// and must invalidate devicelist so phone_online does not stay stale.
+	// 7. Runtime-CLI-only demotion clears live phone presence and invalidates devicelist.
 	drain(deviceEvents)
 	demoted := &client{role: roleFull, device: "cred-demote", done: make(chan struct{})}
 	h.mu.Lock()

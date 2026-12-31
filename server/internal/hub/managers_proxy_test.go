@@ -88,8 +88,7 @@ func TestManagerProxyInstallJoinAndBus(t *testing.T) {
 	defer ws.CloseNow()
 	hello := `{"id":"s1","method":"manager.hello","params":{"id":"` + id + `"}}`
 	requireNoError(t, ws.Write(ctx, websocket.MessageText, []byte(hello)))
-	_, reply, err := ws.Read(ctx)
-	requireNoError(t, err)
+	reply := readManagerHelloAnswer(t, ctx, ws)
 	requireThat(t, strings.Contains(string(reply), `"result"`), "manager hello failed: %s", reply)
 }
 

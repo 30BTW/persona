@@ -225,22 +225,15 @@ func TestBusHello(t *testing.T) {
 		Managers:           []busManagerBrief{{ID: "assistant", Name: "助手", Role: bus.RoleManager, Online: true}, {ID: "desk", Name: "工作", Role: bus.RoleManager}},
 		ManagerStatusHello: assistantwire.ManagerStatusHello{LiveManagerStatus: true}, BusEpochHello: assistantwire.BusEpochHello{BusEpoch: 1},
 		Hello: assistantwire.Hello{UIPlacementsOwner: h.publicUIPlacementOwner(), DoneDelayMS: h.cfg.Notify.doneDelay().Milliseconds(), Locale: "zh-Hans", // the user's language
-			Mutes: &assistantwire.Mutes{Spaces: []string{}, Sessions: []string{}}, // the hub's mutes (none)
-			Pins:  &assistantwire.Pins{Spaces: []string{}, Sessions: []string{}},  // the hub's pins (none)
-			// the hub's session deletion notes of this manager's machines (none): an empty set, not nil, which is an older hub's (#21216)
-			DeletedSessions: &assistantwire.DeletedSessions{Sessions: []assistantwire.DeletedSession{}},
+			Mutes: &assistantwire.Mutes{Spaces: []string{}, Sessions: []string{}}, Pins: &assistantwire.Pins{Spaces: []string{}, Sessions: []string{}},
+			DeletedSessions: &assistantwire.DeletedSessions{Sessions: []assistantwire.DeletedSession{}}, // empty, not nil (#21216)
 			// the finished push's timings: the manager's to apply (fleet_push.go there)
-			Notify:      assistantwire.NotifyTimings{DoneDelayMS: 60000, LongTurnMS: 60000, BackgroundHoldMS: 7200000},
-			PersonaView: true, HTMLViews: true, // the cards, always on, for a manager from before #5509
-			SecretHandoffGate: true, // this hub checks who approves a hand-off card (secret_handoff.go)
-			ArchivedApart:     true, // it takes a machine's archived rows apart from its list (fleet.archived, #6836)
-			SessionsPatch:     true, IncompleteSessions: true,
-			ApprovalMirrors:     true, // display-only approval copies are capability-negotiated per client
-			ContextViewPush:     true, // input notifications with visual evidence open the question for an answer (#24465)
-			QuestionBodyPush:    true,
-			TodoAnswerDelivery:  true, // a recorded answer is pending until its delivery settles (#25416)
+			Notify: assistantwire.NotifyTimings{DoneDelayMS: 60000, LongTurnMS: 60000, BackgroundHoldMS: 7200000}, PersonaView: true, HTMLViews: true,
+			SecretHandoffGate: true, ArchivedApart: true, // hand-off approval; archived rows apart (#6836)
+			SessionsPatch: true, IncompleteSessions: true, ApprovalMirrors: true, ContextViewPush: true, // display-only copies; visual questions (#24465)
+			QuestionBodyPush: true, TodoAnswerDelivery: true, // a recorded answer is pending until its delivery settles (#25416)
 			ModelOverrideWrites: true, ModelSwitchAll: true, UnverifiedP0Held: true, LookBundles: true, TodosTold: true,
-			NotifyOccurrences: true,
+			NotifyOccurrences: true, SlimSnapshot: true, ArchivedPatch: true, CacheInvalidationEvents: true,
 		}}
 	// Push grading is on unless the owner switched it off (#22529): the hello carries the switch and effective rules.
 	want.Hello.QuietPush, want.Hello.PushGradingCards, want.Hello.PushGrading = h.pushGradingForHello(t.Context(), assistantwire.AssistantID)
@@ -458,6 +451,18 @@ func TestBusHelloTimeout(t *testing.T) {
 	})
 }
 
+// readManagerHelloAnswer skips event frames until the raw client's manager.hello reply (id s1).
+func readManagerHelloAnswer(t *testing.T, ctx context.Context, ws *websocket.Conn) []byte {
+	t.Helper()
+	for {
+		_, msg, err := ws.Read(ctx)
+		requireNoError(t, err)
+		if strings.Contains(string(msg), `"id":"s1"`) && strings.Contains(string(msg), `"result"`) {
+			return msg
+		}
+	}
+}
+
 // The hub pings: a service that answers stays connected, one that stops answering is dropped.
 func TestBusPing(t *testing.T) {
 	h, srv, _ := newBusHub(t)
@@ -477,8 +482,8 @@ func TestBusPing(t *testing.T) {
 	requireNoError(t, err)
 	defer ws.CloseNow()
 	requireNoError(t, ws.Write(ctx, websocket.MessageText, []byte(`{"id":"s1","method":"manager.hello","params":{"id":"deaf"}}`)))
-	if _, msg, err := ws.Read(ctx); err != nil || !strings.Contains(string(msg), `"result"`) {
-		t.Fatalf("hello answer %s %v", msg, err)
+	if msg := readManagerHelloAnswer(t, ctx, ws); !strings.Contains(string(msg), `"result"`) {
+		t.Fatalf("hello answer %s", msg)
 	}
 	eventually(t, 5*time.Second, "the deaf service dropped", func() bool {
 		return h.busConnOf("deaf") == nil

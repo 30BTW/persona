@@ -223,9 +223,7 @@ func TestScheduledPromptDeliveryThroughNode(t *testing.T) {
 
 func TestScheduledPromptFirstUseOfDefaultDirectory(t *testing.T) {
 	f := cliTestBash(t)
-	// The preview checks "claude" against the launchers the node lists, which the package caches for a minute. A test
-	// before this one in the same process may have listed another shell's (TestOrcaResumesAnOfflineSession lists the
-	// machine's own, which has no plain claude): list this fixture's shell instead.
+	// The preview checks "claude" against the node's cached launchers; an earlier test may have listed another shell's.
 	emptyLauncherCache(t)
 	f.n.machineID = "remote-fixture"
 	hub := &schedulePromptHub{node: f.n}
@@ -268,10 +266,12 @@ func TestScheduledPromptFirstUseOfDefaultDirectory(t *testing.T) {
 
 	assertMissing(cwd)
 	hub.offline = true
+	service.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
 	if rec := preview(""); rec.Code == http.StatusOK {
 		t.Fatalf("offline preview accepted: %s", rec.Body)
 	}
 	hub.offline = false
+	service.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
 	assertMissing(cwd)
 
 	custom := t.TempDir()

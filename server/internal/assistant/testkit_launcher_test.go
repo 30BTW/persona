@@ -199,6 +199,7 @@ func countLauncherListRPCs(f *fakeHub, machine string) int {
 func freezeDeviceListCache(s *Service) {
 	now := time.Now()
 	s.devicesList = devicelist.New[devicesListReply](func() time.Time { return now })
+	s.devicesList.SetEventDriven(s.hello(context.Background()).CacheInvalidationEvents)
 }
 
 func launcherListTestClock(s *Service) func(time.Duration) {
@@ -282,8 +283,7 @@ type fakeLauncherSecrets struct {
 	values   map[string]string
 	resolved []string // reference|launcher|machine
 	forgot   []string
-	// keeps: keep values as extmgr does (off: every use asks the provider). kept is what is kept, by
-	// reference|launcher|machine; away: references whose provider cannot be asked now (not signed in).
+	// keeps: keep values as extmgr does (off: every use asks the provider). kept is what is kept, by reference|launcher|machine; away: references whose provider cannot be asked now (not signed in).
 	keeps bool
 	kept  map[string]string
 	away  map[string]bool

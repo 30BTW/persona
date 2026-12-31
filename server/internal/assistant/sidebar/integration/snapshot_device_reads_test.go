@@ -21,9 +21,10 @@ type publishRound struct{}
 // snapshotHub keeps the rows of the last snapshot, and counts the device lists asked of the hub to make it.
 type snapshotHub struct {
 	*hub
-	listErr error
-	reads   int
-	rows    map[string]assistant.SessionView
+	listErr    error
+	reads      int
+	rows       map[string]assistant.SessionView
+	invalidate func() // emits fleet.devices_changed after a test changes devices/listErr
 }
 
 func (h *snapshotHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
@@ -72,6 +73,7 @@ func publishEndedDirections(t *testing.T, h *snapshotHub, titles, origins string
 	}}
 	svc := assistant.New(assistant.Options{ID: "assistant", Hub: h, Devices: d,
 		Store: func() assistant.Store { return store }, Modules: []modapi.Module{}, Logf: t.Logf})
+	h.invalidate = func() { svc.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil) }
 	return func() (map[string]assistant.SessionView, int) {
 		t.Helper()
 		h.mu.Lock()
@@ -130,6 +132,7 @@ func TestSnapshotPlacesAMissingRowOnTheDevicesOfItsOwnRound(t *testing.T) {
 		h.mu.Lock()
 		h.devices, h.listErr = step.devices, step.err
 		h.mu.Unlock()
+		h.invalidate()
 		rows, reads := publish()
 		if rows["unnamed"].MachineID != step.machine || reads != 1 {
 			t.Fatalf("%s: on %q after %d device lists, want %q after 1", step.name, rows["unnamed"].MachineID, reads, step.machine)
