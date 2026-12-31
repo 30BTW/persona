@@ -2,6 +2,7 @@ package artifactrules
 
 import (
 	"net/url"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -17,4 +18,10 @@ func ParseStateScope(q url.Values, allowAll bool) (string, bool) {
 		return "", true
 	}
 	return "", false
+}
+
+// PrivateNetworkPublishingConflict reports whether artifact publishing configs
+// would publish pages publicly in private-network-only mode.
+func PrivateNetworkPublishingConflict(origin string, aliases []string) bool {
+	return strings.TrimSpace(origin) != "" || len(aliases) > 0
 }

@@ -19,8 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +26,8 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -41,7 +41,7 @@ func TestArtifactsEndToEndServingIsolationHKDFAndHumanOnly(t *testing.T) {
 	h.cfg.dir = t.TempDir()
 	h.cfg.Token = "fixture-master-token"
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
 	}
 	h.public.mu.Lock()
@@ -332,7 +332,7 @@ func TestArtifactsHumanOnlyRefusalsAllSixActionsAndBus(t *testing.T) {
 	h.cfg.dir = t.TempDir()
 	h.cfg.Token = "fixture-master-token"
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
@@ -407,18 +407,18 @@ func TestArtifactsHumanOnlyRefusalsAllSixActionsAndBus(t *testing.T) {
 	sum := sha256.Sum256(htmlBytes)
 	shaHex := hex.EncodeToString(sum[:])
 	mgrConn := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID, Role: bus.RoleManager}}
-	if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+	if _, err := h.artifactOwner().BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 		SHA256: shaHex, TotalBytes: int64(len(htmlBytes)), Offset: 0, Data: htmlBytes, Done: true,
 	}); err != nil {
 		t.Fatalf("busArtifactsBlobPut: %v", err)
 	}
-	sub, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	sub, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		MachineID:            "mac-1",
 		ConversationID:       "conv-human-only",
 		Interactive:          true,
 		AllowAutoUpdateOptIn: true,
 		Title:                "Test Site",
-		NetworkLevel:         artifactNetStandard,
+		NetworkLevel:         artifactrules.CSPStandard,
 		Files: []assistantwire.ArtifactFileEntry{
 			{Path: "index.html", SHA256: shaHex, SizeBytes: int64(len(htmlBytes)), ContentType: "text/html; charset=utf-8"},
 		},
@@ -458,10 +458,10 @@ func TestArtifactsHumanOnlyRefusalsAllSixActionsAndBus(t *testing.T) {
 	htmlV2 := []byte("<!doctype html><html><body>v2</body></html>")
 	sum2 := sha256.Sum256(htmlV2)
 	sha2 := hex.EncodeToString(sum2[:])
-	_, _ = h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+	_, _ = h.artifactOwner().BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 		SHA256: sha2, TotalBytes: int64(len(htmlV2)), Offset: 0, Data: htmlV2, Done: true,
 	})
-	au, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	au, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		MachineID:        "mac-1",
 		ConversationID:   "conv-human-only",
 		Interactive:      true,
@@ -507,11 +507,11 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 	h.cfg.dir = t.TempDir()
 	h.cfg.Token = "fixture-master-token"
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	issuer := h.hubID()
+	issuer := h.HubID()
 
 	// Set up registered hub with Owner A and Owner B.
 	subA, err := store.CreateOwnerSubject(ctx, issuer, "Owner A", "admin-1", "test")
@@ -550,7 +550,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 		b := []byte(content)
 		s := sha256.Sum256(b)
 		hHex := hex.EncodeToString(s[:])
-		if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+		if _, err := h.artifactOwner().BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 			SHA256: hHex, TotalBytes: int64(len(b)), Offset: 0, Data: b, Done: true,
 		}); err != nil {
 			t.Fatalf("blobPut: %v", err)
@@ -560,7 +560,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 
 	// Submit draft via bus and bind an iPhone-compatible IxQuestion interaction card.
 	f1 := uploadHTML("<!doctype html><html><body>Hello Phone</body></html>")
-	sub, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	sub, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		MachineID:            "mac-1",
 		ConversationID:       "conv-a",
 		Interactive:          true,
@@ -576,7 +576,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 	const optPub = "Publish"
 	const optAuto = "Publish and auto-update later edits from this conversation"
 	const optNo = "Don't publish"
-	if _, err := h.busArtifactsDraftBindCard(ctx, mgrConn, assistantwire.ArtifactDraftBindCardParams{
+	if _, err := h.artifactOwner().BusArtifactsDraftBindCard(ctx, mgrConn, assistantwire.ArtifactDraftBindCardParams{
 		DraftID:          sub.DraftID,
 		ExpectedRevision: sub.Revision,
 		InteractionID:    ixID,
@@ -661,7 +661,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 			name: "network_widening",
 			params: assistantwire.ArtifactDraftSubmitParams{
 				MachineID: "mac-1", ConversationID: "conv-a", Interactive: true,
-				TargetArtifactID: assistantwire.ArtifactID(resolvedOut.ArtifactID), Title: "Phone Confirm Test", NetworkLevel: artifactNetOpen, Files: []assistantwire.ArtifactFileEntry{f2},
+				TargetArtifactID: assistantwire.ArtifactID(resolvedOut.ArtifactID), Title: "Phone Confirm Test", NetworkLevel: artifactrules.CSPOpen, Files: []assistantwire.ArtifactFileEntry{f2},
 			},
 			wantReason: "network_escalated",
 		},
@@ -682,7 +682,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 			wantReason: "secret_warning",
 		},
 	} {
-		out, err := h.busArtifactsDraftSubmit(ctx, mgrConn, tc.params)
+		out, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, tc.params)
 		if err != nil {
 			t.Fatalf("%s: unexpected err=%v", tc.name, err)
 		}
@@ -700,7 +700,7 @@ func TestArtifactsAdminTokenlessPauseForceOfflineAndLogMasking(t *testing.T) {
 	ctx := t.Context()
 	h.cfg.dir = t.TempDir()
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
@@ -787,8 +787,8 @@ func TestArtifactsAdminTokenlessPauseForceOfflineAndLogMasking(t *testing.T) {
 	for _, p := range []string{
 		"/s/" + rawTok + "/index.html",
 		"/p/" + rawTok + "/",
-		publicArtifactSitePrefix + rawTok + "/index.html",
-		publicArtifactPreviewPrefix + rawTok + "/",
+		artifactrules.PublicSitePrefix + rawTok + "/index.html",
+		artifactrules.PublicPreviewPrefix + rawTok + "/",
 	} {
 		if strings.Contains(loggedPath(p), rawTok) || strings.Contains(routeOf(httptest.NewRequest("GET", p, nil)), rawTok) {
 			t.Fatalf("path %q leaked capability token in logs/routeOf", p)
@@ -799,7 +799,7 @@ func TestArtifactsAdminTokenlessPauseForceOfflineAndLogMasking(t *testing.T) {
 	}
 
 	// Trailing-slash 307 redirect happens before DB lookup for unknown well-formed tokens (no existence oracle).
-	unknownTok, _, _ := newArtifactToken()
+	unknownTok, _, _ := artifactapp.NewToken()
 	redirReq := httptest.NewRequest(http.MethodGet, "https://pages.example.com/s/"+unknownTok, nil)
 	redirReq.Host = "pages.example.com"
 	rw := httptest.NewRecorder()
@@ -889,8 +889,11 @@ func TestArtifactsQuotasAndZipBomb(t *testing.T) {
 	_, _ = f.Write(bytes.Repeat([]byte("A"), 256<<10))
 	_ = zw.Close()
 
-	tight := ArtifactsLimitsConfig{MaxSiteBytes: 64 << 10, MaxFileBytes: 64 << 10, MaxFilesPerSite: 10}
-	if _, err := artifactrules.ExtractZip(zb.Bytes(), artifactBundleLimits(tight)); err == nil {
+	tight := artifactowner.ArtifactsLimitsConfig{MaxSiteBytes: 64 << 10, MaxFileBytes: 64 << 10, MaxFilesPerSite: 10}
+	if _, err := artifactrules.ExtractZip(zb.Bytes(), func() artifactrules.Limits {
+		e := artifactapp.EffectiveLimits(tight)
+		return artifactrules.NewLimits(e.MaxSiteBytes, e.MaxFileBytes, e.MaxFilesPerSite)
+	}()); err == nil {
 		t.Fatalf("expected zip bomb / oversized entry error, got nil")
 	}
 
@@ -903,9 +906,9 @@ func TestArtifactsQuotasAndZipBomb(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ArtifactBlobStorageStats: %v", err)
 	}
-	h.cfg.Artifacts = &ArtifactsConfig{
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
-		Limits: ArtifactsLimitsConfig{
+		Limits: artifactowner.ArtifactsLimitsConfig{
 			MaxActivePerOwner: 1,
 			MaxTotalHubBytes:  existingBytes + 100,
 		},
@@ -978,7 +981,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	ctx := t.Context()
 	center.cfg.dir = t.TempDir()
 	center.cfg.PublicURL = "https://app.example.com"
-	center.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	center.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	center.public.mu.Lock()
 	center.public.id = "center-hub"
 	center.public.mu.Unlock()
@@ -1031,7 +1034,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 		cfg: &Config{
 			dir:       t.TempDir(),
 			PublicURL: "https://app.example.com",
-			Artifacts: &ArtifactsConfig{PublicOrigin: "https://pages.example.com"},
+			Artifacts: &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"},
 		},
 		logger: log.New(io.Discard, "", 0),
 		store:  newMeshStore(),
@@ -1083,7 +1086,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	adminReq := httptest.NewRequest(http.MethodGet, "https://app.example.com/api/v1/admin/artifacts", nil)
 	adminReq.Host = "app.example.com"
 	aw := httptest.NewRecorder()
-	member.adminListArtifacts(aw, adminReq)
+	member.artifactOwner().AdminListArtifacts(aw, adminReq)
 	if aw.Code != http.StatusConflict || !strings.Contains(aw.Body.String(), "member_hub") {
 		t.Fatalf("member admin artifacts = %d body=%s, want 409 member_hub", aw.Code, aw.Body.String())
 	}
@@ -1091,7 +1094,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 		strings.NewReader(`{"expected_revision":2,"reason":"cleanup"}`))
 	adminDelReq.Host = "app.example.com"
 	adw := httptest.NewRecorder()
-	member.adminPermanentDeleteArtifact(adw, adminDelReq)
+	member.artifactOwner().AdminPermanentDeleteArtifact(adw, adminDelReq)
 	if adw.Code != http.StatusConflict || !strings.Contains(adw.Body.String(), "member_hub") {
 		t.Fatalf("member admin permanent-delete = %d body=%s, want 409 member_hub", adw.Code, adw.Body.String())
 	}
@@ -1102,7 +1105,7 @@ func TestArtifactsPermanentDeleteUniform404GCAndAudit(t *testing.T) {
 	ctx := t.Context()
 	h.cfg.dir = t.TempDir()
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
@@ -1342,7 +1345,7 @@ func TestArtifactsPermanentDeleteUniform404GCAndAudit(t *testing.T) {
 	}
 
 	neverID := "art_0000000000000000"
-	neverTok, _, _ := newArtifactToken()
+	neverTok, _, _ := artifactapp.NewToken()
 	art1SitePath := strings.TrimPrefix(art1URL, "https://pages.example.com")
 
 	// Public share URL (root + subresource) & preview URLs (artifact preview + revoked draft preview).
@@ -1411,7 +1414,7 @@ func TestArtifactsPermanentDeleteUniform404GCAndAudit(t *testing.T) {
 		adminReq(http.MethodPost, "/api/v1/admin/artifacts/"+neverID+"/permanent-delete", `{"expected_revision":1,"reason":"check"}`))
 
 	// Audit entry contains ONLY who, when, action, artifact_id — zero title, content, file names, or URLs.
-	audits, err := store.ListArtifactAudit(ctx, h.hubID(), art1ID, 10)
+	audits, err := store.ListArtifactAudit(ctx, h.HubID(), art1ID, 10)
 	if err != nil || len(audits) != 1 {
 		t.Fatalf("ListArtifactAudit = %+v err=%v", audits, err)
 	}
@@ -1431,13 +1434,14 @@ func TestArtifactsPermanentDeleteUniform404GCAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SweepArtifactGarbage: %v", err)
 	}
+	blobs := artifactapp.Blobs{}
 	for _, sha := range swept {
-		h.artifacts.blobs.Remove(h.cfg.dir, sha)
+		blobs.Remove(h.cfg.dir, sha)
 	}
-	if h.artifacts.blobs.Exists(h.cfg.dir, shaExcl) || h.artifacts.blobs.Exists(h.cfg.dir, shaDraft) {
+	if blobs.Exists(h.cfg.dir, shaExcl) || blobs.Exists(h.cfg.dir, shaDraft) {
 		t.Fatalf("exclusive blobs were not removed from disk after sweep")
 	}
-	if !h.artifacts.blobs.Exists(h.cfg.dir, shaShared) {
+	if !blobs.Exists(h.cfg.dir, shaShared) {
 		t.Fatalf("shared blob was removed from disk while art2 still references it")
 	}
 	// Surviving art2 continues serving normally.
@@ -1452,11 +1456,11 @@ func TestArtifactsAdminPermanentDeleteAuditAndOwnerNotification(t *testing.T) {
 	ctx := t.Context()
 	h.cfg.dir = t.TempDir()
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	issuer := h.hubID()
+	issuer := h.HubID()
 	setAdmin(h, AdminConfig{Access: accessAny})
 
 	// Set up registered hub with Owner A and Owner B and connected WS clients.
@@ -1678,11 +1682,11 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	h.cfg.dir = t.TempDir()
 	h.cfg.Token = "fixture-master-token"
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	issuer := h.hubID()
+	issuer := h.HubID()
 
 	// Single owner subject + enrolled device + ONLY built-in assistant manager (NO manual binding).
 	subSolo, err := store.CreateOwnerSubject(ctx, issuer, "Solo Owner", "admin-1", "seed")
@@ -1705,14 +1709,14 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	htmlBytes := []byte("<!doctype html><html><body>Solo AutoBind Page</body></html>")
 	sum := sha256.Sum256(htmlBytes)
 	hHex := hex.EncodeToString(sum[:])
-	if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+	if _, err := h.artifactOwner().BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 		SHA256: hHex, TotalBytes: int64(len(htmlBytes)), Offset: 0, Data: htmlBytes, Done: true,
 	}); err != nil {
 		t.Fatalf("blobPut: %v", err)
 	}
 
 	// 1. Draft submit auto-binds the built-in assistant without any manual Hub Admin step.
-	draftRes, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	draftRes, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		MachineID:      "mac-solo",
 		ConversationID: "conv-solo",
 		Interactive:    true,
@@ -1768,7 +1772,7 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	}
 
 	// 3. Conversation list reports same_conversation=true even with auto_update=false.
-	listRes, err := h.busArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
+	listRes, err := h.artifactOwner().BusArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
 		MachineID: "mac-solo", ConversationID: "conv-solo",
 	})
 	if err != nil || len(listRes.Artifacts) != 1 || !listRes.Artifacts[0].SameConversation {
@@ -1776,12 +1780,12 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	}
 
 	// 4. Non-interactive unpublish is refused; different conversation gets origin_mismatch.
-	if _, err := h.busArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
+	if _, err := h.artifactOwner().BusArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
 		ArtifactID: assistantwire.ArtifactID(pOut.Artifact.ArtifactID), MachineID: "mac-solo", ConversationID: "conv-solo", Interactive: false,
 	}); err == nil || !strings.Contains(err.Error(), "interactive") {
 		t.Fatalf("non-interactive unpublish err = %v, want forbidden", err)
 	}
-	if _, err := h.busArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
+	if _, err := h.artifactOwner().BusArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
 		ArtifactID: assistantwire.ArtifactID(pOut.Artifact.ArtifactID), MachineID: "mac-solo", ConversationID: "conv-other", Interactive: true,
 	}); err == nil {
 		t.Fatal("different conversation unpublish succeeded, want origin_mismatch")
@@ -1793,7 +1797,7 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	}
 
 	// 5. Interactive unpublish from originating conversation succeeds and immediately disables public URL.
-	unpubRes, err := h.busArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
+	unpubRes, err := h.artifactOwner().BusArtifactsUnpublish(ctx, mgrConn, assistantwire.ArtifactUnpublishParams{
 		ArtifactID: assistantwire.ArtifactID(pOut.Artifact.ArtifactID), MachineID: "mac-solo", ConversationID: "conv-solo", Interactive: true, Reason: strings.Repeat("撤", 167), // 501 bytes
 	})
 	if err != nil || !unpubRes.Unpublished || unpubRes.Status != assistantwire.ArtifactStatusRevoked {
@@ -1807,7 +1811,7 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	if _, err := store.UnbindManagerOwner(ctx, issuer, assistantwire.AssistantID, "admin-1", "disable", 1); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	_, err = h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		MachineID: "mac-solo", ConversationID: "conv-solo", Interactive: true, Title: "Blocked",
 		Files: []assistantwire.ArtifactFileEntry{{Path: "index.html", SHA256: hHex, SizeBytes: int64(len(htmlBytes)), ContentType: "text/html; charset=utf-8"}},
 	})
@@ -1822,12 +1826,12 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	ctx := t.Context()
 	h.cfg.dir = t.TempDir()
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
 	setAdmin(h, AdminConfig{Access: accessAny})
-	issuer := h.hubID()
+	issuer := h.HubID()
 
 	subA, err := store.CreateOwnerSubject(ctx, issuer, "Owner AG", "admin-1", "test")
 	if err != nil {
@@ -1853,7 +1857,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 		raw := []byte(body)
 		sum := sha256.Sum256(raw)
 		digest := hex.EncodeToString(sum[:])
-		if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+		if _, err := h.artifactOwner().BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 			SHA256: digest, TotalBytes: int64(len(raw)), Offset: 0, Data: raw, Done: true,
 		}); err != nil {
 			t.Fatalf("blob put: %v", err)
@@ -1865,7 +1869,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	}
 
 	f1 := uploadHTML("<!doctype html><html><body>Agent v1</body></html>")
-	sub, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	sub, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		SourceKind:           assistantwire.ArtifactSourceAgentSession,
 		MachineID:            "mac-dev",
 		SourceMachineName:    "Dev Mac",
@@ -1896,7 +1900,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 		t.Fatalf("GET /api/v1/artifact-drafts = %d %s", wd.Code, wd.Body.String())
 	}
 	var draftsOut struct {
-		Drafts []artifactDraftDTO `json:"drafts"`
+		Drafts []artifactapp.DraftDTO `json:"drafts"`
 	}
 	if err := json.Unmarshal(wd.Body.Bytes(), &draftsOut); err != nil || len(draftsOut.Drafts) != 1 {
 		t.Fatalf("drafts decode: %+v err=%v", draftsOut, err)
@@ -1926,7 +1930,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 		t.Fatalf("publish draft = %d %s", wp.Code, wp.Body.String())
 	}
 	var pubOut struct {
-		Artifact artifactDTO `json:"artifact"`
+		Artifact artifactapp.ArtifactDTO `json:"artifact"`
 	}
 	if err := json.Unmarshal(wp.Body.Bytes(), &pubOut); err != nil {
 		t.Fatalf("decode publish: %v", err)
@@ -1945,7 +1949,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 
 	// Same Agent session auto-updates silently when no boundary widened.
 	f2 := uploadHTML("<!doctype html><html><body>Agent v2</body></html>")
-	autoRes, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	autoRes, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		SourceKind:       assistantwire.ArtifactSourceAgentSession,
 		MachineID:        "mac-dev",
 		ConversationID:   "ag-sess-1",
@@ -1989,7 +1993,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 			params: assistantwire.ArtifactDraftSubmitParams{
 				SourceKind: assistantwire.ArtifactSourceAgentSession, MachineID: "mac-dev", ConversationID: "ag-sess-1",
 				Interactive: true, TargetArtifactID: artID, Title: "Launch Preview",
-				NetworkLevel: artifactNetOpen, Files: []assistantwire.ArtifactFileEntry{f3},
+				NetworkLevel: artifactrules.CSPOpen, Files: []assistantwire.ArtifactFileEntry{f3},
 			},
 			wantReason: "network_escalated",
 		},
@@ -2003,7 +2007,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 			wantReason: "downloads_escalated",
 		},
 	} {
-		out, err := h.busArtifactsDraftSubmit(ctx, mgrConn, tc.params)
+		out, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, tc.params)
 		if err != nil {
 			t.Fatalf("%s: unexpected err=%v", tc.name, err)
 		}
@@ -2013,7 +2017,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	}
 
 	// Conversation list honors source_kind when computing SameConversation.
-	listSame, err := h.busArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
+	listSame, err := h.artifactOwner().BusArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
 		SourceKind:     assistantwire.ArtifactSourceAgentSession,
 		MachineID:      "mac-dev",
 		ConversationID: "ag-sess-1",
@@ -2021,7 +2025,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	if err != nil || len(listSame.Artifacts) != 1 || !listSame.Artifacts[0].SameConversation || listSame.Artifacts[0].SourceKind != assistantwire.ArtifactSourceAgentSession {
 		t.Fatalf("listSame = %+v err=%v", listSame, err)
 	}
-	listWrongKind, err := h.busArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
+	listWrongKind, err := h.artifactOwner().BusArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
 		SourceKind:     assistantwire.ArtifactSourceAssistantTool,
 		MachineID:      "mac-dev",
 		ConversationID: "ag-sess-1",
@@ -2036,7 +2040,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 
 	// Agent list is scoped to the caller's own (agent_session, machine, session): another Agent session
 	// sees neither ag-sess-1's published artifact nor its pending drafts, and cannot withdraw them.
-	listOtherAgent, err := h.busArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
+	listOtherAgent, err := h.artifactOwner().BusArtifactsConversationList(ctx, mgrConn, assistantwire.ArtifactConversationListParams{
 		SourceKind:     assistantwire.ArtifactSourceAgentSession,
 		MachineID:      "mac-dev",
 		ConversationID: "ag-sess-other",
@@ -2057,7 +2061,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 		t.Fatalf("expected ag-sess-1 to see its own pending drafts")
 	}
 	agSess1DraftID := listSame.Drafts[0].DraftID
-	if _, err := h.busArtifactsDraftWithdraw(ctx, mgrConn, assistantwire.ArtifactDraftWithdrawParams{
+	if _, err := h.artifactOwner().BusArtifactsDraftWithdraw(ctx, mgrConn, assistantwire.ArtifactDraftWithdrawParams{
 		DraftID:        agSess1DraftID,
 		SourceKind:     assistantwire.ArtifactSourceAgentSession,
 		MachineID:      "mac-dev",
@@ -2065,7 +2069,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	}); err == nil {
 		t.Fatalf("other Agent session must not withdraw ag-sess-1's draft")
 	}
-	wdRes, err := h.busArtifactsDraftWithdraw(ctx, mgrConn, assistantwire.ArtifactDraftWithdrawParams{
+	wdRes, err := h.artifactOwner().BusArtifactsDraftWithdraw(ctx, mgrConn, assistantwire.ArtifactDraftWithdrawParams{
 		DraftID:        agSess1DraftID,
 		SourceKind:     assistantwire.ArtifactSourceAgentSession,
 		MachineID:      "mac-dev",
@@ -2081,11 +2085,11 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	ctx := t.Context()
 	h.cfg.dir = t.TempDir()
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	issuer := h.hubID()
+	issuer := h.HubID()
 
 	// Registered hub with two owners so we verify strict same-owner isolation on target_artifact_id.
 	subA, err := store.CreateOwnerSubject(ctx, issuer, "Owner A", "admin-1", "test")
@@ -2150,7 +2154,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if d1.Code != http.StatusCreated {
 		t.Fatalf("v1 draft = %d %s", d1.Code, d1.Body.String())
 	}
-	var d1Out artifactDraftDetailResponse
+	var d1Out artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(d1.Body.Bytes(), &d1Out)
 	p1Body, _ := json.Marshal(map[string]any{
 		"expected_revision": d1Out.Draft.Revision,
@@ -2162,7 +2166,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if p1.Code != http.StatusOK {
 		t.Fatalf("v1 publish = %d %s", p1.Code, p1.Body.String())
 	}
-	var artV1 artifactSingleResponse
+	var artV1 artifactapp.SingleResponse
 	_ = json.Unmarshal(p1.Body.Bytes(), &artV1)
 	if artV1.Artifact.URL == "" || artV1.Artifact.ExpiresAt == nil {
 		t.Fatalf("v1 artifact missing URL or expiry: %+v", artV1.Artifact)
@@ -2177,9 +2181,9 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if d2.Code != http.StatusCreated {
 		t.Fatalf("v2 binary HTML draft = %d %s", d2.Code, d2.Body.String())
 	}
-	var d2Out artifactDraftDetailResponse
+	var d2Out artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(d2.Body.Bytes(), &d2Out)
-	if d2Out.Draft.Title != "Release Notes" || d2Out.Draft.Summary != "Initial summary" || d2Out.Draft.NetworkLevel != artifactNetOffline || !d2Out.Draft.AllowDownloads {
+	if d2Out.Draft.Title != "Release Notes" || d2Out.Draft.Summary != "Initial summary" || d2Out.Draft.NetworkLevel != artifactrules.CSPOffline || !d2Out.Draft.AllowDownloads {
 		t.Fatalf("v2 did not inherit target defaults: %+v", d2Out.Draft)
 	}
 	p2Body, _ := json.Marshal(map[string]any{
@@ -2191,7 +2195,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if p2.Code != http.StatusOK {
 		t.Fatalf("v2 publish = %d %s", p2.Code, p2.Body.String())
 	}
-	var artV2 artifactSingleResponse
+	var artV2 artifactapp.SingleResponse
 	_ = json.Unmarshal(p2.Body.Bytes(), &artV2)
 	if artV2.Artifact.URL != origURL || artV2.Artifact.CurrentVersion != 2 {
 		t.Fatalf("v2 url=%q ver=%d, want %q v2", artV2.Artifact.URL, artV2.Artifact.CurrentVersion, origURL)
@@ -2212,7 +2216,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if d3.Code != http.StatusCreated {
 		t.Fatalf("v3 binary ZIP draft = %d %s", d3.Code, d3.Body.String())
 	}
-	var d3Out artifactDraftDetailResponse
+	var d3Out artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(d3.Body.Bytes(), &d3Out)
 	p3Body, _ := json.Marshal(map[string]any{
 		"expected_revision": d3Out.Draft.Revision,
@@ -2223,7 +2227,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if p3.Code != http.StatusOK {
 		t.Fatalf("v3 publish = %d %s", p3.Code, p3.Body.String())
 	}
-	var artV3 artifactSingleResponse
+	var artV3 artifactapp.SingleResponse
 	_ = json.Unmarshal(p3.Body.Bytes(), &artV3)
 	if artV3.Artifact.URL != origURL || artV3.Artifact.CurrentVersion != 3 || artV3.Artifact.Title != strings.Repeat("页", 66) {
 		t.Fatalf("v3 url=%q ver=%d title=%q, want %q v3 and 66 characters", artV3.Artifact.URL, artV3.Artifact.CurrentVersion, artV3.Artifact.Title, origURL)
@@ -2242,7 +2246,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if d4.Code != http.StatusCreated {
 		t.Fatalf("v4 JSON draft = %d %s", d4.Code, d4.Body.String())
 	}
-	var d4Out artifactDraftDetailResponse
+	var d4Out artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(d4.Body.Bytes(), &d4Out)
 	p4Body, _ := json.Marshal(map[string]any{
 		"expected_revision": d4Out.Draft.Revision,
@@ -2253,7 +2257,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if p4.Code != http.StatusOK {
 		t.Fatalf("v4 publish = %d %s", p4.Code, p4.Body.String())
 	}
-	var artV4 artifactSingleResponse
+	var artV4 artifactapp.SingleResponse
 	_ = json.Unmarshal(p4.Body.Bytes(), &artV4)
 	if artV4.Artifact.URL != origURL || artV4.Artifact.CurrentVersion != 4 {
 		t.Fatalf("v4 url=%q ver=%d, want %q v4", artV4.Artifact.URL, artV4.Artifact.CurrentVersion, origURL)
@@ -2264,7 +2268,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if vw.Code != http.StatusOK {
 		t.Fatalf("versions = %d %s", vw.Code, vw.Body.String())
 	}
-	var vers artifactVersionsResponse
+	var vers artifactapp.VersionsResponse
 	_ = json.Unmarshal(vw.Body.Bytes(), &vers)
 	if len(vers.Versions) != 4 {
 		t.Fatalf("versions len = %d, want 4", len(vers.Versions))
@@ -2279,7 +2283,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	if rb.Code != http.StatusOK {
 		t.Fatalf("restore v1 = %d %s", rb.Code, rb.Body.String())
 	}
-	var artV5 artifactSingleResponse
+	var artV5 artifactapp.SingleResponse
 	_ = json.Unmarshal(rb.Body.Bytes(), &artV5)
 	if artV5.Artifact.URL != origURL || artV5.Artifact.CurrentVersion != 5 {
 		t.Fatalf("v5 after restore url=%q ver=%d, want %q v5", artV5.Artifact.URL, artV5.Artifact.CurrentVersion, origURL)
@@ -2314,7 +2318,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 	expAt := time.Now().UTC().Add(-time.Hour)
 	expDraft, err := store.CreateArtifactDraft(ctx, db.ArtifactDraftInput{
 		Issuer: issuer, OwnerSubject: subA.Subject, SourceKind: "owner_upload", Title: "Soon Expired",
-		NetworkLevel: artifactNetStandard, ManifestJSON: json.RawMessage(`[]`), ContentSHA256: "exp-sha",
+		NetworkLevel: artifactrules.CSPStandard, ManifestJSON: json.RawMessage(`[]`), ContentSHA256: "exp-sha",
 		TotalBytes: 1, FileCount: 0, ExpiresAt: time.Now().UTC().Add(time.Hour), Now: time.Now().UTC(),
 	}, 20)
 	if err != nil {
@@ -2338,13 +2342,13 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 func TestArtifactsUnavailablePagesFaviconsAndNegotiation(t *testing.T) {
 	h := newTestHub(t)
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
-	handler := h.artifactsDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	handler := h.artifactOwner().Dispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
 	// Browser requests on publish root, malformed links, and unknown/revoked tokens return the branded localized 404 HTML.
-	unknownTok, _, err := newArtifactToken()
+	unknownTok, _, err := artifactapp.NewToken()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2420,7 +2424,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 	ctx := t.Context()
 	h.cfg.dir = t.TempDir()
 	h.cfg.PublicURL = "https://app.example.com"
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
@@ -2448,7 +2452,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 		raw := []byte(html)
 		sum := sha256.Sum256(raw)
 		hexSum := hex.EncodeToString(sum[:])
-		if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+		if _, err := h.artifactOwner().BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 			SHA256: hexSum, TotalBytes: int64(len(raw)), Offset: 0, Data: raw, Done: true,
 		}); err != nil {
 			t.Fatalf("blob put: %v", err)
@@ -2465,7 +2469,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 	if firstDraft.Code != http.StatusCreated {
 		t.Fatalf("first draft = %d %s", firstDraft.Code, firstDraft.Body.String())
 	}
-	var d1 artifactDraftDetailResponse
+	var d1 artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(firstDraft.Body.Bytes(), &d1)
 	oldPreviewPath := strings.TrimPrefix(d1.PreviewURL, "https://pages.example.com")
 
@@ -2475,7 +2479,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 	if reusedDraft.Code != http.StatusOK {
 		t.Fatalf("reused draft = %d %s", reusedDraft.Code, reusedDraft.Body.String())
 	}
-	var d1Rev2 artifactDraftDetailResponse
+	var d1Rev2 artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(reusedDraft.Body.Bytes(), &d1Rev2)
 	if d1Rev2.Draft.DraftID != d1.Draft.DraftID || d1Rev2.Draft.Revision != d1.Draft.Revision+1 {
 		t.Fatalf("reused draft id/rev = %s/%d, want %s/%d", d1Rev2.Draft.DraftID, d1Rev2.Draft.Revision, d1.Draft.DraftID, d1.Draft.Revision+1)
@@ -2498,7 +2502,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 	if pub1.Code != http.StatusOK {
 		t.Fatalf("publish v1 = %d %s", pub1.Code, pub1.Body.String())
 	}
-	var artV1 artifactSingleResponse
+	var artV1 artifactapp.SingleResponse
 	_ = json.Unmarshal(pub1.Body.Bytes(), &artV1)
 	if artV1.Artifact.ExpiresAt == nil {
 		t.Fatalf("v1 missing expires_at: %+v", artV1.Artifact)
@@ -2507,7 +2511,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 
 	// Pending drafts list must be empty (no orphan left behind).
 	listDraftsW := doReq("app.example.com", http.MethodGet, "/api/v1/artifact-drafts", tokA, "", nil)
-	var listDraftsOut artifactDraftListResponse
+	var listDraftsOut artifactapp.DraftListResponse
 	_ = json.Unmarshal(listDraftsW.Body.Bytes(), &listDraftsOut)
 	if len(listDraftsOut.Drafts) != 0 {
 		t.Fatalf("pending drafts after reuse+publish = %d, want 0", len(listDraftsOut.Drafts))
@@ -2515,7 +2519,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 
 	// 2. G5: Assistant submits v2 without title/summary/expiry -> inherits all three and preserves 1-day expiry on card confirm.
 	f2 := uploadBlob("<!doctype html><html><body>Version 2</body></html>")
-	sub2, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+	sub2, err := h.artifactOwner().BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 		MachineID: "mac-1", ConversationID: "conv-1", Interactive: true, AllowAutoUpdateOptIn: true,
 		TargetArtifactID: assistantwire.ArtifactID(artV1.Artifact.ArtifactID),
 		Files:            []assistantwire.ArtifactFileEntry{f2},
@@ -2538,7 +2542,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 
 	// GET draft also carries current_expires_at and suggested_expiry_days=-1.
 	getDraftW := doReq("app.example.com", http.MethodGet, "/api/v1/artifact-drafts/"+string(sub2.DraftID), tokA, "", nil)
-	var getDraftOut artifactDraftDetailResponse
+	var getDraftOut artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(getDraftW.Body.Bytes(), &getDraftOut)
 	if getDraftOut.Draft.SuggestedExpiryDays != assistantwire.ArtifactExpiryKeepCurrent || !getDraftOut.Draft.CurrentExpiresAt.Equal(origExp) {
 		t.Fatalf("GET draft update metadata = %+v", getDraftOut.Draft)
@@ -2546,7 +2550,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 
 	// Confirm via interaction gate (iOS / question card path) -> must preserve origExp (NOT reset to 7 days) and preserve summary!
 	ixID := "art_keep_" + randomHex(4)
-	if _, err := h.busArtifactsDraftBindCard(ctx, mgrConn, assistantwire.ArtifactDraftBindCardParams{
+	if _, err := h.artifactOwner().BusArtifactsDraftBindCard(ctx, mgrConn, assistantwire.ArtifactDraftBindCardParams{
 		DraftID: sub2.DraftID, ExpectedRevision: sub2.Revision, InteractionID: wireids.InteractionID(ixID),
 		QuestionText: "Update?", PublishLabel: "Publish", DeclineLabel: "Don't publish",
 	}); err != nil {
@@ -2558,7 +2562,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 		t.Fatalf("resolve card v2 = %d %s", resW.Code, resW.Body.String())
 	}
 	getArtW := doReq("app.example.com", http.MethodGet, "/api/v1/artifacts/"+artV1.Artifact.ArtifactID, tokA, "", nil)
-	var artV2 artifactSingleResponse
+	var artV2 artifactapp.SingleResponse
 	_ = json.Unmarshal(getArtW.Body.Bytes(), &artV2)
 	if artV2.Artifact.CurrentVersion != 2 || artV2.Artifact.Summary != "Important v1 summary" {
 		t.Fatalf("v2 version/summary = %d/%q, want 2/'Important v1 summary'", artV2.Artifact.CurrentVersion, artV2.Artifact.Summary)
@@ -2573,7 +2577,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 	if revW.Code != http.StatusOK {
 		t.Fatalf("revoke = %d %s", revW.Code, revW.Body.String())
 	}
-	var artRev artifactSingleResponse
+	var artRev artifactapp.SingleResponse
 	_ = json.Unmarshal(revW.Body.Bytes(), &artRev)
 
 	restoreBody, _ := json.Marshal(map[string]any{"version": 1, "expected_revision": artRev.Artifact.Revision})
@@ -2599,89 +2603,4 @@ func artifactTestDevice(t *testing.T, store *db.DB, tok db.DeviceToken) string {
 		}
 	})
 	return raw
-}
-
-func TestHandleArtifactsBlobPutConcurrentNoRace(t *testing.T) {
-	h := &Hub{
-		cfg: &Config{
-			PublicURL: "https://app.example.com",
-			Artifacts: &ArtifactsConfig{PublicOrigin: "https://pages.example.com"},
-		},
-	}
-	caller := artifactBusCaller{managerID: assistantwire.AssistantID}
-	ctx := t.Context()
-
-	payload := []byte("0123456789abcdef")
-	sum := sha256.Sum256(payload)
-	digest := hex.EncodeToString(sum[:])
-
-	for i := 0; i < 200; i++ {
-		res0, err := h.handleArtifactsBlobPut(ctx, caller, assistantwire.ArtifactBlobPutParams{
-			SHA256:     digest,
-			TotalBytes: int64(len(payload)),
-			Offset:     0,
-			Data:       payload[:4],
-			Done:       false,
-		})
-		if err != nil || res0.SizeBytes != 4 || res0.Complete {
-			t.Fatalf("iter %d chunk 0 = (%+v, %v), want SizeBytes=4 Complete=false", i, res0, err)
-		}
-
-		start := make(chan struct{})
-		var g1Done atomic.Bool
-		var wg sync.WaitGroup
-		wg.Add(2)
-
-		var res1, res2 assistantwire.ArtifactBlobPutResult
-		var err1 error
-		var got2 bool
-
-		go func() {
-			defer wg.Done()
-			defer g1Done.Store(true)
-			<-start
-			res1, err1 = h.handleArtifactsBlobPut(ctx, caller, assistantwire.ArtifactBlobPutParams{
-				SHA256:     digest,
-				TotalBytes: int64(len(payload)),
-				Offset:     4,
-				Data:       payload[4:8],
-				Done:       false,
-			})
-		}()
-
-		go func() {
-			defer wg.Done()
-			<-start
-			for {
-				r, err := h.handleArtifactsBlobPut(ctx, caller, assistantwire.ArtifactBlobPutParams{
-					SHA256:     digest,
-					TotalBytes: int64(len(payload)),
-					Offset:     8,
-					Data:       payload[8:12],
-					Done:       false,
-				})
-				if err == nil {
-					res2 = r
-					got2 = true
-					return
-				}
-				if g1Done.Load() {
-					return
-				}
-			}
-		}()
-
-		close(start)
-		wg.Wait()
-
-		if err1 != nil {
-			t.Fatalf("iter %d chunk 1 err = %v", i, err1)
-		}
-		if res1.SizeBytes != 8 || res1.Complete {
-			t.Fatalf("iter %d chunk 1 = %+v, want SizeBytes=8 Complete=false", i, res1)
-		}
-		if got2 && (res2.SizeBytes != 12 || res2.Complete) {
-			t.Fatalf("iter %d chunk 2 = %+v, want SizeBytes=12 Complete=false", i, res2)
-		}
-	}
 }

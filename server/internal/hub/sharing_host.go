@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
@@ -65,8 +66,8 @@ func (a sharingHost) OtherOriginChecksValid() bool {
 		return true
 	}
 	c := *a.h.cfg
-	c.Sharing = nil
-	return c.checkArtifacts() == nil && c.checkPreview() == nil && c.checkSandboxOrigin() == nil
+	view := artifactConfigView{cfg: &c, sharingCleared: true}
+	return artifactowner.ValidateConfig(c.Artifacts, view) == nil && c.checkPreview() == nil && c.checkSandboxOrigin() == nil
 }
 
 func (a sharingHost) HasStore() bool { return a.h.store != nil }

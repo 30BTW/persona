@@ -1,6 +1,6 @@
 //go:build !hub_shard || hub_artifacts
 
-package hub
+package artifacts
 
 import (
 	"bytes"
@@ -18,16 +18,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
-	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/mcptoolgolden"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/toolschema"
-	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -43,8 +39,8 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	h.public.mu.Lock()
 	h.public.id = "hub-" + randomHex(6)
 	h.public.mu.Unlock()
-	setAdmin(h, AdminConfig{Access: accessAny})
-	issuer := h.hubID()
+	setAdmin(h, testAdminConfig{access: accessAny})
+	issuer := h.HubID()
 
 	// Set up two registered owners (ownerA bound to built-in assistant; ownerB separate).
 	subA, err := store.CreateOwnerSubject(ctx, issuer, "Owner A", "admin-1", "test")
@@ -104,12 +100,12 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		htmlBytes := []byte("<!doctype html><html><body><h1>" + title + "</h1></body></html>")
 		sum := sha256.Sum256(htmlBytes)
 		sha := hex.EncodeToString(sum[:])
-		if _, err := h.busArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
+		if _, err := h.BusArtifactsBlobPut(ctx, mgrConn, assistantwire.ArtifactBlobPutParams{
 			SHA256: sha, TotalBytes: int64(len(htmlBytes)), Offset: 0, Data: htmlBytes, Done: true,
 		}); err != nil {
 			t.Fatalf("blob put: %v", err)
 		}
-		sub, err := h.busArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
+		sub, err := h.BusArtifactsDraftSubmit(ctx, mgrConn, assistantwire.ArtifactDraftSubmitParams{
 			SourceKind:           kind,
 			MachineID:            wireids.MachineID(machine),
 			ConversationID:       wireids.ConversationID(conv),
@@ -201,7 +197,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	// 1. Interactive assistant can read and write "mine" on ALL of Owner A's pages (own, agent, owner-uploaded),
 	// recording updated_by = "assistant".
 	for _, aid := range []assistantwire.ArtifactID{artAgentAuto, artAgentNoAuto, artAssistant, artOwnerA} {
-		setRes, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+		setRes, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 			ArtifactStateCaller: asstInteractive,
 			ArtifactID:          aid,
 			Scope:               assistantwire.ArtifactStateScopeMine,
@@ -223,7 +219,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 
 	// Cross-owner isolation: Owner A's assistant gets not_found on Owner B's page.
-	_, crossErr := h.busArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
+	_, crossErr := h.BusArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artOwnerB,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -238,7 +234,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	// 2. Agent session scoping (sameConv): ag-1 on m1 can touch BOTH pages it published (with and without auto-update),
 	// and is REFUSED (origin_mismatch) on assistant's page, owner's page, and by ag-2 or m2/ag-1.
 	for _, aid := range []assistantwire.ArtifactID{artAgentAuto, artAgentNoAuto} {
-		if _, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+		if _, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 			ArtifactStateCaller: agent1,
 			ArtifactID:          aid,
 			Scope:               assistantwire.ArtifactStateScopeMine,
@@ -247,7 +243,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		}); err != nil {
 			t.Fatalf("agent1 mine set on own page %s: %v", aid, err)
 		}
-		if getRes, err := h.busArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
+		if getRes, err := h.BusArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
 			ArtifactStateCaller: agent1,
 			ArtifactID:          aid,
 			Scope:               assistantwire.ArtifactStateScopeMine,
@@ -267,7 +263,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		{"agent2 on agent1 non-auto page", agent2, artAgentNoAuto},
 		{"different machine same session", agent1OtherMachine, artAgentAuto},
 	} {
-		_, err := h.busArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
+		_, err := h.BusArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
 			ArtifactStateCaller: denied.caller,
 			ArtifactID:          denied.aid,
 			Scope:               assistantwire.ArtifactStateScopeMine,
@@ -278,7 +274,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 			t.Fatalf("%s state_get = %v, want origin_mismatch", denied.name, err)
 		}
 		assertNoHubTopologyLeak(t, denied.name, re.Message)
-		_, wErr := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+		_, wErr := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 			ArtifactStateCaller: denied.caller,
 			ArtifactID:          denied.aid,
 			Scope:               assistantwire.ArtifactStateScopeMine,
@@ -291,7 +287,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 
 	// 3. Routine / background supervision (Interactive: false) is read-only on Hub too.
-	if listRes, err := h.busArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
+	if listRes, err := h.BusArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
 		ArtifactStateCaller: asstRoutine,
 		ArtifactID:          artOwnerA,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -299,7 +295,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		t.Fatalf("routine state_list = (%+v, %v)", listRes, err)
 	}
 	for _, scope := range []assistantwire.ArtifactStateScope{assistantwire.ArtifactStateScopeMine, assistantwire.ArtifactStateScopePublicRead} {
-		_, setErr := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+		_, setErr := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 			ArtifactStateCaller: asstRoutine,
 			ArtifactID:          artOwnerA,
 			Scope:               scope,
@@ -311,7 +307,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 			t.Fatalf("routine state_set(%s) = %v, want forbidden", scope, setErr)
 		}
 		assertNoHubTopologyLeak(t, "routine forbidden", re.Message)
-		_, delErr := h.busArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
+		_, delErr := h.BusArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
 			ArtifactStateCaller: asstRoutine,
 			ArtifactID:          artOwnerA,
 			Scope:               scope,
@@ -324,7 +320,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 
 	// 4. If-Match conflict & mine delete.
 	zero := int64(0)
-	if _, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+	if _, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artOwnerA,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -336,7 +332,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 	assertNoHubTopologyLeak(t, "conflict", rpcErr.Message)
 	rev1 := int64(1)
-	if delRes, err := h.busArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
+	if delRes, err := h.BusArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artOwnerA,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -349,7 +345,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	// 5. 64 KiB truncation on state_get (UTF-8 safe with multi-byte runes) + 64 KiB budget & 50/100 limits on state_list + >256 KiB rejection.
 	// Store a 90 KiB JSON string filled with 3-byte UTF-8 characters so the 64 KiB cut lands mid-rune unless walked back.
 	utf8Payload, _ := json.Marshal(strings.Repeat("汉", 30000)) // 90,002 bytes (< 256 KiB)
-	if _, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+	if _, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -358,7 +354,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}); err != nil {
 		t.Fatalf("set 90KiB utf8 value: %v", err)
 	}
-	bigGet, err := h.busArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
+	bigGet, err := h.BusArtifactsStateGet(ctx, mgrConn, assistantwire.ArtifactStateGetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -376,7 +372,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 
 	// Over 256 KiB value refused with value_too_large.
 	tooBig, _ := json.Marshal(strings.Repeat("x", (256<<10)+16))
-	if _, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+	if _, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -395,7 +391,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 			t.Fatalf("seed page/%03d: %v", i, err)
 		}
 	}
-	defaultPage, err := h.busArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
+	defaultPage, err := h.BusArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artOwnerA,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -404,7 +400,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	if err != nil || len(defaultPage.Items) != 50 || defaultPage.NextCursor == "" {
 		t.Fatalf("default state_list = (len=%d cursor=%q err=%v), want 50 with cursor", len(defaultPage.Items), defaultPage.NextCursor, err)
 	}
-	cappedPage, err := h.busArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
+	cappedPage, err := h.BusArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artOwnerA,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -423,7 +419,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 			t.Fatalf("seed chunk/%d: %v", i, err)
 		}
 	}
-	chunkList, err := h.busArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
+	chunkList, err := h.BusArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artOwnerA,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -434,7 +430,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		t.Fatalf("chunk include_values list = (len=%d cursor=%q err=%v), want 2 with cursor chunk/1", len(chunkList.Items), chunkList.NextCursor, err)
 	}
 	// Single >64 KiB item in state_list with include_values=true is also truncated cleanly.
-	bigList, err := h.busArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
+	bigList, err := h.BusArtifactsStateList(ctx, mgrConn, assistantwire.ArtifactStateListParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopeMine,
@@ -446,7 +442,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 
 	// 6. public-read write and delete MUST stage confirmation card and NEVER apply before interactive owner confirmation.
-	pubSetRes, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+	pubSetRes, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopePublicRead,
@@ -465,7 +461,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	qText := "Confirm updating public announcement?"
 	confirmLabel := i18n.T(i18n.En, "artifacts.state_card_opt_confirm_set")
 	declineLabel := i18n.T(i18n.En, "artifacts.state_card_opt_decline")
-	if _, err := h.busArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
+	if _, err := h.BusArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
 		PendingID:     pubSetRes.PendingID,
 		InteractionID: ixID,
 		QuestionText:  qText,
@@ -517,7 +513,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 
 	// 7. public-read delete: decline leaves data intact; cancel prevents later confirm; confirm deletes it.
-	delStage1, err := h.busArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
+	delStage1, err := h.BusArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopePublicRead,
@@ -528,7 +524,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 	delIx1 := wireids.InteractionID("artstate_" + randomHex(6))
 	delConfirm := i18n.T(i18n.En, "artifacts.state_card_opt_confirm_delete")
-	if _, err := h.busArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
+	if _, err := h.BusArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
 		PendingID: delStage1.PendingID, InteractionID: delIx1, QuestionText: "Delete?", ConfirmLabel: delConfirm, DeclineLabel: declineLabel,
 	}); err != nil {
 		t.Fatalf("bind delete card 1: %v", err)
@@ -542,7 +538,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 
 	// Stage + cancel: confirm attempt afterwards must NOT delete!
-	delStageCancel, err := h.busArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
+	delStageCancel, err := h.BusArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopePublicRead,
@@ -552,12 +548,12 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		t.Fatalf("public-read state_delete stage cancel: %v", err)
 	}
 	delIxCancel := wireids.InteractionID("artstate_" + randomHex(6))
-	if _, err := h.busArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
+	if _, err := h.BusArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
 		PendingID: delStageCancel.PendingID, InteractionID: delIxCancel, QuestionText: "Delete?", ConfirmLabel: delConfirm, DeclineLabel: declineLabel,
 	}); err != nil {
 		t.Fatalf("bind delete card cancel: %v", err)
 	}
-	if _, err := h.busArtifactsStateCancel(ctx, mgrConn, assistantwire.ArtifactStateCancelParams{PendingID: delStageCancel.PendingID}); err != nil {
+	if _, err := h.BusArtifactsStateCancel(ctx, mgrConn, assistantwire.ArtifactStateCancelParams{PendingID: delStageCancel.PendingID}); err != nil {
 		t.Fatalf("cancel pending op: %v", err)
 	}
 	confirmDelBody, _ := json.Marshal(proto.Resolution{Answers: map[string]string{"Delete?": delConfirm}})
@@ -567,7 +563,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	}
 
 	// Stage + lock page before confirm -> confirm fails with 403 state_locked and leaves key intact!
-	delStageLock, err := h.busArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
+	delStageLock, err := h.BusArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopePublicRead,
@@ -577,7 +573,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		t.Fatalf("stage delete before lock: %v", err)
 	}
 	delIxLock := wireids.InteractionID("artstate_" + randomHex(6))
-	if _, err := h.busArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
+	if _, err := h.BusArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
 		PendingID: delStageLock.PendingID, InteractionID: delIxLock, QuestionText: "Delete?", ConfirmLabel: delConfirm, DeclineLabel: declineLabel,
 	}); err != nil {
 		t.Fatalf("bind delete card lock: %v", err)
@@ -595,7 +591,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		t.Fatalf("confirm on locked page = %d %s, want 403 state_locked", rec.Code, rec.Body.String())
 	}
 	assertNoHubTopologyLeak(t, "state_locked HTTP", rec.Body.String())
-	if _, err := h.busArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
+	if _, err := h.BusArtifactsStateSet(ctx, mgrConn, assistantwire.ArtifactStateSetParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopePublicRead,
@@ -611,7 +607,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 	if _, err := store.UpdateArtifactForOwner(ctx, issuer, subA.Subject, string(artAssistant), db.ArtifactUpdatePatch{ExpectedRevision: lockedArt.Revision, OwnerStateLocked: &lockedFalse, Now: time.Now().UTC()}); err != nil {
 		t.Fatalf("unlock page: %v", err)
 	}
-	delStage2, err := h.busArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
+	delStage2, err := h.BusArtifactsStateDelete(ctx, mgrConn, assistantwire.ArtifactStateDeleteParams{
 		ArtifactStateCaller: asstInteractive,
 		ArtifactID:          artAssistant,
 		Scope:               assistantwire.ArtifactStateScopePublicRead,
@@ -621,7 +617,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		t.Fatalf("public-read state_delete stage 2: %v", err)
 	}
 	delIx2 := wireids.InteractionID("artstate_" + randomHex(6))
-	if _, err := h.busArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
+	if _, err := h.BusArtifactsStateBindCard(ctx, mgrConn, assistantwire.ArtifactStateBindCardParams{
 		PendingID: delStage2.PendingID, InteractionID: delIx2, QuestionText: "Delete?", ConfirmLabel: delConfirm, DeclineLabel: declineLabel,
 	}); err != nil {
 		t.Fatalf("bind delete card 2: %v", err)
@@ -643,31 +639,4 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 			assertNoHubTopologyLeak(t, fmt.Sprintf("%s/%s", lang, key), i18n.T(lang, key))
 		}
 	}
-}
-
-func TestWebPublishToolSchemaPortableForGemini(t *testing.T) {
-	h := newTestHub(t)
-	fakeExtOf(h).installations = integration.Manager(t)
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
-	connectAssistant(t, h)
-	var found, reviews []proto.Tool
-	for _, tl := range h.mcpTools(true) {
-		switch tl.Name {
-		case "review_shares_list", "review_comments_get":
-			reviews = append(reviews, tl)
-		case assistantwire.ArtifactToolName:
-			found = append(found, tl)
-		}
-	}
-	if update.ThisEdition.Marker() == "" {
-		mcptoolgolden.CheckList(t, mcptoolgolden.Dir, "publishing-reviews", reviews)
-	} else {
-		requireThat(t, len(reviews) == 0, "a build without external-review offers %d review tools", len(reviews))
-	}
-	requireThat(t, len(found) == 1, "web_publish is offered %d times with artifacts.public_origin configured, want once", len(found))
-	if problems := toolschema.Problems(found[0].InputSchema); len(problems) > 0 {
-		t.Fatalf("web_publish schema has Gemini problems: %v", problems)
-	}
-	assertNoEmptyToolEnums(t, found)
-	assertToolSchemaTypes(t, found)
 }

@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -33,10 +33,12 @@ import (
 // write's Origin must be the publishing origin, so another site cannot send a request with the owner's cookie.
 
 const (
-	artifactOwnerSessionTTL        = 30 * 24 * time.Hour
-	artifactOwnerRenewAfter        = time.Hour
-	hdrArtifactServedOrigin        = "X-Persona-Artifact-Origin"     // the publishing origin an entry hub received a request on
-	hdrArtifactAppOrigin           = "X-Persona-Artifact-App-Origin" // the entry hub's web app origin, for the sign-in redirect
+	artifactOwnerSessionTTL = 30 * 24 * time.Hour
+	artifactOwnerRenewAfter = time.Hour
+	hdrArtifactServedOrigin = "X-Persona-Artifact-Origin" // the publishing origin an entry hub received a request on
+	hdrArtifactAppOrigin    = "X-Persona-Artifact-App-Origin"
+	// HeaderAppOrigin is the entry hub app origin header forwarded on member requests.
+	HeaderAppOrigin                = hdrArtifactAppOrigin // the entry hub's web app origin, for the sign-in redirect
 	artifactStateMaxBody           = artifactrules.StateMaxBody
 	artifactStateBatchMax          = artifactrules.StateBatchMax
 	artifactStateAgentMaxReadBytes = artifactrules.StateAgentMaxReadBytes
@@ -53,15 +55,15 @@ const (
 
 // --- Responses ------------------------------------------------------------------------------------------------------
 
-func (h *Hub) artifactStateErr(w http.ResponseWriter, r *http.Request, status int, code string, extra map[string]any) {
-	body := map[string]any{"code": code, "error": i18n.T(h.requestLang(r), artifactrules.StateErrorKey(code))}
+func (h *Service) artifactStateErr(w http.ResponseWriter, r *http.Request, status int, code string, extra map[string]any) {
+	body := map[string]any{"code": code, "error": i18n.T(h.RequestLang(r), artifactrules.StateErrorKey(code))}
 	for k, v := range extra {
 		body[k] = v
 	}
 	artifactrules.WriteStateJSON(w, r, status, body)
 }
 
-func (h *Hub) artifactStateRateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration) {
+func (h *Service) artifactStateRateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration) {
 	secs := max(1, int(wait.Round(time.Second)/time.Second))
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	h.artifactStateErr(w, r, http.StatusTooManyRequests, "RATE_LIMITED", map[string]any{"retry_after": secs})
@@ -69,12 +71,12 @@ func (h *Hub) artifactStateRateLimited(w http.ResponseWriter, r *http.Request, w
 
 // artifactStateUnavailable is the answer when the page's storage cannot be reached right now (also on an entry hub
 // that cannot reach the center): 503, so the page retries instead of treating the page as gone.
-func (h *Hub) artifactStateUnavailable(w http.ResponseWriter, r *http.Request) {
+func (h *Service) artifactStateUnavailable(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Retry-After", "5")
 	h.artifactStateErr(w, r, http.StatusServiceUnavailable, "UNAVAILABLE", nil)
 }
 
-func (h *Hub) writeArtifactStateErr(w http.ResponseWriter, r *http.Request, err error, page bool) {
+func (h *Service) writeArtifactStateErr(w http.ResponseWriter, r *http.Request, err error, page bool) {
 	var conflict *db.ArtifactStateConflictError
 	if errors.As(err, &conflict) {
 		var cur any
@@ -96,11 +98,11 @@ func (h *Hub) writeArtifactStateErr(w http.ResponseWriter, r *http.Request, err 
 
 // artifactServedOrigin is the publishing origin the request arrived on: the one this hub matched, or the one the
 // entry hub that passed the request on received it on.
-func (h *Hub) artifactServedOrigin(r *http.Request) string {
+func (h *Service) artifactServedOrigin(r *http.Request) string {
 	if o, _ := r.Context().Value(artifactServedOriginKey{}).(string); o != "" {
 		return o
 	}
-	if _, forwarded := forwardedOf(r); forwarded {
+	if h.IsForwarded(r) {
 		if o, err := canonicalArtifactOrigin(r.Header.Get(hdrArtifactServedOrigin)); err == nil && o != "" {
 			return o
 		}
@@ -111,11 +113,11 @@ func (h *Hub) artifactServedOrigin(r *http.Request) string {
 // artifactWriteOriginOK is the CSRF check of every write: its Origin is the publishing origin the request came to,
 // or this hub's publishing origin or one of its aliases. The Host is not used: an entry hub rewrites it. The pure
 // verdict lives in artifactrules.WriteOriginAllowed.
-func (h *Hub) artifactWriteOriginOK(r *http.Request, served string) bool {
+func (h *Service) artifactWriteOriginOK(r *http.Request, served string) bool {
 	return artifactrules.WriteOriginAllowed(r.Header.Values("Origin"), served, h.artifactsOrigin(), h.localArtifactsAliasOrigins())
 }
 
-func (h *Hub) artifactAnonymousKeys(r *http.Request, tokenHash string) []artifactrules.RateKey {
+func (h *Service) artifactAnonymousKeys(r *http.Request, tokenHash string) []artifactrules.RateKey {
 	return []artifactrules.RateKey{
 		artifactrules.NewRateKey("anon:ip:"+artifactrules.SourceKey(r.RemoteAddr), artifactrules.RateAnonIP),
 		artifactrules.NewRateKey("anon:page:"+tokenHash, artifactrules.RateAnonPage),
@@ -124,7 +126,7 @@ func (h *Hub) artifactAnonymousKeys(r *http.Request, tokenHash string) []artifac
 
 // resolveArtifactStateCaller finds the page (an online published page, or a live preview) and who is asking, spending
 // the matching rate limits. It writes the response and returns false when the request goes no further.
-func (h *Hub) resolveArtifactStateCaller(w http.ResponseWriter, r *http.Request, s *db.DB, isPreview bool, tokenHash string, now time.Time) (artifactrules.Caller, bool) {
+func (h *Service) resolveArtifactStateCaller(w http.ResponseWriter, r *http.Request, s *db.DB, isPreview bool, tokenHash string, now time.Time) (artifactrules.Caller, bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	if isPreview {
@@ -206,7 +208,7 @@ type artifactStateListDTO = artifactrules.StateListDTO
 // --- Routes ---------------------------------------------------------------------------------------------------------
 
 // serveArtifactPlatform answers a page's platform route on the center (rel starts with __state/ or __persona/).
-func (h *Hub) serveArtifactPlatform(w http.ResponseWriter, r *http.Request, isPreview bool, token, rel string) {
+func (h *Service) serveArtifactPlatform(w http.ResponseWriter, r *http.Request, isPreview bool, token, rel string) {
 	if !artifactrules.PublishingMethodAllowed(r.Method, rel, isPreview) {
 		artifactNotFound(w, r)
 		return
@@ -230,7 +232,7 @@ func (h *Hub) serveArtifactPlatform(w http.ResponseWriter, r *http.Request, isPr
 	h.serveArtifactState(w, r, isPreview, hashToken(token), strings.TrimPrefix(rel, "__state/"), now)
 }
 
-func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPreview bool, tokenHash, route string, now time.Time) {
+func (h *Service) serveArtifactState(w http.ResponseWriter, r *http.Request, isPreview bool, tokenHash, route string, now time.Time) {
 	if r.Header.Get(artifactrules.StateHeader) != "1" {
 		h.artifactStateErr(w, r, http.StatusForbidden, "FORBIDDEN", nil)
 		return
@@ -332,7 +334,7 @@ func (h *Hub) serveArtifactState(w http.ResponseWriter, r *http.Request, isPrevi
 	}
 }
 
-func (h *Hub) serveArtifactStateQuota(ctx context.Context, w http.ResponseWriter, r *http.Request, s *db.DB, caller artifactrules.Caller, now time.Time) {
+func (h *Service) serveArtifactStateQuota(ctx context.Context, w http.ResponseWriter, r *http.Request, s *db.DB, caller artifactrules.Caller, now time.Time) {
 	if caller.Mode() == artifactrules.ModeVisitor {
 		h.artifactStateErr(w, r, http.StatusUnauthorized, "OWNER_REQUIRED", nil)
 		return
@@ -353,7 +355,7 @@ func (h *Hub) serveArtifactStateQuota(ctx context.Context, w http.ResponseWriter
 	})
 }
 
-func (h *Hub) serveArtifactStateItem(ctx context.Context, w http.ResponseWriter, r *http.Request, s *db.DB, caller artifactrules.Caller, scope string, now time.Time) {
+func (h *Service) serveArtifactStateItem(ctx context.Context, w http.ResponseWriter, r *http.Request, s *db.DB, caller artifactrules.Caller, scope string, now time.Time) {
 	key, ok := artifactrules.StateKeyParam(r)
 	if !ok {
 		h.artifactStateErr(w, r, http.StatusBadRequest, "INVALID_KEY", nil)
@@ -428,8 +430,8 @@ func (h *Hub) serveArtifactStateItem(ctx context.Context, w http.ResponseWriter,
 
 // artifactSignInAppOrigin is the Persona web app the sign-in sends the owner to: the entry hub's own app when the
 // request came through one (so the owner lands where they are already signed in), else this hub's.
-func (h *Hub) artifactSignInAppOrigin(r *http.Request) string {
-	if _, forwarded := forwardedOf(r); forwarded {
+func (h *Service) artifactSignInAppOrigin(r *http.Request) string {
+	if h.IsForwarded(r) {
 		if want := strings.TrimSpace(r.Header.Get(hdrArtifactAppOrigin)); want != "" {
 			for _, o := range h.artifactAppOrigins() {
 				if o == want {
@@ -444,7 +446,7 @@ func (h *Hub) artifactSignInAppOrigin(r *http.Request) string {
 	return ""
 }
 
-func (h *Hub) serveArtifactOwnerAuth(w http.ResponseWriter, r *http.Request, token, action string, now time.Time) {
+func (h *Service) serveArtifactOwnerAuth(w http.ResponseWriter, r *http.Request, token, action string, now time.Time) {
 	tokenHash := hashToken(token)
 	switch action {
 	case "login", "claim":

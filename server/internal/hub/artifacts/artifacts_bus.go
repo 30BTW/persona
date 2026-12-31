@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
@@ -91,22 +90,11 @@ type meshArtifactDraftSettled struct {
 	Event     assistantwire.ArtifactDraftSettledEvent `json:"event"`
 }
 
-func init() {
-	handleTypedBus(assistantwire.MethodArtifactsConfig, "artifacts config: ", (*Hub).busArtifactsConfig)
-	handleTypedBus(assistantwire.MethodArtifactsBlobsHas, "artifacts blobs has: ", (*Hub).busArtifactsBlobsHas)
-	handleTypedBus(assistantwire.MethodArtifactsBlobPut, "artifacts blob put: ", (*Hub).busArtifactsBlobPut)
-	handleTypedBus(assistantwire.MethodArtifactsDraftSubmit, "artifacts draft submit: ", (*Hub).busArtifactsDraftSubmit)
-	handleTypedBus(assistantwire.MethodArtifactsDraftBindCard, "artifacts draft bind card: ", (*Hub).busArtifactsDraftBindCard)
-	handleTypedBus(assistantwire.MethodArtifactsDraftWithdraw, "artifacts draft withdraw: ", (*Hub).busArtifactsDraftWithdraw)
-	handleTypedBus(assistantwire.MethodArtifactsUnpublish, "artifacts unpublish: ", (*Hub).busArtifactsUnpublish)
-	handleTypedBus(assistantwire.MethodArtifactsConversationList, "artifacts conversation list: ", (*Hub).busArtifactsConversationList)
-}
-
-func (h *Hub) requireArtifactManagerBus(c *busConn) error {
-	if c == nil || c.ident.Role != bus.RoleManager {
+func (h *Service) requireArtifactManagerBus(c BusConnection) error {
+	if c == nil || !c.IsManager() {
 		return &rpc.Error{Code: "forbidden", Message: "only managers can access web publishing drafting RPCs"}
 	}
-	if c.managerID() == "" || strings.HasPrefix(c.managerID(), artifactPeerManagerPrefix) {
+	if c.ManagerID() == "" || strings.HasPrefix(c.ManagerID(), artifactPeerManagerPrefix) {
 		return &rpc.Error{Code: "forbidden", Message: "invalid manager identity for web publishing"}
 	}
 	return nil
@@ -133,17 +121,17 @@ func errArtifactBusDisabled() error {
 	return &rpc.Error{Code: "disabled", Message: "web publishing is not configured; set artifacts.public_origin in hub.json"}
 }
 
-func (h *Hub) forwardArtifactBusRPC(ctx context.Context, c *busConn, method string, params any, out any) error {
+func (h *Service) forwardArtifactBusRPC(ctx context.Context, c BusConnection, method string, params any, out any) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return &rpc.Error{Code: "invalid_request", Message: err.Error()}
 	}
 	req := meshArtifactsBusReq{
 		Method:    method,
-		ManagerID: c.managerID(),
+		ManagerID: c.ManagerID(),
 		Params:    raw,
 	}
-	if err := h.peerComponent().MeshCall(ctx, h.peerComponent().CenterID(), federation.MeshMethodArtifactsBus, req, out); err != nil {
+	if err := h.Mesh().MeshCall(ctx, h.Mesh().CenterID(), federation.MeshMethodArtifactsBus, req, out); err != nil {
 		var re *rpc.Error
 		if errors.As(err, &re) && isArtifactRPCErrorCode(re.Code) {
 			return re
@@ -156,7 +144,7 @@ func (h *Hub) forwardArtifactBusRPC(ctx context.Context, c *busConn, method stri
 // registerArtifactMeshHandlers binds the web-publishing mesh methods to the
 // artifact owners' handlers. Federation keeps only the authenticated-origin
 // policy in peer_auth.go; the business logic stays with artifacts.
-func (h *Hub) registerArtifactMeshHandlers(p *federation.Peer) {
+func (h *Service) registerArtifactMeshHandlers(p Mesh) {
 	p.RegisterMeshHandler(federation.MeshMethodArtifactsBus, h.meshHandleArtifactsBus, 30*time.Second)
 	p.RegisterMeshHandler(federation.MeshMethodArtifactsCardRaise, h.meshHandleArtifactsCardRaise, 0)
 	p.RegisterMeshHandler(federation.MeshMethodArtifactsCardResolve, h.meshHandleArtifactsCardResolve, 0)
@@ -164,18 +152,18 @@ func (h *Hub) registerArtifactMeshHandlers(p *federation.Peer) {
 	p.RegisterMeshHandler(federation.MeshMethodArtifactsStateSettled, h.meshHandleArtifactsStateSettled, 0)
 }
 
-func (h *Hub) verifyArtifactMeshMember(from string) error {
-	if !h.peerComponent().IsCenter() || from == "" || from == h.hubID() {
+func (h *Service) verifyArtifactMeshMember(from string) error {
+	if !h.Mesh().IsCenter() || from == "" || from == h.HubID() {
 		return errArtifactBusUnavailable()
 	}
-	rec := h.peerComponent().RecordOf(from)
-	if rec == nil || rec.Center != h.hubID() {
+	rec := h.Mesh().RecordOf(from)
+	if rec == nil || rec.Center != h.HubID() {
 		return &rpc.Error{Code: "forbidden", Message: "sender is not authorized for web publishing relay"}
 	}
 	return nil
 }
 
-func (h *Hub) meshHandleArtifactsBus(ctx context.Context, from string, params json.RawMessage) (any, error) {
+func (h *Service) meshHandleArtifactsBus(ctx context.Context, from string, params json.RawMessage) (any, error) {
 	if err := h.verifyArtifactMeshMember(from); err != nil {
 		return nil, err
 	}
@@ -283,30 +271,30 @@ func (h *Hub) meshHandleArtifactsBus(ctx context.Context, from string, params js
 	}
 }
 
-func (h *Hub) relayMemberArtifactCardRaise(managerID string, ix proto.Interaction) {
-	if !h.peerComponent().IsMember() || managerID == "" || ix.ID == "" {
+func (h *Service) relayMemberArtifactCardRaise(managerID string, ix proto.Interaction) {
+	if !h.Mesh().IsMember() || managerID == "" || ix.ID == "" {
 		return
 	}
-	centerID := h.peerComponent().CenterID()
+	centerID := h.Mesh().CenterID()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = h.peerComponent().MeshCall(ctx, centerID, federation.MeshMethodArtifactsCardRaise, meshArtifactCardRaise{
+		_ = h.Mesh().MeshCall(ctx, centerID, federation.MeshMethodArtifactsCardRaise, meshArtifactCardRaise{
 			ManagerID:   managerID,
 			Interaction: ix,
 		}, nil)
 	}()
 }
 
-func (h *Hub) relayMemberArtifactCardResolve(managerID, interactionID string, createdAt time.Time) {
-	if !h.peerComponent().IsMember() || managerID == "" || interactionID == "" {
+func (h *Service) relayMemberArtifactCardResolve(managerID, interactionID string, createdAt time.Time) {
+	if !h.Mesh().IsMember() || managerID == "" || interactionID == "" {
 		return
 	}
-	centerID := h.peerComponent().CenterID()
+	centerID := h.Mesh().CenterID()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = h.peerComponent().MeshCall(ctx, centerID, federation.MeshMethodArtifactsCardResolve, meshArtifactCardResolve{
+		_ = h.Mesh().MeshCall(ctx, centerID, federation.MeshMethodArtifactsCardResolve, meshArtifactCardResolve{
 			ManagerID: managerID,
 			ID:        interactionID,
 			CreatedAt: createdAt,
@@ -314,7 +302,7 @@ func (h *Hub) relayMemberArtifactCardResolve(managerID, interactionID string, cr
 	}()
 }
 
-func (h *Hub) meshHandleArtifactsCardRaise(ctx context.Context, from string, params json.RawMessage) (any, error) {
+func (h *Service) meshHandleArtifactsCardRaise(ctx context.Context, from string, params json.RawMessage) (any, error) {
 	if err := h.verifyArtifactMeshMember(from); err != nil {
 		return nil, err
 	}
@@ -327,26 +315,26 @@ func (h *Hub) meshHandleArtifactsCardRaise(ctx context.Context, from string, par
 		return nil, &rpc.Error{Code: "invalid_request", Message: "invalid web publishing confirmation card"}
 	}
 	s, ok := h.artifactStore()
-	if !ok || h.hubID() == "" {
+	if !ok || h.HubID() == "" {
 		return nil, errArtifactBusUnavailable()
 	}
 	storedMgr := artifactPeerManagerKey(from, req.ManagerID)
-	draft, err := s.GetPendingArtifactDraftByInteraction(ctx, h.hubID(), req.Interaction.ID)
+	draft, err := s.GetPendingArtifactDraftByInteraction(ctx, h.HubID(), req.Interaction.ID)
 	boundDraft := err == nil && draft.SourceManager == storedMgr
-	boundState := !boundDraft && h.artifacts.pending.HasInteraction(time.Now().UTC(), h.hubID(), storedMgr, req.Interaction.ID)
+	boundState := !boundDraft && h.artifacts.pending.HasInteraction(time.Now().UTC(), h.HubID(), storedMgr, req.Interaction.ID)
 	if !boundDraft && !boundState {
 		return nil, &rpc.Error{Code: "not_found", Message: "bound confirmation not found for confirmation card"}
 	}
 	ix := req.Interaction
-	stored, ok := h.reported.cards.PublishConfirmation(storedMgr, ix)
+	stored, ok := h.PublishConfirmation(storedMgr, ix)
 	if !ok {
 		return nil, &rpc.Error{Code: "forbidden", Message: "confirmation card belongs to another manager"}
 	}
-	h.broadcast(proto.NewInteractionEvent(stored))
+	h.BroadcastEvent(proto.NewInteractionEvent(stored))
 	return map[string]any{"ok": true}, nil
 }
 
-func (h *Hub) meshHandleArtifactsCardResolve(_ context.Context, from string, params json.RawMessage) (any, error) {
+func (h *Service) meshHandleArtifactsCardResolve(_ context.Context, from string, params json.RawMessage) (any, error) {
 	if err := h.verifyArtifactMeshMember(from); err != nil {
 		return nil, err
 	}
@@ -360,36 +348,36 @@ func (h *Hub) meshHandleArtifactsCardResolve(_ context.Context, from string, par
 	return map[string]any{"ok": true}, nil
 }
 
-func (h *Hub) clearRelayedArtifactCard(storedManager, interactionID string, createdAt time.Time) {
+func (h *Service) clearRelayedArtifactCard(storedManager, interactionID string, createdAt time.Time) {
 	if storedManager == "" || interactionID == "" {
 		return
 	}
-	current, ok := h.reported.cards.EndConfirmation(storedManager, interactionID, createdAt)
+	current, ok := h.EndConfirmation(storedManager, interactionID, createdAt)
 	if !ok {
 		return
 	}
-	h.push.withdraw(current.ID, current.CreatedAt)
-	h.push.resolvedPushOver(current.ID)
-	h.broadcastInteractionResolved(current, proto.NewInteractionResolvedEvent(current))
+	h.WithdrawInteractionPush(current.ID, current.CreatedAt)
+
+	h.BroadcastResolvedInteraction(current, proto.NewInteractionResolvedEvent(current))
 }
 
-func (h *Hub) meshHandleArtifactsDraftSettled(_ context.Context, from string, params json.RawMessage) (any, error) {
-	if !h.peerComponent().IsMember() || from == "" || from != h.peerComponent().CenterID() {
+func (h *Service) meshHandleArtifactsDraftSettled(_ context.Context, from string, params json.RawMessage) (any, error) {
+	if !h.Mesh().IsMember() || from == "" || from != h.Mesh().CenterID() {
 		return nil, &rpc.Error{Code: "forbidden", Message: "unauthorized draft settlement"}
 	}
 	var req meshArtifactDraftSettled
 	if err := json.Unmarshal(params, &req); err != nil || req.ManagerID == "" {
 		return nil, &rpc.Error{Code: "invalid_request", Message: "invalid draft settlement payload"}
 	}
-	_ = h.notifyBus(req.ManagerID, assistantwire.EventArtifactDraftSettled, req.Event)
+	_ = h.NotifyBus(req.ManagerID, assistantwire.EventArtifactDraftSettled, req.Event)
 	return map[string]any{"ok": true}, nil
 }
 
-func (h *Hub) busArtifactsConfig(ctx context.Context, c *busConn, _ buswire.None) (assistantwire.ArtifactBusConfig, error) {
+func (h *Service) BusArtifactsConfig(ctx context.Context, c BusConnection, _ buswire.None) (assistantwire.ArtifactBusConfig, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactBusConfig{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactBusConfig
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsConfig.Name, buswire.None{}, &out); err != nil {
 			return assistantwire.ArtifactBusConfig{}, err
@@ -399,7 +387,7 @@ func (h *Hub) busArtifactsConfig(ctx context.Context, c *busConn, _ buswire.None
 	return h.handleArtifactsConfig()
 }
 
-func (h *Hub) handleArtifactsConfig() (assistantwire.ArtifactBusConfig, error) {
+func (h *Service) handleArtifactsConfig() (assistantwire.ArtifactBusConfig, error) {
 	origin := h.artifactsOrigin()
 	if origin == "" {
 		return assistantwire.ArtifactBusConfig{Enabled: false}, nil
@@ -408,8 +396,8 @@ func (h *Hub) handleArtifactsConfig() (assistantwire.ArtifactBusConfig, error) {
 	return assistantwire.ArtifactBusConfig{
 		Enabled:         true,
 		PublicOrigin:    origin,
-		Mode:            h.cfg.Artifacts.effectiveMode(),
-		DefaultNetwork:  h.cfg.Artifacts.effectiveDefaultNetwork(),
+		Mode:            h.ConfigView().Artifacts().effectiveMode(),
+		DefaultNetwork:  h.ConfigView().Artifacts().effectiveDefaultNetwork(),
 		DefaultExpiry:   7,
 		MaxSiteBytes:    limits.MaxSiteBytes,
 		MaxFileBytes:    limits.MaxFileBytes,
@@ -418,11 +406,11 @@ func (h *Hub) handleArtifactsConfig() (assistantwire.ArtifactBusConfig, error) {
 	}, nil
 }
 
-func (h *Hub) busArtifactsBlobsHas(ctx context.Context, c *busConn, p assistantwire.ArtifactBlobsHasParams) (assistantwire.ArtifactBlobsHasResult, error) {
+func (h *Service) BusArtifactsBlobsHas(ctx context.Context, c BusConnection, p assistantwire.ArtifactBlobsHasParams) (assistantwire.ArtifactBlobsHasResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactBlobsHasResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactBlobsHasResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsBlobsHas.Name, p, &out); err != nil {
 			return assistantwire.ArtifactBlobsHasResult{}, err
@@ -432,7 +420,7 @@ func (h *Hub) busArtifactsBlobsHas(ctx context.Context, c *busConn, p assistantw
 	return h.handleArtifactsBlobsHas(ctx, p)
 }
 
-func (h *Hub) handleArtifactsBlobsHas(ctx context.Context, p assistantwire.ArtifactBlobsHasParams) (assistantwire.ArtifactBlobsHasResult, error) {
+func (h *Service) handleArtifactsBlobsHas(ctx context.Context, p assistantwire.ArtifactBlobsHasParams) (assistantwire.ArtifactBlobsHasResult, error) {
 	if h.artifactsOrigin() == "" {
 		return assistantwire.ArtifactBlobsHasResult{}, errArtifactBusDisabled()
 	}
@@ -462,21 +450,21 @@ func (h *Hub) handleArtifactsBlobsHas(ctx context.Context, p assistantwire.Artif
 	return assistantwire.ArtifactBlobsHasResult{Present: present}, nil
 }
 
-func (h *Hub) busArtifactsBlobPut(ctx context.Context, c *busConn, p assistantwire.ArtifactBlobPutParams) (assistantwire.ArtifactBlobPutResult, error) {
+func (h *Service) BusArtifactsBlobPut(ctx context.Context, c BusConnection, p assistantwire.ArtifactBlobPutParams) (assistantwire.ArtifactBlobPutResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactBlobPutResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactBlobPutResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsBlobPut.Name, p, &out); err != nil {
 			return assistantwire.ArtifactBlobPutResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsBlobPut(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsBlobPut(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsBlobPut(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactBlobPutParams) (assistantwire.ArtifactBlobPutResult, error) {
+func (h *Service) handleArtifactsBlobPut(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactBlobPutParams) (assistantwire.ArtifactBlobPutResult, error) {
 	if h.artifactsOrigin() == "" {
 		return assistantwire.ArtifactBlobPutResult{}, errArtifactBusDisabled()
 	}
@@ -501,11 +489,11 @@ func errArtifactManagerOwnerUnbound() error {
 	}
 }
 
-func (h *Hub) busArtifactsDraftSubmit(ctx context.Context, c *busConn, p assistantwire.ArtifactDraftSubmitParams) (assistantwire.ArtifactDraftSubmitResult, error) {
+func (h *Service) BusArtifactsDraftSubmit(ctx context.Context, c BusConnection, p assistantwire.ArtifactDraftSubmitParams) (assistantwire.ArtifactDraftSubmitResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactDraftSubmitResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		p.SourceMachineName, p.SourceSessionTitle = h.resolveArtifactOriginDisplay(
 			strings.TrimSpace(string(p.MachineID)),
 			strings.TrimSpace(string(p.ConversationID)),
@@ -518,10 +506,10 @@ func (h *Hub) busArtifactsDraftSubmit(ctx context.Context, c *busConn, p assista
 		}
 		return out, nil
 	}
-	return h.handleArtifactsDraftSubmit(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsDraftSubmit(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactDraftSubmitParams) (assistantwire.ArtifactDraftSubmitResult, error) {
+func (h *Service) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactDraftSubmitParams) (assistantwire.ArtifactDraftSubmitResult, error) {
 	if h.artifactsOrigin() == "" {
 		return assistantwire.ArtifactDraftSubmitResult{}, errArtifactBusDisabled()
 	}
@@ -529,7 +517,7 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 	if !ok {
 		return assistantwire.ArtifactDraftSubmitResult{}, errArtifactBusUnavailable()
 	}
-	issuer := h.hubID()
+	issuer := h.HubID()
 	ownerSubject, err := s.ResolveArtifactManagerOwner(ctx, issuer, caller.ownerLookupManagerID())
 	if err != nil {
 		if errors.Is(err, db.ErrOwnerAdmission) {
@@ -541,21 +529,21 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 		issuer, ownerSubject, caller.storedManagerID(), time.Now().UTC(), p)
 }
 
-func (h *Hub) busArtifactsDraftBindCard(ctx context.Context, c *busConn, p assistantwire.ArtifactDraftBindCardParams) (buswire.None, error) {
+func (h *Service) BusArtifactsDraftBindCard(ctx context.Context, c BusConnection, p assistantwire.ArtifactDraftBindCardParams) (buswire.None, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return buswire.None{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out buswire.None
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsDraftBindCard.Name, p, &out); err != nil {
 			return buswire.None{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsDraftBindCard(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsDraftBindCard(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsDraftBindCard(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactDraftBindCardParams) (buswire.None, error) {
+func (h *Service) handleArtifactsDraftBindCard(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactDraftBindCardParams) (buswire.None, error) {
 	if p.DraftID == "" || p.InteractionID == "" || p.PublishLabel == "" || p.DeclineLabel == "" || p.ExpectedRevision <= 0 {
 		return buswire.None{}, &rpc.Error{Code: "invalid_request", Message: "draft_id, expected_revision, interaction_id, publish_label and decline_label are required"}
 	}
@@ -563,7 +551,7 @@ func (h *Hub) handleArtifactsDraftBindCard(ctx context.Context, caller artifactB
 	if !ok {
 		return buswire.None{}, errArtifactBusUnavailable()
 	}
-	err := s.BindArtifactDraftInteraction(ctx, h.hubID(), caller.storedManagerID(), string(p.DraftID), p.ExpectedRevision, string(p.InteractionID), db.ArtifactInteractionBinding{
+	err := s.BindArtifactDraftInteraction(ctx, h.HubID(), caller.storedManagerID(), string(p.DraftID), p.ExpectedRevision, string(p.InteractionID), db.ArtifactInteractionBinding{
 		QuestionText:     p.QuestionText,
 		PublishLabel:     p.PublishLabel,
 		PublishAutoLabel: p.PublishAutoLabel,
@@ -584,21 +572,21 @@ func (h *Hub) handleArtifactsDraftBindCard(ctx context.Context, caller artifactB
 	return buswire.None{}, nil
 }
 
-func (h *Hub) busArtifactsDraftWithdraw(ctx context.Context, c *busConn, p assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error) {
+func (h *Service) BusArtifactsDraftWithdraw(ctx context.Context, c BusConnection, p assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactDraftWithdrawResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactDraftWithdrawResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsDraftWithdraw.Name, p, &out); err != nil {
 			return assistantwire.ArtifactDraftWithdrawResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsDraftWithdraw(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsDraftWithdraw(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsDraftWithdraw(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error) {
+func (h *Service) handleArtifactsDraftWithdraw(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error) {
 	if p.DraftID == "" {
 		return assistantwire.ArtifactDraftWithdrawResult{}, &rpc.Error{Code: "invalid_request", Message: "draft_id is required"}
 	}
@@ -606,7 +594,7 @@ func (h *Hub) handleArtifactsDraftWithdraw(ctx context.Context, caller artifactB
 	if !ok {
 		return assistantwire.ArtifactDraftWithdrawResult{}, errArtifactBusUnavailable()
 	}
-	issuer := h.hubID()
+	issuer := h.HubID()
 	ownerSubject, err := s.ResolveArtifactManagerOwner(ctx, issuer, caller.ownerLookupManagerID())
 	if err != nil {
 		if errors.Is(err, db.ErrOwnerAdmission) {
@@ -635,21 +623,21 @@ func (h *Hub) handleArtifactsDraftWithdraw(ctx context.Context, caller artifactB
 	}, nil
 }
 
-func (h *Hub) busArtifactsUnpublish(ctx context.Context, c *busConn, p assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error) {
+func (h *Service) BusArtifactsUnpublish(ctx context.Context, c BusConnection, p assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactUnpublishResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactUnpublishResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsUnpublish.Name, p, &out); err != nil {
 			return assistantwire.ArtifactUnpublishResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsUnpublish(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsUnpublish(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsUnpublish(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error) {
+func (h *Service) handleArtifactsUnpublish(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error) {
 	if !p.Interactive {
 		return assistantwire.ArtifactUnpublishResult{}, &rpc.Error{Code: "forbidden", Message: "only interactive owner conversations can unpublish a live page"}
 	}
@@ -660,7 +648,7 @@ func (h *Hub) handleArtifactsUnpublish(ctx context.Context, caller artifactBusCa
 	if !ok {
 		return assistantwire.ArtifactUnpublishResult{}, errArtifactBusUnavailable()
 	}
-	issuer := h.hubID()
+	issuer := h.HubID()
 	ownerSubject, err := s.ResolveArtifactManagerOwner(ctx, issuer, caller.ownerLookupManagerID())
 	if err != nil {
 		if errors.Is(err, db.ErrOwnerAdmission) {
@@ -688,26 +676,26 @@ func (h *Hub) handleArtifactsUnpublish(ctx context.Context, caller artifactBusCa
 	}, nil
 }
 
-func (h *Hub) busArtifactsConversationList(ctx context.Context, c *busConn, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
+func (h *Service) BusArtifactsConversationList(ctx context.Context, c BusConnection, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactConversationListResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactConversationListResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsConversationList.Name, p, &out); err != nil {
 			return assistantwire.ArtifactConversationListResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsConversationList(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsConversationList(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsConversationList(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
+func (h *Service) handleArtifactsConversationList(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
 	s, ok := h.artifactStore()
 	if !ok {
 		return assistantwire.ArtifactConversationListResult{}, errArtifactBusUnavailable()
 	}
-	issuer := h.hubID()
+	issuer := h.HubID()
 	ownerSubject, err := s.ResolveArtifactManagerOwner(ctx, issuer, caller.ownerLookupManagerID())
 	if err != nil {
 		if errors.Is(err, db.ErrOwnerAdmission) {

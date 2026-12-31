@@ -20,6 +20,8 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -40,7 +42,7 @@ type artifactStateMeshFixture struct {
 func newArtifactStateMeshFixture(t *testing.T) *artifactStateMeshFixture {
 	t.Helper()
 	store := setupTestDB(t)
-	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{
+	center, member, _ := startArtifactMeshPair(t, store, &artifactowner.ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
 	})
 	ctx := t.Context()
@@ -152,7 +154,7 @@ func newArtifactStateMeshFixture(t *testing.T) *artifactStateMeshFixture {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("member publish %s = %d %s", title, resp.StatusCode, raw)
 		}
-		var out artifactSingleResponse
+		var out artifactapp.SingleResponse
 		_ = json.Unmarshal(raw, &out)
 		return assistantwire.ArtifactID(out.Artifact.ArtifactID)
 	}
@@ -173,7 +175,7 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := center.h.openArtifactLinkToken(art.TokenSealed)
+	raw, err := center.h.artifactOwner().OpenArtifactLinkToken(art.TokenSealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +283,7 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 	if w := visit(addrB, http.MethodPost, "__state/guest-append/append", `{"value":"another visitor"}`); w.Code != http.StatusCreated {
 		t.Fatalf("another address via entry = %d %s", w.Code, w.Body.String())
 	}
-	big := `{"value":"` + strings.Repeat("x", artifactGuestAppendMaxValue) + `"}`
+	big := `{"value":"` + strings.Repeat("x", artifactrules.GuestAppendMaxValue) + `"}`
 	if w := visit("192.0.2.43:1000", http.MethodPost, "__state/guest-append/append", big); w.Code != http.StatusRequestEntityTooLarge || codeOf(w) != "VALUE_TOO_LARGE" {
 		t.Fatalf("oversized entry via entry = %d %s", w.Code, w.Body.String())
 	}

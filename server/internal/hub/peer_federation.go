@@ -173,7 +173,7 @@ func (p federationPort) RecordFacts() federation.RecordFacts {
 	return federation.RecordFacts{
 		Endpoints:    h.meshEndpoints(false),
 		Machines:     h.recordEntries(),
-		AppOrigins:   h.localArtifactAppOrigins(),
+		AppOrigins:   h.artifactOwner().LocalAppOrigins(),
 		ShareOrigins: h.sharing().LocalPublicShareOrigins(),
 	}
 }
@@ -184,10 +184,10 @@ func (p federationPort) CenterRecordFacts(ctx context.Context) federation.Center
 		c.SharingOrigin = origin
 		c.SharingDedicated = dedicated
 	}
-	if origin := h.artifactsOrigin(); origin != "" {
+	if origin := h.artifactOwner().Origin(); origin != "" {
 		c.ArtifactsOrigin = origin
-		c.ArtifactsAliasOrigins = h.localArtifactsAliasOrigins()
-		c.ArtifactsAllowIndexing = h.cfg != nil && h.cfg.Artifacts != nil && h.cfg.Artifacts.AllowIndexing
+		c.ArtifactsAliasOrigins = h.artifactOwner().LocalAliasOrigins()
+		c.ArtifactsAllowIndexing = h.artifactOwner().AllowIndexing()
 	}
 	c.SignIn = h.meshSignInIdentity(ctx)
 	c.RevokedMachines, c.RevokedNodeUIDs = h.trust.revocations.Snapshot()
@@ -227,7 +227,7 @@ func (p federationPort) MachineUnrevoke(ctx context.Context, from string, params
 func (h *Hub) peerComponent() *federation.Peer {
 	h.peerFedOnce.Do(func() {
 		h.peerFed = federation.NewPeer(federationPort{h}, &h.tunnel, federation.DecodeMachineCfg[MachineConfig], &h.admin.dr)
-		h.registerArtifactMeshHandlers(h.peerFed)
+		h.artifactOwner().RegisterMeshHandlers(h.peerFed)
 	})
 	return h.peerFed
 }

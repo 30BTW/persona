@@ -33,6 +33,8 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
+	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/node"
@@ -41,11 +43,11 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func startArtifactMeshPair(t *testing.T, centerStore *db.DB, centerArtifacts *ArtifactsConfig) (center, member *artifactMeshNode, memberStore *meshStore) {
+func startArtifactMeshPair(t *testing.T, centerStore *db.DB, centerArtifacts *artifactowner.ArtifactsConfig) (center, member *artifactMeshNode, memberStore *meshStore) {
 	t.Helper()
 	memberStore = newMeshStore()
 
-	startOne := func(id, name, publicURL, masterToken string, st Store, artCfg *ArtifactsConfig) *artifactMeshNode {
+	startOne := func(id, name, publicURL, masterToken string, st Store, artCfg *artifactowner.ArtifactsConfig) *artifactMeshNode {
 		t.Helper()
 		dir := t.TempDir()
 		cfg := defaultConfig()
@@ -133,7 +135,7 @@ func assertNoHubTopologyLeak(t *testing.T, label, text string) {
 
 func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	store := setupTestDB(t)
-	center, member, memberStore := startArtifactMeshPair(t, store, &ArtifactsConfig{
+	center, member, memberStore := startArtifactMeshPair(t, store, &artifactowner.ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
 	})
 	ctx := t.Context()
@@ -176,7 +178,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("member GET /api/v1/artifacts/config = %d %s", resp.StatusCode, raw)
 	}
-	var cfgOut artifactConfigResponse
+	var cfgOut artifactapp.ConfigResponse
 	_ = json.Unmarshal(raw, &cfgOut)
 	if !cfgOut.Enabled || cfgOut.PublicOrigin != "https://pages.example.com" {
 		t.Fatalf("member config = %+v, want enabled=true origin=https://pages.example.com", cfgOut)
@@ -213,7 +215,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("member create draft v1 = %d %s", resp.StatusCode, raw)
 	}
-	var d1Out artifactDraftDetailResponse
+	var d1Out artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(raw, &d1Out)
 	if !strings.HasPrefix(d1Out.PreviewURL, "https://pages.example.com/p/") {
 		t.Fatalf("preview URL = %q, want https://pages.example.com/p/...", d1Out.PreviewURL)
@@ -244,7 +246,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("member publish v1 = %d %s", resp.StatusCode, raw)
 	}
-	var art1 artifactSingleResponse
+	var art1 artifactapp.SingleResponse
 	_ = json.Unmarshal(raw, &art1)
 	if !strings.HasPrefix(art1.Artifact.URL, "https://pages.example.com/s/") {
 		t.Fatalf("published URL = %q, want center publishing origin", art1.Artifact.URL)
@@ -254,14 +256,14 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	// List on member hub matches center hub identically, and Owner B cannot see Owner A's page.
 	_, mListRaw := doArtifactNodeReq(t, member, "entry.example.com", http.MethodGet, "/api/v1/artifacts", tokA, "", nil, nil)
 	_, cListRaw := doArtifactNodeReq(t, center, "center.example.com", http.MethodGet, "/api/v1/artifacts", tokA, "", nil, nil)
-	var mList, cList artifactListResponse
+	var mList, cList artifactapp.ListResponse
 	_ = json.Unmarshal(mListRaw, &mList)
 	_ = json.Unmarshal(cListRaw, &cList)
 	if len(mList.Artifacts) != 1 || len(cList.Artifacts) != 1 || mList.Artifacts[0].ArtifactID != cList.Artifacts[0].ArtifactID {
 		t.Fatalf("member/center lists diverged: member=%+v center=%+v", mList, cList)
 	}
 	_, bListRaw := doArtifactNodeReq(t, member, "entry.example.com", http.MethodGet, "/api/v1/artifacts", tokB, "", nil, nil)
-	var bList artifactListResponse
+	var bList artifactapp.ListResponse
 	_ = json.Unmarshal(bListRaw, &bList)
 	if len(bList.Artifacts) != 0 {
 		t.Fatalf("owner B saw owner A's pages through member: %+v", bList)
@@ -278,7 +280,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("member upload new version ZIP = %d %s", resp.StatusCode, raw)
 	}
-	var d2Out artifactDraftDetailResponse
+	var d2Out artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(raw, &d2Out)
 	pub2Body, _ := json.Marshal(map[string]any{
 		"expected_revision": d2Out.Draft.Revision,
@@ -289,7 +291,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("member publish v2 = %d %s", resp.StatusCode, raw)
 	}
-	var art2 artifactSingleResponse
+	var art2 artifactapp.SingleResponse
 	_ = json.Unmarshal(raw, &art2)
 	if art2.Artifact.URL != art1.Artifact.URL || art2.Artifact.CurrentVersion != 2 {
 		t.Fatalf("v2 url=%q ver=%d, want same %q v2", art2.Artifact.URL, art2.Artifact.CurrentVersion, art1.Artifact.URL)
@@ -311,7 +313,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("member versions = %d %s", resp.StatusCode, raw)
 	}
-	var vers artifactVersionsResponse
+	var vers artifactapp.VersionsResponse
 	_ = json.Unmarshal(raw, &vers)
 	if len(vers.Versions) != 2 || vers.Versions[0].ByKind != "owner" {
 		t.Fatalf("member versions = %+v, want 2 owner versions", vers.Versions)
@@ -321,7 +323,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("member restore v1 = %d %s", resp.StatusCode, raw)
 	}
-	var art3 artifactSingleResponse
+	var art3 artifactapp.SingleResponse
 	_ = json.Unmarshal(raw, &art3)
 	if art3.Artifact.CurrentVersion != 3 {
 		t.Fatalf("restored version = %d, want 3", art3.Artifact.CurrentVersion)
@@ -362,7 +364,7 @@ func TestArtifactsTwoHubUnifiedWebPublishingAndIdentity(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("unconfigured member /artifacts/config = %d %s", resp.StatusCode, raw)
 	}
-	var cfgOff artifactConfigResponse
+	var cfgOff artifactapp.ConfigResponse
 	_ = json.Unmarshal(raw, &cfgOff)
 	if cfgOff.Enabled {
 		t.Fatalf("unconfigured member config enabled=true, want false")
@@ -514,7 +516,7 @@ func (p busClientProvider) Client() *bus.Client { return p.c }
 
 func TestArtifactsTwoHubManagerBusAndWebPublishing(t *testing.T) {
 	store := setupTestDB(t)
-	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{
+	center, member, _ := startArtifactMeshPair(t, store, &artifactowner.ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
 	})
 	ctx := t.Context()
@@ -730,7 +732,7 @@ func TestArtifactsTwoHubManagerBusAndWebPublishing(t *testing.T) {
 
 		// 3. Published pages list via member hub preserves all provenance fields.
 		_, listRaw := doArtifactNodeReq(t, member, "entry.example.com", http.MethodGet, "/api/v1/artifacts", ownerTok, "", nil, nil)
-		var listResp artifactListResponse
+		var listResp artifactapp.ListResponse
 		_ = json.Unmarshal(listRaw, &listResp)
 		if len(listResp.Artifacts) != 1 {
 			t.Fatalf("expected 1 artifact, got %+v", listResp.Artifacts)
@@ -773,12 +775,12 @@ func TestArtifactsTwoHubManagerBusAndWebPublishing(t *testing.T) {
 		v3Bytes := []byte("<!doctype html><html><body>Center Local Hijack</body></html>")
 		v3Sum := sha256.Sum256(v3Bytes)
 		v3SHA := hex.EncodeToString(v3Sum[:])
-		if _, err := center.h.busArtifactsBlobPut(ctx, localCenterMgr, assistantwire.ArtifactBlobPutParams{
+		if _, err := center.h.artifactOwner().BusArtifactsBlobPut(ctx, localCenterMgr, assistantwire.ArtifactBlobPutParams{
 			SHA256: v3SHA, TotalBytes: int64(len(v3Bytes)), Offset: 0, Data: v3Bytes, Done: true,
 		}); err != nil {
 			t.Fatalf("center local blob put: %v", err)
 		}
-		hijackRes, err := center.h.busArtifactsDraftSubmit(ctx, localCenterMgr, assistantwire.ArtifactDraftSubmitParams{
+		hijackRes, err := center.h.artifactOwner().BusArtifactsDraftSubmit(ctx, localCenterMgr, assistantwire.ArtifactDraftSubmitParams{
 			SourceKind:       assistantwire.ArtifactSourceAgentSession,
 			MachineID:        "machine-entry",
 			ConversationID:   "ag-entry-1",
@@ -882,7 +884,7 @@ func TestArtifactsTwoHubManagerBusAndWebPublishing(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("publish assistant draft via member = %d %s", resp.StatusCode, raw)
 	}
-	var asstArt artifactSingleResponse
+	var asstArt artifactapp.SingleResponse
 	_ = json.Unmarshal(raw, &asstArt)
 	unpubRes, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
 		Action:           assistantwire.WebPublishActionUnpublish,
@@ -975,7 +977,7 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 		t.Skip("unix peercred lineage test")
 	}
 	store := setupTestDB(t)
-	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{
+	center, member, _ := startArtifactMeshPair(t, store, &artifactowner.ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
 	})
 	ctx := t.Context()
@@ -1422,7 +1424,7 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 // (503) for storage, never as a missing page, in words that name no hub.
 func TestArtifactsTwoHubPageStorage(t *testing.T) {
 	store := setupTestDB(t)
-	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{PublicOrigin: "https://pages.example.com"})
+	center, member, _ := startArtifactMeshPair(t, store, &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"})
 	tok := artifactTestDevice(t, store, db.DeviceToken{Name: "web", Kind: "web", Role: roleFull})
 
 	// Publish through the entry hub.
@@ -1431,21 +1433,21 @@ func TestArtifactsTwoHubPageStorage(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("draft = %d %s", resp.StatusCode, raw)
 	}
-	var draft artifactDraftDetailResponse
+	var draft artifactapp.DraftDetailResponse
 	_ = json.Unmarshal(raw, &draft)
 	pubBody, _ := json.Marshal(map[string]any{"expected_revision": draft.Draft.Revision, "content_sha256": draft.Draft.ContentSHA256, "confirmed": true, "expires_in_days": 7})
 	resp, raw = doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/artifact-drafts/"+draft.Draft.DraftID+"/publish", tok, "application/json", pubBody, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("publish = %d %s", resp.StatusCode, raw)
 	}
-	var art artifactSingleResponse
+	var art artifactapp.SingleResponse
 	_ = json.Unmarshal(raw, &art)
 	sitePath := strings.TrimPrefix(art.Artifact.URL, "https://pages.example.com")
 
 	// Sign in through the entry hub: the owner API mints, the publishing origin claims.
 	mintBody, _ := json.Marshal(map[string]any{"artifact_id": art.Artifact.ArtifactID})
 	resp, raw = doArtifactNodeReq(t, member, "entry.example.com", http.MethodPost, "/api/v1/artifacts/owner-session", tok, "application/json", mintBody, nil)
-	var minted artifactOwnerSessionResponse
+	var minted artifactapp.OwnerSessionResponse
 	if err := json.Unmarshal(raw, &minted); err != nil || resp.StatusCode != http.StatusOK || !strings.HasPrefix(minted.ClaimURL, "https://pages.example.com"+sitePath+"__persona/claim?c=") {
 		t.Fatalf("owner-session via entry = %d %s", resp.StatusCode, raw)
 	}
@@ -1492,7 +1494,7 @@ func TestArtifactsTwoHubPageStorage(t *testing.T) {
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "https://entry.example.com/artifacts/sign-in?return_to=") {
 		t.Fatalf("login via entry = %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	resp, _ = doArtifactNodeReq(t, center, "pages.example.com", http.MethodGet, sitePath+"__persona/login", "", "", nil, map[string]string{hdrArtifactAppOrigin: "https://entry.example.com"})
+	resp, _ = doArtifactNodeReq(t, center, "pages.example.com", http.MethodGet, sitePath+"__persona/login", "", "", nil, map[string]string{artifactowner.HeaderAppOrigin: "https://entry.example.com"})
 	if !strings.HasPrefix(resp.Header.Get("Location"), "https://center.example.com/artifacts/sign-in?return_to=") {
 		t.Fatalf("login on the center with a client-sent app origin = %q", resp.Header.Get("Location"))
 	}
@@ -1617,7 +1619,7 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	}
 	// 2b. Center's local manager claiming ("machine-entry", "ag-entry-1") CANNOT access member Agent's page!
 	localCenterMgr := &busConn{ident: db.BusIdentity{ID: assistantwire.AssistantID, Role: bus.RoleManager}}
-	_, hijackErr := center.h.busArtifactsStateGet(ctx, localCenterMgr, assistantwire.ArtifactStateGetParams{
+	_, hijackErr := center.h.artifactOwner().BusArtifactsStateGet(ctx, localCenterMgr, assistantwire.ArtifactStateGetParams{
 		ArtifactStateCaller: assistantwire.ArtifactStateCaller{
 			SourceKind:     assistantwire.ArtifactSourceAgentSession,
 			MachineID:      "machine-entry",

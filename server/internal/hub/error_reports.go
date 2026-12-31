@@ -122,7 +122,7 @@ func recoverPanics(h *Hub, next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			if isArtifactPublicPath(r.URL.Path) {
+			if artifactrules.IsCapabilityPath(r.URL.Path) {
 				h.logf("artifacts handler failed on %s", routeOf(r))
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -159,25 +159,10 @@ func recoverPanics(h *Hub, next http.Handler) http.Handler {
 	})
 }
 
-func isArtifactPublicPath(p string) bool {
-	if strings.HasPrefix(p, publicArtifactSitePrefix) || strings.HasPrefix(p, publicArtifactPreviewPrefix) {
-		return true
-	}
-	for _, prefix := range []string{"/s/", "/p/"} {
-		if rest, ok := strings.CutPrefix(p, prefix); ok {
-			tok, _, _ := strings.Cut(rest, "/")
-			if artifactrules.WellFormedToken(tok) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // routeOf says which route r is without its ids: the mux's pattern when it has one, else the path's first three
 // segments (/api/v1/sessions).
 func routeOf(r *http.Request) string {
-	if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) || publicshare.IsPath(r.URL.Path) || isArtifactPublicPath(r.URL.Path) {
+	if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) || publicshare.IsPath(r.URL.Path) || artifactrules.IsCapabilityPath(r.URL.Path) {
 		return loggedPath(r.URL.Path)
 	}
 	if r.Pattern != "" {

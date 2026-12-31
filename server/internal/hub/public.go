@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hubedge"
@@ -96,7 +96,7 @@ func (h *Hub) startPublic(ctx context.Context) error {
 	if err := h.cfg.checkSandboxOrigin(); err != nil {
 		return err
 	}
-	if err := h.cfg.checkArtifacts(); err != nil {
+	if err := artifactowner.ValidateConfig(h.cfg.Artifacts, artifactHost{h: h}.ConfigView()); err != nil {
 		return err
 	}
 	proxy, err := h.cfg.Security.ProxyProtocol.policy()
@@ -156,7 +156,7 @@ func (h *Hub) startPublic(ctx context.Context) error {
 				if hello != nil && h.public.previewCert != nil && h.previewSNIMatch(hello.ServerName) {
 					return h.public.previewCert, nil
 				}
-				if hello != nil && h.public.artifactsCert != nil && h.artifactsSNIMatch(hello.ServerName) {
+				if hello != nil && h.public.artifactsCert != nil && h.artifactOwner().SNIMatch(hello.ServerName) {
 					return h.public.artifactsCert, nil
 				}
 				return h.public.certificate, nil
@@ -235,35 +235,9 @@ func (h *Hub) refreshTLS(now time.Time) error {
 	return h.refreshArtifactsTLS()
 }
 
-// refreshArtifactsTLS loads or reloads the optional TLS certificate for artifacts.public_origin.
+// refreshArtifactsTLS delegates certificate validation and hostname selection to the artifact owner.
 func (h *Hub) refreshArtifactsTLS() error {
-	if h.cfg == nil || h.cfg.Artifacts == nil {
-		return nil
-	}
-	a := h.cfg.Artifacts
-	if a.CertFile == "" && a.KeyFile == "" {
-		return nil
-	}
-	if a.CertFile == "" || a.KeyFile == "" {
-		return fmt.Errorf("artifacts.cert_file and artifacts.key_file must be set together")
-	}
-	origin := h.artifactsOrigin()
-	if origin == "" {
-		return fmt.Errorf("artifacts.public_origin is required for artifacts.cert_file")
-	}
-	cert, _, err := loadTLSFiles(a.CertFile, a.KeyFile)
-	if err != nil {
-		return fmt.Errorf("load artifacts TLS certificate: %w", err)
-	}
-	if host := artifactrules.NormalizeOriginHost(origin); host != "" {
-		if err := cert.Leaf.VerifyHostname(host); err != nil {
-			return fmt.Errorf("artifacts TLS certificate does not cover %s: %w", host, err)
-		}
-	}
-	h.public.mu.Lock()
-	h.public.artifactsCert = &cert
-	h.public.mu.Unlock()
-	return nil
+	return h.artifactOwner().RefreshCertificate()
 }
 
 // refreshPreviewTLS loads or reloads the optional wildcard TLS certificate for *.<preview.domain>.

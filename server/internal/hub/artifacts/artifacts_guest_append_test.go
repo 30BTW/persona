@@ -1,6 +1,6 @@
 //go:build !hub_shard || hub_artifacts
 
-package hub
+package artifacts
 
 import (
 	"encoding/json"

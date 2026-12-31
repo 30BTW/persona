@@ -31,7 +31,6 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
-	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
@@ -93,7 +92,7 @@ func (h *Hub) routes() http.Handler {
 	// Members check ingress before forwarding to the center's shared API.
 	authedAPI := h.quiesceGate(h.extensionAPIs(jsonRouteErrors(api), api))
 	h.mesh.localAuthedAPI.Store(authedAPI)
-	protected := h.centerArtifacts(h.sharing().CenterSharing(h.auth(authedAPI)))
+	protected := h.artifactOwner().CenterArtifacts(h.sharing().CenterSharing(h.auth(authedAPI)))
 	centerAPI := h.centerSignInIdentity(httpauth.CenterLogins(browserAPI, passwordAPI, protected))
 	h.mesh.centerAPI.Store(centerAPI)
 	appAPI := h.gate(h.memberForward(centerAPI))
@@ -104,7 +103,7 @@ func (h *Hub) routes() http.Handler {
 	mux.Handle("/api/", appAPI)
 	mux.Handle("/", h.adminRoutes(mux, appAPI, h.webHandler(filepath.Join(h.cfg.dir, "web"))))
 	local := h.plaintextLoopbackOnly(h.peerComponent().LinkTunnelDispatcher(jsonRouteErrors(mux)))
-	shared := h.artifactsDispatcher(h.sharing().SharingDispatcher(local))
+	shared := h.artifactOwner().Dispatcher(h.sharing().SharingDispatcher(local))
 	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(shared)))
 	probe := h.readOnlySessionDeps().ProbeHandler(webApp(filepath.Join(h.cfg.dir, "web")))
 	root = httpauth.ProbeIngress(root, h.privateNetworkOnly(h.plaintextLoopbackOnly(h.transportGate(probe))))
@@ -138,8 +137,8 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	sharing := h.sharing()
 	register(h.deviceRoutesRelayed, sharing.SharingRoutes, sharing.RegisterSiteRoutes)
 	reviewshares.RegisterOwnerRoutes(api, h.reviewOwnerDeps())
-	artifactapp.RegisterRoutes(api, h.artifactRoutesDeps())
-	artifactapp.RegisterStateRoutes(api, h.artifactStateRoutesDeps())
+	h.artifactOwner().RegisterOwnerRoutes(api)
+	h.artifactOwner().RegisterStateRoutes(api)
 	register(h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
 	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes, h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
@@ -534,18 +533,13 @@ func loggedPath(p string) string {
 
 // requestLogPath also tells the request logger when to omit the query on a credential-bearing route.
 func requestLogPath(p string) (path string, hideQuery bool) {
-	for _, prefix := range []string{"/share/", publicshare.AgentSharePrefix, publicArtifactSitePrefix, publicArtifactPreviewPrefix, assistantwire.HealthCatalogMediaPrefix} {
+	for _, prefix := range []string{"/share/", publicshare.AgentSharePrefix, assistantwire.HealthCatalogMediaPrefix} {
 		if strings.HasPrefix(p, prefix) {
 			return prefix + "<capability>", true
 		}
 	}
-	for _, prefix := range []string{"/s/", "/p/"} {
-		if rest, ok := strings.CutPrefix(p, prefix); ok {
-			tok, _, _ := strings.Cut(rest, "/")
-			if artifactrules.WellFormedToken(tok) {
-				return prefix + "<capability>", true
-			}
-		}
+	if prefix, ok := artifactrules.CapabilityPathPrefix(p); ok {
+		return prefix + "<capability>", true
 	}
 	if strings.HasPrefix(p, publicshare.PagePrefix) || strings.HasPrefix(p, publicshare.Prefix) {
 		return publicshare.RedactPath(p), true

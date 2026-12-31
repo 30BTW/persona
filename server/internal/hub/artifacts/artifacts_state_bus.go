@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -23,16 +24,7 @@ type meshArtifactStateSettled struct {
 	Event     assistantwire.ArtifactStateSettledEvent `json:"event"`
 }
 
-func init() {
-	handleTypedBus(assistantwire.MethodArtifactsStateList, "artifacts state list: ", (*Hub).busArtifactsStateList)
-	handleTypedBus(assistantwire.MethodArtifactsStateGet, "artifacts state get: ", (*Hub).busArtifactsStateGet)
-	handleTypedBus(assistantwire.MethodArtifactsStateSet, "artifacts state set: ", (*Hub).busArtifactsStateSet)
-	handleTypedBus(assistantwire.MethodArtifactsStateDelete, "artifacts state delete: ", (*Hub).busArtifactsStateDelete)
-	handleTypedBus(assistantwire.MethodArtifactsStateBindCard, "artifacts state bind card: ", (*Hub).busArtifactsStateBindCard)
-	handleTypedBus(assistantwire.MethodArtifactsStateCancel, "artifacts state cancel: ", (*Hub).busArtifactsStateCancel)
-}
-
-func (h *Hub) authorizeArtifactStateCaller(
+func (h *Service) authorizeArtifactStateCaller(
 	ctx context.Context,
 	caller artifactBusCaller,
 	sc assistantwire.ArtifactStateCaller,
@@ -62,10 +54,10 @@ func (h *Hub) authorizeArtifactStateCaller(
 		return nil, "", "", db.PublishedArtifact{}, &rpc.Error{Code: "invalid_request", Message: "machine_id and conversation_id are required for agent_session page data access"}
 	}
 	s, ok := h.artifactStore()
-	if !ok || h.hubID() == "" {
+	if !ok || h.HubID() == "" {
 		return nil, "", "", db.PublishedArtifact{}, errArtifactBusUnavailable()
 	}
-	issuer := h.hubID()
+	issuer := h.HubID()
 	ownerSubject, err := s.ResolveArtifactManagerOwner(ctx, issuer, caller.ownerLookupManagerID())
 	if err != nil {
 		if errors.Is(err, db.ErrOwnerAdmission) {
@@ -89,21 +81,21 @@ func (h *Hub) authorizeArtifactStateCaller(
 	return s, issuer, ownerSubject, art, nil
 }
 
-func (h *Hub) busArtifactsStateList(ctx context.Context, c *busConn, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error) {
+func (h *Service) BusArtifactsStateList(ctx context.Context, c BusConnection, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactStateListResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactStateListResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsStateList.Name, p, &out); err != nil {
 			return assistantwire.ArtifactStateListResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsStateList(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsStateList(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsStateList(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error) {
+func (h *Service) handleArtifactsStateList(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error) {
 	s, issuer, ownerSubject, art, err := h.authorizeArtifactStateCaller(ctx, caller, p.ArtifactStateCaller, p.ArtifactID, false)
 	if err != nil {
 		return assistantwire.ArtifactStateListResult{}, err
@@ -111,21 +103,21 @@ func (h *Hub) handleArtifactsStateList(ctx context.Context, caller artifactBusCa
 	return artifactapp.New(s, &h.artifacts.pending).ListState(ctx, issuer, ownerSubject, art, p)
 }
 
-func (h *Hub) busArtifactsStateGet(ctx context.Context, c *busConn, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error) {
+func (h *Service) BusArtifactsStateGet(ctx context.Context, c BusConnection, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactStateGetResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactStateGetResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsStateGet.Name, p, &out); err != nil {
 			return assistantwire.ArtifactStateGetResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsStateGet(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsStateGet(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsStateGet(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error) {
+func (h *Service) handleArtifactsStateGet(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error) {
 	s, issuer, ownerSubject, art, err := h.authorizeArtifactStateCaller(ctx, caller, p.ArtifactStateCaller, p.ArtifactID, false)
 	if err != nil {
 		return assistantwire.ArtifactStateGetResult{}, err
@@ -133,21 +125,21 @@ func (h *Hub) handleArtifactsStateGet(ctx context.Context, caller artifactBusCal
 	return artifactapp.New(s, &h.artifacts.pending).GetState(ctx, issuer, ownerSubject, art, p)
 }
 
-func (h *Hub) busArtifactsStateSet(ctx context.Context, c *busConn, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error) {
+func (h *Service) BusArtifactsStateSet(ctx context.Context, c BusConnection, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactStateSetResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactStateSetResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsStateSet.Name, p, &out); err != nil {
 			return assistantwire.ArtifactStateSetResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsStateSet(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsStateSet(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsStateSet(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error) {
+func (h *Service) handleArtifactsStateSet(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error) {
 	s, issuer, ownerSubject, art, err := h.authorizeArtifactStateCaller(ctx, caller, p.ArtifactStateCaller, p.ArtifactID, true)
 	if err != nil {
 		return assistantwire.ArtifactStateSetResult{}, err
@@ -157,21 +149,21 @@ func (h *Hub) handleArtifactsStateSet(ctx context.Context, caller artifactBusCal
 		issuer, ownerSubject, caller.storedManagerID(), art, p, h.artifactStateLimits())
 }
 
-func (h *Hub) busArtifactsStateDelete(ctx context.Context, c *busConn, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error) {
+func (h *Service) BusArtifactsStateDelete(ctx context.Context, c BusConnection, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactStateDeleteResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactStateDeleteResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsStateDelete.Name, p, &out); err != nil {
 			return assistantwire.ArtifactStateDeleteResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsStateDelete(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsStateDelete(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsStateDelete(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error) {
+func (h *Service) handleArtifactsStateDelete(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactStateDeleteParams) (assistantwire.ArtifactStateDeleteResult, error) {
 	s, issuer, ownerSubject, art, err := h.authorizeArtifactStateCaller(ctx, caller, p.ArtifactStateCaller, p.ArtifactID, true)
 	if err != nil {
 		return assistantwire.ArtifactStateDeleteResult{}, err
@@ -181,28 +173,28 @@ func (h *Hub) handleArtifactsStateDelete(ctx context.Context, caller artifactBus
 		issuer, ownerSubject, caller.storedManagerID(), art, p)
 }
 
-func (h *Hub) busArtifactsStateBindCard(ctx context.Context, c *busConn, p assistantwire.ArtifactStateBindCardParams) (buswire.None, error) {
+func (h *Service) BusArtifactsStateBindCard(ctx context.Context, c BusConnection, p assistantwire.ArtifactStateBindCardParams) (buswire.None, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return buswire.None{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out buswire.None
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsStateBindCard.Name, p, &out); err != nil {
 			return buswire.None{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsStateBindCard(artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsStateBindCard(artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsStateBindCard(caller artifactBusCaller, p assistantwire.ArtifactStateBindCardParams) (buswire.None, error) {
+func (h *Service) handleArtifactsStateBindCard(caller artifactBusCaller, p assistantwire.ArtifactStateBindCardParams) (buswire.None, error) {
 	if p.PendingID == "" || p.InteractionID == "" || p.ConfirmLabel == "" || p.DeclineLabel == "" {
 		return buswire.None{}, &rpc.Error{Code: "invalid_request", Message: "pending_id, interaction_id, confirm_label and decline_label are required"}
 	}
-	if h.hubID() == "" {
+	if h.HubID() == "" {
 		return buswire.None{}, errArtifactBusUnavailable()
 	}
-	err := h.artifacts.pending.Bind(time.Now().UTC(), h.hubID(), caller.storedManagerID(),
+	err := h.artifacts.pending.Bind(time.Now().UTC(), h.HubID(), caller.storedManagerID(),
 		string(p.PendingID), string(p.InteractionID), p.QuestionText, p.ConfirmLabel, p.DeclineLabel)
 	if err != nil {
 		return buswire.None{}, err
@@ -210,21 +202,21 @@ func (h *Hub) handleArtifactsStateBindCard(caller artifactBusCaller, p assistant
 	return buswire.None{}, nil
 }
 
-func (h *Hub) busArtifactsStateCancel(ctx context.Context, c *busConn, p assistantwire.ArtifactStateCancelParams) (buswire.None, error) {
+func (h *Service) BusArtifactsStateCancel(ctx context.Context, c BusConnection, p assistantwire.ArtifactStateCancelParams) (buswire.None, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return buswire.None{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out buswire.None
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsStateCancel.Name, p, &out); err != nil {
 			return buswire.None{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsStateCancel(artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsStateCancel(artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
-func (h *Hub) handleArtifactsStateCancel(caller artifactBusCaller, p assistantwire.ArtifactStateCancelParams) (buswire.None, error) {
+func (h *Service) handleArtifactsStateCancel(caller artifactBusCaller, p assistantwire.ArtifactStateCancelParams) (buswire.None, error) {
 	if p.PendingID == "" {
 		return buswire.None{}, &rpc.Error{Code: "invalid_request", Message: "pending_id is required"}
 	}
@@ -237,19 +229,19 @@ func (h *Hub) handleArtifactsStateCancel(caller artifactBusCaller, p assistantwi
 }
 
 // cancelPendingArtifactStateByInteraction is called by the interaction lifecycle outside the artifacts files.
-func (h *Hub) cancelPendingArtifactStateByInteraction(storedManager, interactionID string) {
+func (h *Service) cancelPendingArtifactStateByInteraction(storedManager, interactionID string) {
 	h.artifacts.pending.CancelByInteraction(storedManager, interactionID)
 }
 
 // artifactStateInteractionGate intercepts POST /api/v1/interactions/{id}/resolve when id is a
 // Hub-tracked public-read state confirmation card. It enforces live interactive human owner
 // admission and applies the staged write/delete only after explicit confirmation.
-func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Request, interactionID string, res proto.Resolution) bool {
-	if interactionID == "" || h.hubID() == "" {
+func (h *Service) artifactStateInteractionGate(w http.ResponseWriter, r *http.Request, interactionID string, res proto.Resolution) bool {
+	if interactionID == "" || h.HubID() == "" {
 		return false
 	}
 	now := time.Now().UTC()
-	peek, ok := h.artifacts.pending.Peek(now, h.hubID(), interactionID)
+	peek, ok := h.artifacts.pending.Peek(now, h.HubID(), interactionID)
 	if !ok {
 		return false
 	}
@@ -286,7 +278,7 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 
-	op, taken := h.artifacts.pending.Take(now, h.hubID(), interactionID, peek.PendingID())
+	op, taken := h.artifacts.pending.Take(now, h.HubID(), interactionID, peek.PendingID())
 	if !taken {
 		h.artifactErr(w, r, http.StatusNotFound, "not_found", "artifacts.not_found")
 		return true
@@ -309,12 +301,12 @@ func (h *Hub) artifactStateInteractionGate(w http.ResponseWriter, r *http.Reques
 		h.notifyArtifactStateSettled(op, ev)
 	}
 
-	_, pending := h.reported.cards.Find(interactionID)
-	if pending && op.SourceManager() != "" && h.busConnOf(op.SourceManager()) != nil {
+	pending := h.FindPendingInteraction(interactionID)
+	if pending && op.SourceManager() != "" && h.ManagerConnected(op.SourceManager()) {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, artifactStateInteractionResolveResponse{
+	apierr.WriteJSON(w, artifactStateInteractionResolveResponse{
 		OK:         true,
 		Status:     ev.Status,
 		ArtifactID: ev.ArtifactID,
@@ -332,7 +324,7 @@ type artifactStateInteractionResolveResponse struct {
 	Key        string                                   `json:"key"`
 }
 
-func (h *Hub) writeArtifactStateApplyErr(w http.ResponseWriter, r *http.Request, err error) {
+func (h *Service) writeArtifactStateApplyErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, db.ErrArtifactStateLocked):
 		h.artifactErr(w, r, http.StatusForbidden, "state_locked", "artifacts.state_locked")
@@ -349,7 +341,7 @@ func (h *Hub) writeArtifactStateApplyErr(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (h *Hub) notifyArtifactStateSettled(op *artifactapp.Operation, ev assistantwire.ArtifactStateSettledEvent) {
+func (h *Service) notifyArtifactStateSettled(op *artifactapp.Operation, ev assistantwire.ArtifactStateSettledEvent) {
 	if op == nil || op.SourceManager() == "" {
 		return
 	}
@@ -361,24 +353,24 @@ func (h *Hub) notifyArtifactStateSettled(op *artifactapp.Operation, ev assistant
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = h.peerComponent().MeshCall(ctx, memberHubID, federation.MeshMethodArtifactsStateSettled, meshArtifactStateSettled{
+			_ = h.Mesh().MeshCall(ctx, memberHubID, federation.MeshMethodArtifactsStateSettled, meshArtifactStateSettled{
 				ManagerID: memberMgrID,
 				Event:     ev,
 			}, nil)
 		}()
 		return
 	}
-	_ = h.notifyBus(storedManager, assistantwire.EventArtifactStateSettled, ev)
+	_ = h.NotifyBus(storedManager, assistantwire.EventArtifactStateSettled, ev)
 }
 
-func (h *Hub) meshHandleArtifactsStateSettled(_ context.Context, from string, params json.RawMessage) (any, error) {
-	if !h.peerComponent().IsMember() || from == "" || from != h.peerComponent().CenterID() {
+func (h *Service) meshHandleArtifactsStateSettled(_ context.Context, from string, params json.RawMessage) (any, error) {
+	if !h.Mesh().IsMember() || from == "" || from != h.Mesh().CenterID() {
 		return nil, &rpc.Error{Code: "forbidden", Message: "unauthorized state settlement"}
 	}
 	var req meshArtifactStateSettled
 	if err := json.Unmarshal(params, &req); err != nil || req.ManagerID == "" {
 		return nil, &rpc.Error{Code: "invalid_request", Message: "invalid state settlement payload"}
 	}
-	_ = h.notifyBus(req.ManagerID, assistantwire.EventArtifactStateSettled, req.Event)
+	_ = h.NotifyBus(req.ManagerID, assistantwire.EventArtifactStateSettled, req.Event)
 	return map[string]any{"ok": true}, nil
 }

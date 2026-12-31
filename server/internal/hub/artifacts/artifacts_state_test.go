@@ -1,6 +1,6 @@
 //go:build !hub_shard || hub_artifacts
 
-package hub
+package artifacts
 
 import (
 	"bytes"
@@ -30,7 +30,7 @@ const (
 
 type pageStateFixture struct {
 	t        *testing.T
-	h        *Hub
+	h        *testHub
 	srv      *httptest.Server
 	store    *db.DB
 	ownerTok string
@@ -69,7 +69,7 @@ func newPageStateFixture(t *testing.T) *pageStateFixture {
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	setAdmin(h, AdminConfig{Access: accessAny})
+	setAdmin(h, testAdminConfig{access: accessAny})
 	logs := &lockedBuffer{}
 	h.logger = log.New(logs, "", 0)
 	raw := "jd_" + randomToken()

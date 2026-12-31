@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -31,7 +31,8 @@ func TestFlushArtifactViewsRespectsDRQuarantineAndQuiesce(t *testing.T) {
 
 	t.Run("skips during DR quarantine without dropping buffered views", func(t *testing.T) {
 		store := &recordingArtifactMaintenanceStore{}
-		h := &Hub{store: store}
+		h := newHub()
+		h.store = store
 		h.admin.dr.EnterSelfFence(t.Context(), nil, 1, 2, "hub-peer", "observed_higher_term", nil)
 		h.artifacts.views.Record("art-dr", now)
 
@@ -49,7 +50,8 @@ func TestFlushArtifactViewsRespectsDRQuarantineAndQuiesce(t *testing.T) {
 
 	t.Run("skips during snapshot quiesce and flushes after resume", func(t *testing.T) {
 		store := &recordingArtifactMaintenanceStore{}
-		h := &Hub{store: store}
+		h := newHub()
+		h.store = store
 		if err := h.quiesce.pause(t.Context()); err != nil {
 			t.Fatalf("quiesce.pause: %v", err)
 		}
@@ -74,7 +76,9 @@ func TestSweepArtifactGarbageRespectsDRQuarantineAndQuiesce(t *testing.T) {
 	t.Run("skips DB sweep and blob removal during DR quarantine", func(t *testing.T) {
 		dir := t.TempDir()
 		store := &recordingArtifactMaintenanceStore{}
-		h := &Hub{cfg: &Config{dir: dir}, store: store}
+		h := newHub()
+		h.cfg.dir = dir
+		h.store = store
 		sha, err := h.artifacts.blobs.Put(t.Context(), dir, nil, []byte("payload-dr"), 0, now)
 		if err != nil {
 			t.Fatalf("blobs.Put: %v", err)
@@ -95,7 +99,9 @@ func TestSweepArtifactGarbageRespectsDRQuarantineAndQuiesce(t *testing.T) {
 	t.Run("skips during snapshot quiesce and sweeps after resume", func(t *testing.T) {
 		dir := t.TempDir()
 		store := &recordingArtifactMaintenanceStore{}
-		h := &Hub{cfg: &Config{dir: dir}, store: store}
+		h := newHub()
+		h.cfg.dir = dir
+		h.store = store
 		sha, err := h.artifacts.blobs.Put(t.Context(), dir, nil, []byte("payload-quiesce"), 0, now)
 		if err != nil {
 			t.Fatalf("blobs.Put: %v", err)

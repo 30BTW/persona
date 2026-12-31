@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -11,49 +11,39 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-func (h *Hub) artifactAdminRoutesDeps() artifactapp.AdminDeps {
+func (h *Service) artifactAdminRoutesDeps() artifactapp.AdminDeps {
 	return artifactapp.AdminDeps{
-		MemberRefuses: h.memberRefuses,
-		AdminSession:  h.adminSession,
+		MemberRefuses: h.MemberRefuses,
+		AdminSession:  h.AdminSession,
 		Err:           h.artifactErr,
 		ReasonRequired: func(w http.ResponseWriter, r *http.Request) {
-			writeErrCode(routeLanguageWriter{ResponseWriter: w, language: h.requestLang(r)}, http.StatusBadRequest, "reason_required", i18n.Err("artifacts.admin_reason_required"))
+			writeErrCode(w, r, h.RequestLang(r), http.StatusBadRequest, "reason_required", i18n.Err("artifacts.admin_reason_required"))
 		},
 		DeleteReasonRequired: func(w http.ResponseWriter, r *http.Request) {
 			h.artifactErr(w, r, http.StatusBadRequest, "reason_required", "artifacts.admin_delete_reason_required")
 		},
 		ArtifactStore: h.artifactStore,
-		HubID:         h.hubID,
+		HubID:         h.HubID,
 		LoadPause: func(ctx context.Context, dst *artifactapp.PauseSetting) error {
-			if h.store == nil {
+			if h.SettingsStore() == nil {
 				return nil
 			}
-			_, err := h.store.Setting(ctx, artifactGlobalPauseSetting, dst)
+			_, err := h.SettingsStore().Setting(ctx, artifactGlobalPauseSetting, dst)
 			return err
 		},
 		StorePause: func(ctx context.Context, value artifactapp.PauseSetting) error {
-			if h.store == nil {
+			if h.SettingsStore() == nil {
 				return nil
 			}
-			return h.store.PutSetting(ctx, artifactGlobalPauseSetting, value)
+			return h.SettingsStore().PutSetting(ctx, artifactGlobalPauseSetting, value)
 		},
-		Paused:    func() bool { return h.artifacts.paused.Load() },
-		SetPaused: func(paused bool) { h.artifacts.paused.Store(paused) },
-		OwnerLabels: func(ctx context.Context) map[string]string {
-			labels := map[string]string{}
-			if auth := h.ownerAuthStore(); auth != nil && h.hubID() != "" {
-				if subs, err := auth.OwnerSubjects(ctx, h.hubID()); err == nil {
-					for _, sub := range subs {
-						labels[sub.Subject] = sub.Label
-					}
-				}
-			}
-			return labels
-		},
-		Origin: h.artifactsOrigin,
+		Paused:      func() bool { return h.artifacts.paused.Load() },
+		SetPaused:   func(paused bool) { h.artifacts.paused.Store(paused) },
+		OwnerLabels: h.OwnerLabels,
+		Origin:      h.artifactsOrigin,
 		Config: func() (mode, defaultNetwork string) {
-			if h.cfg != nil && h.cfg.Artifacts != nil {
-				return h.cfg.Artifacts.effectiveMode(), h.cfg.Artifacts.effectiveDefaultNetwork()
+			if cfg := h.ConfigView().Artifacts(); cfg != nil {
+				return cfg.effectiveMode(), cfg.effectiveDefaultNetwork()
 			}
 			return artifactModePath, artifactNetStandard
 		},
@@ -67,19 +57,19 @@ func (h *Hub) artifactAdminRoutesDeps() artifactapp.AdminDeps {
 
 // adminListArtifacts and adminPermanentDeleteArtifact keep their root methods for the white-box tests that call
 // the handlers directly; the admin mux mounts the same handlers through artifactapp.RegisterAdminRoutes.
-func (h *Hub) adminListArtifacts(w http.ResponseWriter, r *http.Request) {
+func (h *Service) adminListArtifacts(w http.ResponseWriter, r *http.Request) {
 	artifactapp.AdminListArtifacts(w, r, h.artifactAdminRoutesDeps())
 }
 
-func (h *Hub) adminPermanentDeleteArtifact(w http.ResponseWriter, r *http.Request) {
+func (h *Service) adminPermanentDeleteArtifact(w http.ResponseWriter, r *http.Request) {
 	artifactapp.AdminPermanentDeleteArtifact(w, r, h.artifactAdminRoutesDeps())
 }
 
-func (h *Hub) notifyArtifactDeletedByAdmin(ctx context.Context, s *db.DB, ownerSubject, artifactID, title, reason string) int {
+func (h *Service) notifyArtifactDeletedByAdmin(ctx context.Context, s *db.DB, ownerSubject, artifactID, title, reason string) int {
 	if s == nil || ownerSubject == "" {
 		return 0
 	}
-	creds, err := s.ArtifactOwnerActiveCredentials(ctx, h.hubID(), ownerSubject)
+	creds, err := s.ArtifactOwnerActiveCredentials(ctx, h.HubID(), ownerSubject)
 	if err != nil || len(creds) == 0 {
 		return 0
 	}
@@ -114,16 +104,7 @@ func (h *Hub) notifyArtifactDeletedByAdmin(ctx context.Context, s *db.DB, ownerS
 			"artifact_id": artifactID,
 		}
 	}
-	if h.push != nil {
-		policy := pushPolicy{
-			kind:   kindAlert,
-			level:  assistantwire.LevelP0,
-			system: true,
-		}
-		h.push.sendFromPolicy("", policy, build, "artifact_delete:"+artifactID, nil, quietNone, func(d Device) bool {
-			return d.CredentialID != "" && allowed[d.CredentialID]
-		}, nil)
-	}
-	h.notifyWSForCredentials("artifact_deleted_by_admin", build, allowed)
+	h.PushCredentialAlert("artifact_deleted_by_admin", assistantwire.LevelP0, true, "artifact_delete:"+artifactID, build, allowed)
+	h.NotifyCredentials("artifact_deleted_by_admin", build, allowed)
 	return len(allowed)
 }

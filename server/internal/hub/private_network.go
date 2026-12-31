@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -56,7 +57,7 @@ func (c *Config) checkPrivateNetworkOnly() error {
 	if c.Sharing != nil && strings.TrimSpace(c.Sharing.PublicOrigin) != "" {
 		conflicts = append(conflicts, "sharing.public_origin publishes shared sessions to viewers without credentials: remove it")
 	}
-	if c.Artifacts != nil && (strings.TrimSpace(c.Artifacts.PublicOrigin) != "" || len(c.Artifacts.AliasOrigins) > 0) {
+	if c.Artifacts != nil && artifactrules.PrivateNetworkPublishingConflict(c.Artifacts.PublicOrigin, c.Artifacts.AliasOrigins) {
 		conflicts = append(conflicts, "artifacts.public_origin publishes static web pages to viewers without credentials: remove it")
 	}
 	if c.Update.Development != nil {

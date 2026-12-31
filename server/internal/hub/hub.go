@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -224,16 +225,17 @@ type Hub struct {
 	apps       clientApps  // the apps' versions as they last said (client_apps.go)
 	deleted    deletedBook // conversations taken out of the apps' lists (deleted_sessions.go)
 
-	secret         secretState                         // secretkey.go
-	devtok         devTokens                           // device token lookups (devicetokens.go)
-	readonlyMu     sync.Mutex                          // serializes active-cap checks on read-only session issuance (readonly_sessions.go)
-	viewLinks      viewLinkStore                       // short-lived read-only view link tokens (view_links.go)
-	sharingService atomic.Pointer[publicshare.Sharing] // SHARE-1 stateful sharing/site/delegation takeover (lazy; see sharing_host.go)
-	review         reviewRuntimeState                  // isolated external snapshot review rate limits & IP salt (review_shares.go)
-	artifacts      artifactsRuntimeState               // published static pages runtime state (artifacts_*.go)
-	public         publicState                         // TLS identity, listener and advertised addresses (public.go)
-	sends          sendLog                             // messages being / just sent, by client_msg_id (send.go)
-	fresh          freshStarts                         // agents started for a todo without a prompt, until their first message (assistant_todos.go)
+	secret          secretState                         // secretkey.go
+	devtok          devTokens                           // device token lookups (devicetokens.go)
+	readonlyMu      sync.Mutex                          // serializes active-cap checks on read-only session issuance (readonly_sessions.go)
+	viewLinks       viewLinkStore                       // short-lived read-only view link tokens (view_links.go)
+	sharingService  atomic.Pointer[publicshare.Sharing] // SHARE-1 stateful sharing/site/delegation takeover (lazy; see sharing_host.go)
+	review          reviewRuntimeState                  // isolated external snapshot review rate limits & IP salt (review_shares.go)
+	artifactService *artifactowner.Service
+	artifactOnce    sync.Once   // published artifact owner and runtime state (hub/artifacts)
+	public          publicState // TLS identity, listener and advertised addresses (public.go)
+	sends           sendLog     // messages being / just sent, by client_msg_id (send.go)
+	fresh           freshStarts // agents started for a todo without a prompt, until their first message (assistant_todos.go)
 	// ext is what the hub keeps of the extensions, connectors and bots, the manager's (extensions_link.go).
 	ext   extLink
 	admin adminState // the admin UI (admin.go, docs/operations/admin.md)
@@ -377,7 +379,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	if err := cfg.checkPrivateNetworkOnly(); err != nil {
 		return err // before anything starts that could reach past the private network
 	}
-	if err := cfg.checkArtifacts(); err != nil {
+	if err := artifactowner.ValidateConfig(cfg.Artifacts, artifactHost{h: h}.ConfigView()); err != nil {
 		return err
 	}
 	h.upd = newUpdater(h)
@@ -475,8 +477,8 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h.push.drQuarantined = h.admin.dr.Quarantined
 	go h.projectReviewOwnerLoop(ctx)
 	go h.push.maintenanceLoop(ctx)
-	h.loadArtifactPause(ctx)
-	go h.artifactsMaintenanceLoop(ctx)
+	h.artifactOwner().LoadPause(ctx)
+	go h.artifactOwner().MaintenanceLoop(ctx)
 	// The machines are the manager's to connect (devices_link.go); until it reports them they show as before a
 	// restart (what it handed over), before the assistant's process starts and takes that hand-over.
 	h.loadMachineTrust(ctx)          // before the manager connects them and the assistant asks (machine_trust.go)

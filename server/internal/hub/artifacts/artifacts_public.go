@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
-	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/pageruntime"
 	"github.com/nwverse/persona/server/internal/publicpage"
@@ -74,7 +72,7 @@ func isArtifactHTMLRequestPath(rel string) bool { return artifactrules.IsHTMLReq
 // completely isolating published static sites and pre-publish previews from the App, Admin,
 // and Share origins. On non-artifact hosts it blocks /api/public/artifacts/* while leaving
 // App's /s/<machine>/<session> deep links untouched.
-func (h *Hub) artifactsDispatcher(next http.Handler) http.Handler {
+func (h *Service) artifactsDispatcher(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if canonOrigin, matched := h.artifactsHostMatch(r.Host); matched {
 			// A page with a real origin could register a Service Worker that keeps serving it from cache after it is
@@ -158,7 +156,7 @@ func (h *Hub) artifactsDispatcher(next http.Handler) http.Handler {
 			}
 			r2.Header.Del(hdrArtifactServedOrigin)
 			r2.Header.Del(hdrArtifactAppOrigin)
-			if h.peerComponent().IsMember() {
+			if h.Mesh().IsMember() {
 				// The center checks a write's Origin against the publishing origin the request arrived on, and sends a
 				// signing-in owner back to this hub's web app, where they are already signed in.
 				r2.Header.Set(hdrArtifactServedOrigin, canonOrigin)
@@ -167,11 +165,8 @@ func (h *Hub) artifactsDispatcher(next http.Handler) http.Handler {
 				}
 			}
 			r2.Header.Del("X-Persona-CSRF")
-			compat.DelHeader(r2.Header, hdrPeerSource)
-			compat.DelHeader(r2.Header, hdrPeerTTL)
-			compat.DelHeader(r2.Header, hdrPeerLocal)
-			compat.DelHeader(r2.Header, federation.PeerAuthHeader)
-			h.memberForward(h.centerArtifacts(http.HandlerFunc(artifactNotFound))).ServeHTTP(w, r2)
+			h.StripPeerHeaders(r2)
+			h.MemberForward(h.centerArtifacts(http.HandlerFunc(artifactNotFound))).ServeHTTP(w, r2)
 			return
 		}
 
@@ -186,7 +181,7 @@ func (h *Hub) artifactsDispatcher(next http.Handler) http.Handler {
 
 // centerArtifacts serves rewritten /api/public/artifacts/{site,preview}/... requests on the
 // center Hub (both direct standalone requests and member-hub mesh-forwarded requests).
-func (h *Hub) centerArtifacts(next http.Handler) http.Handler {
+func (h *Service) centerArtifacts(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, publicArtifactSitePrefix) {
 			h.serveCenterArtifact(w, r, false)
@@ -200,7 +195,7 @@ func (h *Hub) centerArtifacts(next http.Handler) http.Handler {
 	})
 }
 
-func (h *Hub) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPreview bool) {
+func (h *Service) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPreview bool) {
 	origin := h.artifactServedOrigin(r)
 	if origin == "" {
 		artifactNotFound(w, r)
@@ -351,7 +346,7 @@ func (h *Hub) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPrev
 		w.Header().Set("X-Robots-Tag", "noindex, noarchive, nofollow")
 	} else {
 		w.Header().Set("X-Frame-Options", "DENY")
-		if h.cfg == nil || h.cfg.Artifacts == nil || !h.cfg.Artifacts.AllowIndexing {
+		if h.ConfigView() == nil || h.ConfigView().Artifacts() == nil || !h.ConfigView().Artifacts().AllowIndexing {
 			w.Header().Set("X-Robots-Tag", "noindex, noarchive, nofollow")
 		}
 	}
@@ -363,7 +358,7 @@ func (h *Hub) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPrev
 			body = artifactrules.InjectRuntime(body, pageruntime.Namespace(artifactID), publicMount+token+"/", false)
 		}
 	}
-	if !isPreview && h.cfg != nil && h.cfg.Artifacts != nil && h.cfg.Artifacts.Banner &&
+	if !isPreview && h.ConfigView().Artifacts() != nil && h.ConfigView().Artifacts().Banner &&
 		strings.HasPrefix(string(matched.ContentType), "text/html") && cleaned == entryPath {
 		body = artifactrules.InjectBanner(body)
 	}

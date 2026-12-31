@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
 	"github.com/nwverse/persona/server/internal/relayproto"
 )
@@ -86,6 +87,19 @@ func TestPrivateNetworkOnlyStartCheck(t *testing.T) {
 	cfg.Security.PrivateNetworkOnly = false
 	if err := cfg.checkPrivateNetworkOnly(); err != nil {
 		t.Fatalf("switch off: %v", err)
+	}
+}
+
+func TestPrivateNetworkOnlyArtifactsOriginConflict(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Security.PrivateNetworkOnly = true
+	cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.com"}
+	err := cfg.checkPrivateNetworkOnly()
+	if !errors.Is(err, errPrivateNetworkConflicts) {
+		t.Fatalf("err = %v, want errPrivateNetworkConflicts", err)
+	}
+	if !strings.Contains(err.Error(), "artifacts.public_origin") {
+		t.Fatalf("error does not name artifacts.public_origin: %v", err)
 	}
 }
 

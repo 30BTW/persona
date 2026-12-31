@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
@@ -9,7 +9,7 @@ import (
 
 type artifactOwnerSessionResponse = artifactapp.OwnerSessionResponse
 
-func (h *Hub) artifactStateRoutesDeps() artifactapp.StateDeps {
+func (h *Service) artifactStateRoutesDeps() artifactapp.StateDeps {
 	return artifactapp.StateDeps{
 		Admit:       h.admitArtifactHumanOrWriteErr,
 		Err:         h.artifactErr,

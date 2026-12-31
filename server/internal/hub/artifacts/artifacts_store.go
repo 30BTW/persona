@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -42,43 +42,33 @@ type artifactMaintenanceStore interface {
 
 var _ artifactMaintenanceStore = (*db.DB)(nil)
 
-func (h *Hub) artifactStore() (*db.DB, bool) {
-	if s, ok := h.store.(*db.DB); ok && s != nil {
-		return s, true
-	}
-	return nil, false
+func (h *Service) artifactStore() (*db.DB, bool) {
+	return h.DB()
 }
 
-func (h *Hub) artifactMaintenanceStore() (artifactMaintenanceStore, bool) {
-	if s, ok := h.artifactStore(); ok {
-		return s, true
-	}
-	if _, isDB := h.store.(*db.DB); isDB {
-		return nil, false
-	}
-	s, ok := h.store.(artifactMaintenanceStore)
-	return s, ok && s != nil
+func (h *Service) artifactMaintenanceStore() (artifactMaintenanceStore, bool) {
+	return h.MaintenanceStore()
 }
 
-func (h *Hub) artifactDataDir() string {
-	if h.cfg == nil {
+func (h *Service) artifactDataDir() string {
+	if h.ConfigView() == nil {
 		return ""
 	}
-	return h.cfg.dir
+	return h.ConfigView().Dir()
 }
 
-func (h *Hub) artifactBlobQuota() artifactapp.BlobQuota {
+func (h *Service) artifactBlobQuota() artifactapp.BlobQuota {
 	if s, ok := h.artifactStore(); ok {
 		return s
 	}
 	return nil
 }
 
-func (h *Hub) artifactDraftOptions() artifactapp.DraftOptions {
+func (h *Service) artifactDraftOptions() artifactapp.DraftOptions {
 	limits := h.artifactLimits()
 	var cfg *ArtifactsConfig
-	if h.cfg != nil {
-		cfg = h.cfg.Artifacts
+	if h.ConfigView() != nil {
+		cfg = h.ConfigView().Artifacts()
 	}
 	return artifactapp.DraftOptions{
 		DataDir:                  h.artifactDataDir(),
@@ -111,18 +101,18 @@ func deriveArtifactLinkKey(rawKey []byte) ([]byte, error) {
 // sealArtifactLinkToken encrypts a raw capability token with a dedicated 32-byte key
 // derived from the hub's secret.key using HKDF-SHA256 ("persona/artifacts/link-seal/v1").
 // It never encrypts with the raw secret.key directly.
-func (h *Hub) sealArtifactLinkToken(plain string) (string, error) {
+func (h *Service) sealArtifactLinkToken(plain string) (string, error) {
 	var rawKey []byte
 	var err error
-	if h.cfg != nil && h.cfg.dir != "" {
-		keyPath := filepath.Join(h.cfg.dir, "secret.key")
+	if h.ConfigView() != nil && h.ConfigView().Dir() != "" {
+		keyPath := filepath.Join(h.ConfigView().Dir(), "secret.key")
 		rawKey, err = secretkey.ReadKey(keyPath)
 		if errors.Is(err, os.ErrNotExist) {
 			// Ensure secret.key exists on first write.
-			rawKey, err = h.secretBox().Key()
+			rawKey, err = h.SecretKey()
 		}
 	} else {
-		rawKey, err = h.secretBox().Key()
+		rawKey, err = h.SecretKey()
 	}
 	if err != nil {
 		return "", err
@@ -137,19 +127,19 @@ func (h *Hub) sealArtifactLinkToken(plain string) (string, error) {
 // openArtifactLinkToken decrypts a stored capability token using the HKDF-derived key
 // read from the hub's current secret.key on disk. When secret.key is missing, it does
 // NOT recreate the file and returns errArtifactLinkKeyUnavailable.
-func (h *Hub) openArtifactLinkToken(sealed string) (string, error) {
+func (h *Service) openArtifactLinkToken(sealed string) (string, error) {
 	if sealed == "" {
 		return "", errArtifactLinkKeyUnavailable
 	}
 	var rawKey []byte
 	var err error
-	if h.cfg != nil && h.cfg.dir != "" {
-		rawKey, err = secretkey.ReadKey(filepath.Join(h.cfg.dir, "secret.key"))
+	if h.ConfigView() != nil && h.ConfigView().Dir() != "" {
+		rawKey, err = secretkey.ReadKey(filepath.Join(h.ConfigView().Dir(), "secret.key"))
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", errArtifactLinkKeyUnavailable, err)
 		}
 	} else {
-		rawKey, err = h.secretBox().Key()
+		rawKey, err = h.SecretKey()
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", errArtifactLinkKeyUnavailable, err)
 		}
@@ -169,17 +159,17 @@ const artifactGlobalPauseSetting = "artifacts.global_pause"
 
 type artifactPauseSetting = artifactapp.PauseSetting
 
-func (h *Hub) loadArtifactPause(ctx context.Context) {
-	if h.store == nil {
+func (h *Service) loadArtifactPause(ctx context.Context) {
+	if h.SettingsStore() == nil {
 		return
 	}
 	var st artifactPauseSetting
-	if ok, err := h.store.Setting(ctx, artifactGlobalPauseSetting, &st); err == nil && ok {
+	if ok, err := h.SettingsStore().Setting(ctx, artifactGlobalPauseSetting, &st); err == nil && ok {
 		h.artifacts.paused.Store(st.Paused)
 	}
 }
 
-func (h *Hub) artifactsMaintenanceLoop(ctx context.Context) {
+func (h *Service) artifactsMaintenanceLoop(ctx context.Context) {
 	viewTicker := time.NewTicker(20 * time.Second)
 	gcTicker := time.NewTicker(10 * time.Minute)
 	defer viewTicker.Stop()
@@ -201,12 +191,12 @@ func (h *Hub) artifactsMaintenanceLoop(ctx context.Context) {
 	}
 }
 
-func (h *Hub) sweepArtifactGarbage(ctx context.Context, now time.Time) {
+func (h *Service) sweepArtifactGarbage(ctx context.Context, now time.Time) {
 	h.artifacts.uploads.Prune(now)
-	if h.admin.dr.Quarantined() || !h.quiesce.begin() {
+	if h.DRQuarantined() || !h.QuiesceBegin() {
 		return
 	}
-	defer h.quiesce.end()
+	defer h.QuiesceEnd()
 	s, ok := h.artifactMaintenanceStore()
 	if !ok {
 		return
@@ -221,11 +211,11 @@ func (h *Hub) sweepArtifactGarbage(ctx context.Context, now time.Time) {
 	}
 }
 
-func (h *Hub) flushArtifactViews(ctx context.Context) {
-	if h.admin.dr.Quarantined() || !h.quiesce.begin() {
+func (h *Service) flushArtifactViews(ctx context.Context) {
+	if h.DRQuarantined() || !h.QuiesceBegin() {
 		return
 	}
-	defer h.quiesce.end()
+	defer h.QuiesceEnd()
 	var store artifactapp.ViewStore
 	if s, ok := h.artifactMaintenanceStore(); ok {
 		store = s

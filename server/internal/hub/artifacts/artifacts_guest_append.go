@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"context"
@@ -24,13 +24,9 @@ import (
 // reads them; the owner deletes them. The center enforces every cap: a rate limit per client address per page, the
 // entry's size, and the page's entry count and bytes. Entries are opaque JSON the hub never renders.
 
-func init() {
-	handleTypedBus(assistantwire.MethodArtifactsGuestAppendSet, "artifacts guest append set: ", (*Hub).busArtifactsGuestAppendSet)
-}
-
 // artifactGuestAppendLimits are the caps of the guest-append scope: its own per-entry, per-page entry and byte caps,
 // plus the owner's and hub's totals on a published page, or the preview's caps on a preview's temporary data.
-func (h *Hub) artifactGuestAppendLimits(preview bool) db.ArtifactStateLimits {
+func (h *Service) artifactGuestAppendLimits(preview bool) db.ArtifactStateLimits {
 	out := db.ArtifactStateLimits{
 		MaxValueBytes: artifactGuestAppendMaxValue,
 		MaxPageBytes:  artifactGuestAppendMaxBytes,
@@ -53,7 +49,7 @@ func artifactGuestAppendWireLimits() assistantwire.ArtifactGuestAppendLimits {
 
 // serveArtifactStateAppend adds one guest-append entry for anyone who reached the page (visitor, owner or previewer).
 // The per-address-per-page rate limit is spent first, so a refused append costs as much as an accepted one.
-func (h *Hub) serveArtifactStateAppend(ctx context.Context, w http.ResponseWriter, r *http.Request, s *db.DB, caller artifactrules.Caller, now time.Time) {
+func (h *Service) serveArtifactStateAppend(ctx context.Context, w http.ResponseWriter, r *http.Request, s *db.DB, caller artifactrules.Caller, now time.Time) {
 	page := caller.Art().ArtifactID
 	if caller.Mode() == artifactrules.ModePreview {
 		page = "preview:" + caller.PreviewHash()
@@ -126,23 +122,23 @@ func (h *Hub) serveArtifactStateAppend(ctx context.Context, w http.ResponseWrite
 
 // --- The assistant's switch (web_publish action guest_append) ----------------------------------------------------------
 
-func (h *Hub) busArtifactsGuestAppendSet(ctx context.Context, c *busConn, p assistantwire.ArtifactGuestAppendSetParams) (assistantwire.ArtifactGuestAppendSetResult, error) {
+func (h *Service) BusArtifactsGuestAppendSet(ctx context.Context, c BusConnection, p assistantwire.ArtifactGuestAppendSetParams) (assistantwire.ArtifactGuestAppendSetResult, error) {
 	if err := h.requireArtifactManagerBus(c); err != nil {
 		return assistantwire.ArtifactGuestAppendSetResult{}, err
 	}
-	if h.peerComponent().IsMember() {
+	if h.Mesh().IsMember() {
 		var out assistantwire.ArtifactGuestAppendSetResult
 		if err := h.forwardArtifactBusRPC(ctx, c, assistantwire.MethodArtifactsGuestAppendSet.Name, p, &out); err != nil {
 			return assistantwire.ArtifactGuestAppendSetResult{}, err
 		}
 		return out, nil
 	}
-	return h.handleArtifactsGuestAppendSet(ctx, artifactBusCaller{managerID: c.managerID()}, p)
+	return h.handleArtifactsGuestAppendSet(ctx, artifactBusCaller{managerID: c.ManagerID()}, p)
 }
 
 // handleArtifactsGuestAppendSet turns a page's guest-append scope off at once (it only narrows who can write), or
 // stages turning it on behind the owner's confirmation card: it widens who can write, so no model may decide it.
-func (h *Hub) handleArtifactsGuestAppendSet(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactGuestAppendSetParams) (assistantwire.ArtifactGuestAppendSetResult, error) {
+func (h *Service) handleArtifactsGuestAppendSet(ctx context.Context, caller artifactBusCaller, p assistantwire.ArtifactGuestAppendSetParams) (assistantwire.ArtifactGuestAppendSetResult, error) {
 	s, issuer, ownerSubject, art, err := h.authorizeArtifactStateCaller(ctx, caller, p.ArtifactStateCaller, p.ArtifactID, true)
 	if err != nil {
 		return assistantwire.ArtifactGuestAppendSetResult{}, err

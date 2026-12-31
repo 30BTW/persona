@@ -97,16 +97,7 @@ func (h *Hub) peerProxyError(w http.ResponseWriter, r *http.Request, err error) 
 		publicshare.ShareNotFound(w)
 		return
 	}
-	if isPublicArtifactStateRoute(r.URL.Path) {
-		h.artifactStateUnavailable(w, r) // the page retries; a 404 would say the page is gone
-		return
-	}
-	if isPublicArtifactRoute(r.URL.Path) {
-		artifactNotFound(w, r)
-		return
-	}
-	if isArtifactAPIRoute(r.URL.Path) {
-		h.artifactErr(w, r, http.StatusServiceUnavailable, "unavailable", "artifacts.unavailable")
+	if h.artifactOwner().ProxyError(w, r) {
 		return
 	}
 	writeCode(w, http.StatusBadGateway, "hub_unreachable", i18n.T(h.requestLang(r), "hub-peer_http.forward_failed", i18n.Args{"err": err.Error()}), nil)
@@ -325,7 +316,7 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 		}
 		forward = forward.WithContext(context.WithValue(forward.Context(), toClientKey{}, to))
 		// A published page's routes answer 401 to visitors with an ended sign-in: that is no device-token guess.
-		if public && !isPublicArtifactRoute(r.URL.Path) {
+		if public && !artifactrules.IsPublicRoute(r.URL.Path) {
 			cw.onRefused = func() bool {
 				h.devtok.vouched.drop(cred)
 				return h.chargeRefusal(w, r, ext)
@@ -477,16 +468,7 @@ func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 		publicshare.ShareNotFound(w)
 		return
 	}
-	if isPublicArtifactStateRoute(r.URL.Path) {
-		h.artifactStateUnavailable(w, r)
-		return
-	}
-	if isPublicArtifactRoute(r.URL.Path) {
-		artifactNotFound(w, r)
-		return
-	}
-	if isArtifactAPIRoute(r.URL.Path) {
-		h.artifactErr(w, r, http.StatusServiceUnavailable, "unavailable", "artifacts.unavailable")
+	if h.artifactOwner().ProxyError(w, r) {
 		return
 	}
 	h.peerComponent().WriteCenterUnreachable(w, r)
@@ -514,21 +496,6 @@ func (h *Hub) stripUnknownLocalManager(r *http.Request) *http.Request {
 	}
 	return r2
 }
-
-func isArtifactAPIRoute(path string) bool {
-	return path == "/api/v1/artifacts" ||
-		strings.HasPrefix(path, "/api/v1/artifacts/") ||
-		path == "/api/v1/artifact-drafts" ||
-		strings.HasPrefix(path, "/api/v1/artifact-drafts/")
-}
-
-func isPublicArtifactRoute(path string) bool {
-	return strings.HasPrefix(path, publicArtifactSitePrefix) ||
-		strings.HasPrefix(path, publicArtifactPreviewPrefix)
-}
-
-// isPublicArtifactStateRoute is a one-line forwarder to artifactrules.IsPublicStateRoute.
-func isPublicArtifactStateRoute(path string) bool { return artifactrules.IsPublicStateRoute(path) }
 
 // codeWriter remembers the final status written (and lets WebSocket upgrades through), stripping the peer-only auth
 // verdict header before any response reaches a client.

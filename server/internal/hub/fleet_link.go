@@ -99,8 +99,8 @@ func init() {
 		}
 		if !h.cardAllowed(c.managerID(), first) { // its machine moved meanwhile (dropCard)
 			h.dropCard(c.managerID(), first.ID)
-		} else if h.peerComponent().IsMember() && first.Kind == proto.IxQuestion && first.ToolName == assistantwire.ArtifactToolName {
-			h.relayMemberArtifactCardRaise(c.managerID(), first)
+		} else {
+			h.artifactOwner().CardRaised(c.managerID(), first)
 		}
 	})
 	handleBusEvent(assistantwire.EventFleetResolved, func(h *Hub, c *busConn, params json.RawMessage) {
@@ -121,12 +121,8 @@ func init() {
 			}
 			h.broadcastInteractionResolved(ix, event)
 		}
-		if exists && ids[0].Kind == proto.IxQuestion && ids[0].ToolName == assistantwire.ArtifactToolName {
-			if h.peerComponent().IsMember() {
-				h.relayMemberArtifactCardResolve(c.managerID(), string(p.ID), p.CreatedAt)
-			} else {
-				h.cancelPendingArtifactStateByInteraction(c.managerID(), string(p.ID))
-			}
+		if exists {
+			h.artifactOwner().CardResolved(c.managerID(), ids[0], p.CreatedAt)
 		}
 	})
 	handleBusEvent(assistantwire.EventFleetInteractions, func(h *Hub, c *busConn, params json.RawMessage) {
@@ -852,7 +848,7 @@ func (h *Hub) fleetRoutesRelayed(api *http.ServeMux) {
 		},
 		Spoken:                          func(r *http.Request, body []byte) bool { return h.spoken(principalOf(r.Context()), r, body) },
 		HandoffGate:                     h.handoffGate,
-		ArtifactInteractionGate:         h.artifactInteractionGate,
+		ArtifactInteractionGate:         h.artifactOwner().InteractionGate,
 		AnswerOnly:                      answerOnly,
 		AnswerMayResolve:                answerMayResolve,
 		PicksFreeText:                   h.picksFreeText,

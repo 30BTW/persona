@@ -1,4 +1,4 @@
-package hub
+package artifacts
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
+	"github.com/nwverse/persona/server/internal/hub/previeworigin"
 )
 
 const (
@@ -80,7 +81,7 @@ func normalizeArtifactCDNHost(raw string) (string, error) {
 	if !strings.Contains(s, "://") {
 		s = "https://" + s
 	}
-	orig := canonicalPreviewOrigin(s, false)
+	orig := previeworigin.CanonicalOrigin(s, false)
 	if orig == "" || !strings.HasPrefix(orig, "https://") {
 		return "", fmt.Errorf("artifacts.standard_cdn_hosts: %q must be an https:// origin or bare hostname", raw)
 	}
@@ -143,11 +144,10 @@ func canonicalArtifactOrigin(raw string) (string, error) {
 
 // checkArtifacts validates hub.json's artifacts section at startup.
 // Empty/nil artifacts (or empty public_origin with no other artifacts settings) disables the feature.
-func (c *Config) checkArtifacts() error {
-	if c == nil || c.Artifacts == nil {
+func ValidateConfig(a *ArtifactsConfig, view ConfigView) error {
+	if a == nil {
 		return nil
 	}
-	a := c.Artifacts
 	hasOther := len(a.AliasOrigins) > 0 || strings.TrimSpace(a.Mode) != "" ||
 		strings.TrimSpace(a.DefaultNetwork) != "" || len(a.StandardCDNHosts) > 0 ||
 		a.CertFile != "" || a.KeyFile != "" || a.DefaultAllowDownloads || a.Banner || a.AllowIndexing
@@ -175,7 +175,7 @@ func (c *Config) checkArtifacts() error {
 	if (a.CertFile == "") != (a.KeyFile == "") {
 		return errors.New("artifacts.cert_file and artifacts.key_file must be set together")
 	}
-	if a.CertFile != "" && strings.TrimSpace(c.Public.TLSListen) == "" {
+	if a.CertFile != "" && strings.TrimSpace(view.PublicTLSListen()) == "" {
 		return errors.New("artifacts.cert_file requires public.tls_listen")
 	}
 
@@ -209,24 +209,24 @@ func (c *Config) checkArtifacts() error {
 			protected = append(protected, protectedHost{label: label, raw: raw, host: h})
 		}
 	}
-	addProtected("public_url", c.PublicURL)
-	for _, adv := range c.Public.Advertise {
+	addProtected("public_url", view.PublicURL())
+	for _, adv := range view.PublicAdvertise() {
 		addProtected("public.advertise", adv)
 	}
-	for _, la := range c.Public.LinkAdvertise {
+	for _, la := range view.PublicLinkAdvertise() {
 		addProtected("public.link_advertise", la)
 	}
-	if c.Sharing != nil && strings.TrimSpace(c.Sharing.PublicOrigin) != "" {
-		addProtected("sharing.public_origin", c.Sharing.PublicOrigin)
+	if strings.TrimSpace(view.SharingOrigin()) != "" {
+		addProtected("sharing.public_origin", view.SharingOrigin())
 	}
-	if strings.TrimSpace(c.Preview.Domain) != "" {
-		addProtected("preview.domain", c.Preview.Domain)
+	if strings.TrimSpace(view.PreviewDomain()) != "" {
+		addProtected("preview.domain", view.PreviewDomain())
 	}
-	for _, anc := range c.Preview.AllowedAncestors {
+	for _, anc := range view.PreviewAllowedAncestors() {
 		addProtected("preview.allowed_ancestors", anc)
 	}
-	if strings.TrimSpace(c.SandboxOrigin) != "" {
-		addProtected("sandbox_origin", c.SandboxOrigin)
+	if strings.TrimSpace(view.SandboxOrigin()) != "" {
+		addProtected("sandbox_origin", view.SandboxOrigin())
 	}
 
 	for _, pub := range pubOrigins {
@@ -241,14 +241,14 @@ func (c *Config) checkArtifacts() error {
 }
 
 // artifactsOrigin returns the canonical artifacts.public_origin when validly configured, else "".
-func (h *Hub) artifactsOrigin() string {
-	if h.cfg == nil || h.cfg.Artifacts == nil || strings.TrimSpace(h.cfg.Artifacts.PublicOrigin) == "" {
+func (h *Service) artifactsOrigin() string {
+	if h.ConfigView() == nil || h.ConfigView().Artifacts() == nil || strings.TrimSpace(h.ConfigView().Artifacts().PublicOrigin) == "" {
 		return ""
 	}
-	if h.cfg.checkArtifacts() != nil {
+	if ValidateConfig(h.ConfigView().Artifacts(), h.ConfigView()) != nil {
 		return ""
 	}
-	orig, err := canonicalArtifactOrigin(h.cfg.Artifacts.PublicOrigin)
+	orig, err := canonicalArtifactOrigin(h.ConfigView().Artifacts().PublicOrigin)
 	if err != nil {
 		return ""
 	}
@@ -256,12 +256,12 @@ func (h *Hub) artifactsOrigin() string {
 }
 
 // localArtifactsAliasOrigins returns canonical configured artifacts.alias_origins.
-func (h *Hub) localArtifactsAliasOrigins() []string {
-	if h.cfg == nil || h.cfg.Artifacts == nil || len(h.cfg.Artifacts.AliasOrigins) == 0 {
+func (h *Service) localArtifactsAliasOrigins() []string {
+	if h.ConfigView() == nil || h.ConfigView().Artifacts() == nil || len(h.ConfigView().Artifacts().AliasOrigins) == 0 {
 		return nil
 	}
 	var out []string
-	for _, alias := range h.cfg.Artifacts.AliasOrigins {
+	for _, alias := range h.ConfigView().Artifacts().AliasOrigins {
 		if ao, err := canonicalArtifactOrigin(alias); err == nil && ao != "" && !slices.Contains(out, ao) {
 			out = append(out, ao)
 		}
@@ -269,34 +269,32 @@ func (h *Hub) localArtifactsAliasOrigins() []string {
 	return out
 }
 
-func (c *Config) artifactProtectedHosts() []string {
-	if c == nil {
-		return nil
-	}
+func protectedHosts(view ConfigView) []string {
+
 	var hosts []string
 	add := func(raw string) {
 		if h := artifactrules.NormalizeOriginHost(raw); h != "" && !slices.Contains(hosts, h) {
 			hosts = append(hosts, h)
 		}
 	}
-	add(c.PublicURL)
-	for _, adv := range c.Public.Advertise {
+	add(view.PublicURL())
+	for _, adv := range view.PublicAdvertise() {
 		add(adv)
 	}
-	for _, la := range c.Public.LinkAdvertise {
+	for _, la := range view.PublicLinkAdvertise() {
 		add(la)
 	}
-	if c.Sharing != nil && strings.TrimSpace(c.Sharing.PublicOrigin) != "" {
-		add(c.Sharing.PublicOrigin)
+	if strings.TrimSpace(view.SharingOrigin()) != "" {
+		add(view.SharingOrigin())
 	}
-	if strings.TrimSpace(c.Preview.Domain) != "" {
-		add(c.Preview.Domain)
+	if strings.TrimSpace(view.PreviewDomain()) != "" {
+		add(view.PreviewDomain())
 	}
-	for _, anc := range c.Preview.AllowedAncestors {
+	for _, anc := range view.PreviewAllowedAncestors() {
 		add(anc)
 	}
-	if strings.TrimSpace(c.SandboxOrigin) != "" {
-		add(c.SandboxOrigin)
+	if strings.TrimSpace(view.SandboxOrigin()) != "" {
+		add(view.SandboxOrigin())
 	}
 	return hosts
 }
@@ -304,16 +302,16 @@ func (c *Config) artifactProtectedHosts() []string {
 // centerArtifactsMeta returns the primary hub's advertised publishing origins for a member hub
 // that has no local artifacts.public_origin configured, rejecting any origin conflicting with
 // this hub's own protected App/Admin/Share/Preview hosts.
-func (h *Hub) centerArtifactsMeta() (primary string, aliases []string, allowIndexing bool) {
-	if !h.peerComponent().IsMember() || h.cfg == nil || h.cfg.Security.PrivateNetworkOnly {
+func (h *Service) centerArtifactsMeta() (primary string, aliases []string, allowIndexing bool) {
+	if !h.Mesh().IsMember() || h.ConfigView() == nil || h.ConfigView().PrivateNetworkOnly() {
 		return "", nil, false
 	}
-	centerID := h.peerComponent().CenterID()
-	rec := h.peerComponent().RecordOf(centerID)
+	centerID := h.Mesh().CenterID()
+	rec := h.Mesh().RecordOf(centerID)
 	if rec == nil || rec.HubID != centerID || rec.Center != centerID || strings.TrimSpace(rec.ArtifactsOrigin) == "" {
 		return "", nil, false
 	}
-	protected := h.cfg.artifactProtectedHosts()
+	protected := protectedHosts(h.ConfigView())
 	safeOrigin := func(raw string) string {
 		orig, err := canonicalArtifactOrigin(raw)
 		if err != nil || orig == "" {
@@ -339,16 +337,16 @@ func (h *Hub) centerArtifactsMeta() (primary string, aliases []string, allowInde
 	return primary, aliases, rec.ArtifactsAllowIndexing
 }
 
-func (h *Hub) artifactsAllowIndexing() bool {
+func (h *Service) artifactsAllowIndexing() bool {
 	if h.artifactsOrigin() != "" {
-		return h.cfg != nil && h.cfg.Artifacts != nil && h.cfg.Artifacts.AllowIndexing
+		return h.ConfigView() != nil && h.ConfigView().Artifacts() != nil && h.ConfigView().Artifacts().AllowIndexing
 	}
 	_, _, allow := h.centerArtifactsMeta()
 	return allow
 }
 
-func (h *Hub) artifactsHostMatch(rawHost string) (canonicalOrigin string, matched bool) {
-	reqHost := previewRequestHost(rawHost)
+func (h *Service) artifactsHostMatch(rawHost string) (canonicalOrigin string, matched bool) {
+	reqHost := previeworigin.RequestHost(rawHost)
 	if reqHost == "" {
 		return "", false
 	}
@@ -373,14 +371,14 @@ func (h *Hub) artifactsHostMatch(rawHost string) (canonicalOrigin string, matche
 	return "", false
 }
 
-func (h *Hub) artifactsSNIMatch(serverName string) bool {
+func (h *Service) artifactsSNIMatch(serverName string) bool {
 	_, ok := h.artifactsHostMatch(serverName)
 	return ok
 }
 
 // localArtifactAppOrigins returns this hub's configured App origins (public_url and public.advertise).
-func (h *Hub) localArtifactAppOrigins() []string {
-	if h.cfg == nil {
+func (h *Service) localArtifactAppOrigins() []string {
+	if h.ConfigView() == nil {
 		return nil
 	}
 	var out []string
@@ -389,16 +387,16 @@ func (h *Hub) localArtifactAppOrigins() []string {
 		if s == "" {
 			return
 		}
-		o := canonicalPreviewOrigin(s, true)
+		o := previeworigin.CanonicalOrigin(s, true)
 		if o == "" && !strings.Contains(s, "://") {
-			o = canonicalPreviewOrigin("https://"+s, true)
+			o = previeworigin.CanonicalOrigin("https://"+s, true)
 		}
 		if o != "" && !slices.Contains(out, o) {
 			out = append(out, o)
 		}
 	}
-	add(h.cfg.PublicURL)
-	for _, adv := range h.cfg.Public.Advertise {
+	add(h.ConfigView().PublicURL())
+	for _, adv := range h.ConfigView().PublicAdvertise() {
 		add(adv)
 	}
 	return out
@@ -407,9 +405,9 @@ func (h *Hub) localArtifactAppOrigins() []string {
 // artifactAppOrigins returns the exact configured App origins permitted to embed
 // pre-publish previews in CSP frame-ancestors (this hub's public_url/public.advertise
 // plus authenticated group members' App origins that do not conflict with publishing origins).
-func (h *Hub) artifactAppOrigins() []string {
+func (h *Service) artifactAppOrigins() []string {
 	out := h.localArtifactAppOrigins()
-	if !h.peerComponent().IsCenter() {
+	if !h.Mesh().IsCenter() {
 		return out
 	}
 	var pubHosts []string
@@ -431,9 +429,9 @@ func (h *Hub) artifactAppOrigins() []string {
 		}
 		return false
 	}
-	self := h.hubID()
+	self := h.HubID()
 	var memberOrigins []string
-	for _, rec := range h.peerComponent().RecordsForCenter(self) {
+	for _, rec := range h.Mesh().RecordsForCenter(self) {
 		candidates := rec.AppOrigins
 		if len(candidates) == 0 {
 			candidates = rec.Endpoints
@@ -443,9 +441,9 @@ func (h *Hub) artifactAppOrigins() []string {
 			if s == "" {
 				continue
 			}
-			o := canonicalPreviewOrigin(s, true)
+			o := previeworigin.CanonicalOrigin(s, true)
 			if o == "" && !strings.Contains(s, "://") {
-				o = canonicalPreviewOrigin("https://"+s, true)
+				o = previeworigin.CanonicalOrigin("https://"+s, true)
 			}
 			if o != "" && !conflictsPub(o) && !slices.Contains(memberOrigins, o) {
 				memberOrigins = append(memberOrigins, o)
@@ -461,7 +459,7 @@ func (h *Hub) artifactAppOrigins() []string {
 	return out
 }
 
-func (h *Hub) artifactPreviewFrameAncestors() string {
+func (h *Service) artifactPreviewFrameAncestors() string {
 	origins := h.artifactAppOrigins()
 	if len(origins) == 0 {
 		return "'none'"
@@ -469,15 +467,15 @@ func (h *Hub) artifactPreviewFrameAncestors() string {
 	return strings.Join(origins, " ")
 }
 
-func (h *Hub) artifactLimits() ArtifactsLimitsConfig {
-	if h.cfg == nil || h.cfg.Artifacts == nil {
+func (h *Service) artifactLimits() ArtifactsLimitsConfig {
+	if h.ConfigView() == nil || h.ConfigView().Artifacts() == nil {
 		return artifactapp.DefaultLimits()
 	}
-	return artifactapp.EffectiveLimits(h.cfg.Artifacts.Limits)
+	return artifactapp.EffectiveLimits(h.ConfigView().Artifacts().Limits)
 }
 
 // artifactStateLimits are the quotas a write to a published page's stored data checks (db.SetArtifactState).
-func (h *Hub) artifactStateLimits() db.ArtifactStateLimits {
+func (h *Service) artifactStateLimits() db.ArtifactStateLimits {
 	l := h.artifactLimits()
 	return db.ArtifactStateLimits{
 		MaxValueBytes: l.MaxStateValueBytes,
@@ -489,7 +487,7 @@ func (h *Hub) artifactStateLimits() db.ArtifactStateLimits {
 }
 
 // artifactPreviewStateLimits are the quotas of a pre-publish preview's temporary data (db.SetArtifactPreviewState).
-func (h *Hub) artifactPreviewStateLimits() db.ArtifactStateLimits {
+func (h *Service) artifactPreviewStateLimits() db.ArtifactStateLimits {
 	l := h.artifactLimits()
 	return db.ArtifactStateLimits{
 		MaxValueBytes: l.MaxStateValueBytes,
@@ -498,11 +496,11 @@ func (h *Hub) artifactPreviewStateLimits() db.ArtifactStateLimits {
 	}
 }
 
-func (h *Hub) artifactCDNHosts() []string {
-	if h.cfg == nil || h.cfg.Artifacts == nil {
+func (h *Service) artifactCDNHosts() []string {
+	if h.ConfigView() == nil || h.ConfigView().Artifacts() == nil {
 		return defaultArtifactCDNHosts()
 	}
-	hosts, err := h.cfg.Artifacts.effectiveCDNHosts()
+	hosts, err := h.ConfigView().Artifacts().effectiveCDNHosts()
 	if err != nil {
 		return defaultArtifactCDNHosts()
 	}

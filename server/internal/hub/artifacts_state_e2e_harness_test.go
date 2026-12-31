@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 )
 
 type statusCaptureWriter struct {
@@ -45,7 +46,7 @@ func TestPageStorageE2EHarness(t *testing.T) {
 	appOrigin := fmt.Sprintf("http://localhost:%d", port)
 	pagesOrigin := fmt.Sprintf("http://pages.localhost:%d", port)
 	h.cfg.PublicURL = appOrigin
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: pagesOrigin}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: pagesOrigin}
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()

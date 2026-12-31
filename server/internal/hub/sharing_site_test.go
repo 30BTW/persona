@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/db"
+	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 )
 
 // firstShareHub is a primary hub with no sharing owner yet, as a fresh install is, and one full browser of its owner.
@@ -253,7 +254,7 @@ func TestSharingSiteSetInApp(t *testing.T) {
 	h.cfg.Security.PrivateNetworkOnly = false
 
 	// Published pages' origin can't be reused.
-	h.cfg.Artifacts = &ArtifactsConfig{PublicOrigin: "https://pages.example.test"}
+	h.cfg.Artifacts = &artifactowner.ArtifactsConfig{PublicOrigin: "https://pages.example.test"}
 	if code, out := shareSiteCall(t, h, http.MethodPut, "/api/v1/sharing/site", tok, "en", map[string]string{"origin": "https://pages.example.test"}); code != http.StatusBadRequest || out["code"] != "site_conflict" {
 		t.Fatalf("PUT over the published pages' origin = %d %v", code, out)
 	}

@@ -1,6 +1,6 @@
 //go:build !hub_shard || hub_artifacts
 
-package hub
+package artifacts
 
 import (
 	"encoding/json"
@@ -32,7 +32,7 @@ func TestArtifactsOwnerEndpointsEnrollTheOwnersBrowserOnASingleOwnerHub(t *testi
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	issuer := h.hubID()
+	issuer := h.HubID()
 
 	device := func(tok db.DeviceToken) (raw, id string) {
 		t.Helper()
@@ -211,7 +211,7 @@ func TestArtifactsConcurrentFirstRequestsFromOneDeviceAllSucceed(t *testing.T) {
 	h.public.mu.Lock()
 	h.public.id = randomToken()
 	h.public.mu.Unlock()
-	issuer := h.hubID()
+	issuer := h.HubID()
 	owner, err := store.CreateOwnerSubject(ctx, issuer, "Owner", "admin-1", "seed")
 	if err != nil {
 		t.Fatal(err)
