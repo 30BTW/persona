@@ -318,6 +318,7 @@ type DispositionRecord struct {
 	Reason      string `json:"reason,omitempty"`
 	Landed      string `json:"landed,omitempty"`
 	PendingDay  string `json:"pending_day,omitempty"`
+	Repeat      bool   `json:"repeat,omitempty"`
 	At          string `json:"at"`
 }
 
@@ -333,6 +334,21 @@ func (e *Entry) LatestDisposition() *DispositionRecord {
 		}
 	}
 	return nil
+}
+
+// SupervisorRepeatDay returns the newest repeat-mark day matching day; an empty day matches any occurrence.
+func SupervisorRepeatDay(e *Entry, day string) string {
+	latest := ""
+	if e == nil {
+		return latest
+	}
+	for _, v := range e.Verdicts {
+		d := v.Disposition
+		if d != nil && d.Repeat && (day == "" || (d.PendingDay != "" && strings.HasPrefix(day, d.PendingDay))) && d.PendingDay > latest {
+			latest = d.PendingDay
+		}
+	}
+	return latest
 }
 
 // ResolvedDisposition returns the current destination only when no newer

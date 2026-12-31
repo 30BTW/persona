@@ -158,7 +158,7 @@ var writeTools = []tool{
 			"ids":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "1 to 20 entry ids (memory-extension:<id> or <id>)"},
 			"reason": map[string]any{"type": "string", "description": "why the entries are wrong (at most 300 characters)"},
 		}}},
-	{Name: "enkeep_correction_decide", Description: "Apply a batch of supervisor correction dispositions: harden, catalog, rewrite, merge, route after an external destination write, discard with a reason, or undo a recent batch. Records supervisor rather than user confirmation and refuses user-edited rules. A write: the hub confirms it unless allowed for the caller.",
+	{Name: "enkeep_correction_decide", Description: "Apply a batch of supervisor correction dispositions: harden, catalog, rewrite, merge, route after an external destination write, discard with a reason, or undo a recent batch. Records supervisor rather than user confirmation and refuses user-edited rules. Optional repeat=true is only for a repeated miss the system did not already recognize as a correction, requires correction_ids and a verified owner quote on the occurrence day, is forbidden for discard, and counts as a normal violation without changing hardening thresholds. A write: the hub confirms it unless allowed for the caller.",
 		InputSchema: correctionDecideSchema()},
 	{Name: "enkeep_overview_run", Description: "Run a pass of enkeep memory's periodic cross-event overview now, in the " +
 		"background: weekly (the week's cross-event synthesis, period YYYY-Www), monthly (consolidation and drift, period " +
@@ -529,9 +529,16 @@ func (a *app) describe(name string, raw json.RawMessage) (string, error) {
 		counts := map[string]int{}
 		for _, d := range in.Decisions {
 			counts[d.Action]++
+			if d.Repeat {
+				counts["repeat"]++
+			}
 		}
-		return fmt.Sprintf("enkeep 记忆：本批共 %d 项——定成必须遵守 %d、定成日常目录 %d、改写 %d、合并 %d、归到空间/项目/知识库 %d、限定使用角色 %d、写明理由丢弃 %d。只改你的记忆，可用操作编号撤回。",
-			len(in.Decisions), counts["harden"], counts["catalog"], counts["rewrite"], counts["merge"], counts["route"], counts["who"], counts["discard"]), nil
+		msg := fmt.Sprintf("enkeep 记忆：本批共 %d 项——定成必须遵守 %d、定成日常目录 %d、改写 %d、合并 %d、归到空间/项目/知识库 %d、限定使用角色 %d、写明理由丢弃 %d。只改你的记忆，可用操作编号撤回。",
+			len(in.Decisions), counts["harden"], counts["catalog"], counts["rewrite"], counts["merge"], counts["route"], counts["who"], counts["discard"])
+		if counts["repeat"] > 0 {
+			msg += fmt.Sprintf("其中 %d 项标为重犯。", counts["repeat"])
+		}
+		return msg, nil
 	case "enkeep_mark_wrong":
 		ids, reason, err := markArgs(raw)
 		if err != nil {

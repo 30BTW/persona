@@ -870,7 +870,7 @@ func buildOverviewMemberSummary(st *State, hot map[string]bool, root *entry.Entr
 				st.EntryIsCorrectionForCount(x)
 			if isCorrViol {
 				for _, ev := range xEvs {
-					if ev.Day == "" || entry.IsExcludedOwnerQuoteAllowSeed(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) {
+					if ev.Day == "" || entry.IsExcludedOwnerQuoteAllowSeed(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) || !st.EntryCorrectionForEvidence(x, ev) {
 						continue
 					}
 					corrRefs[ev.Ref+"@"+ev.Day] = true
@@ -991,7 +991,7 @@ func buildLedgerMemberSummary(st *State, hot map[string]bool, root *entry.Entry,
 					Workspace: strings.TrimSpace(ev.Workspace),
 					QuoteRef:  ev.QuoteRef,
 					QuoteHash: qh,
-					IsCorr:    isCorr,
+					IsCorr:    isCorr && st.EntryCorrectionForEvidence(m, ev),
 				})
 			}
 		}

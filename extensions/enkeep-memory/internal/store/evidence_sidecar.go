@@ -1817,16 +1817,57 @@ func (s *State) EntryPassesBand0SecondaryGate(e *entry.Entry) bool {
 // only means "requirement pending disposition"; durable calm statements also
 // need direct self-correction evidence before they count as corrections.
 func (s *State) EntryIsCorrectionForCount(e *entry.Entry) bool {
-	if e == nil {
+	if e == nil || s.entryDiscarded(e) {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(e.Type), "correction") {
-		return true
-	}
-	if entry.FastHotDay(e) == "" || s == nil {
+	return strings.EqualFold(strings.TrimSpace(e.Type), "correction") || s.entryOrdinaryCorrection(e) || entry.SupervisorRepeatDay(e, "") != ""
+}
+
+func (s *State) EntryCorrectionForEvidence(e *entry.Entry, ev entry.Evidence) bool {
+	if e == nil || s.entryDiscarded(e) {
 		return false
 	}
-	return s.EntryPassesBand0SecondaryGate(e) && s.EntryHasDirectSelfCorrection(e)
+	return strings.EqualFold(strings.TrimSpace(e.Type), "correction") || s.entryOrdinaryCorrection(e) || s.SupervisorMarkedEvidence(e, ev)
+}
+
+func (s *State) entryDiscarded(e *entry.Entry) bool {
+	d := e.ResolvedDisposition()
+	return d != nil && d.Action == "discard"
+}
+
+func (s *State) correctionDay(e *entry.Entry) string {
+	if d := entry.FastHotDay(e); d != "" {
+		return d
+	}
+	if d := e.ResolvedDisposition(); d != nil && d.Action != "discard" {
+		return d.PendingDay
+	}
+	return ""
+}
+
+func (s *State) entryOrdinaryCorrection(e *entry.Entry) bool {
+	return s != nil && s.correctionDay(e) != "" && s.EntryPassesBand0SecondaryGate(e) && s.EntryHasDirectSelfCorrection(e)
+}
+
+// SupervisorMarkedEvidence reports whether ev itself is verified owner speech on a supervisor-marked day.
+func (s *State) SupervisorMarkedEvidence(e *entry.Entry, ev entry.Evidence) bool {
+	if s == nil || entry.SupervisorRepeatDay(e, ev.Day) == "" {
+		return false
+	}
+	q := strings.TrimSpace(s.QuoteOf(ev))
+	return q != "" && entry.IsVerifiedOwnerEvidenceResolved(ev, s.QuoteHint(ev.Ref), q, true)
+}
+
+// EntryCorrectionDay returns the ordinary occurrence day, falling back to the repeat-mark day
+// when the ordinary correction path does not qualify.
+func (s *State) EntryCorrectionDay(e *entry.Entry) string {
+	if e == nil || s.entryDiscarded(e) {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(e.Type), "correction") || s.entryOrdinaryCorrection(e) {
+		return s.correctionDay(e)
+	}
+	return entry.SupervisorRepeatDay(e, "")
 }
 
 // EntryAllHistoryEvidence reports whether e has at least one evidence row and every row has Era == EraHistory,

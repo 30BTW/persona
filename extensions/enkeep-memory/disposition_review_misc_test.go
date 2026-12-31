@@ -73,12 +73,12 @@ func TestOriginalCorrectionQuoteUsesVerifiedOwnerSourceLayer(t *testing.T) {
 	}}
 	a, st := newDispositionApp(t, map[string]*entry.Entry{e.ID: e})
 	_ = a
-	quote, ok := originalCorrectionQuote(st.S, e)
+	_, quote, ok := originalCorrectionQuote(st.S, e, "")
 	if !ok || quote != "Synthetic confirmed wording" {
 		t.Fatalf("verified owner quote ok=%v quote=%q", ok, quote)
 	}
 	e.Evidence[0].Who = ""
-	if _, ok := originalCorrectionQuote(st.S, e); ok {
+	if _, _, ok := originalCorrectionQuote(st.S, e, ""); ok {
 		t.Fatal("unverified speaker was returned as the owner quote")
 	}
 	_ = a

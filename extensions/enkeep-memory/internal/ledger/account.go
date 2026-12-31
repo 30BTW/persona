@@ -1292,7 +1292,7 @@ func AccountEntryToRuleWithPolicy(s *State, st *store.State, e *entry.Entry, rel
 // the same observation builder and forces its ledger target.
 func AccountEvidenceToRuleWithPolicy(s *State, st *store.State, e *entry.Entry, ev entry.Evidence, quote, rel, asOfDay, ruleID string) AccountResult {
 	return accountFromEntryWithPolicyOpts(s, st, e, rel, asOfDay, DefaultPolicy(), true,
-		entryObservationOverride{evidence: &ev, quote: quote, ruleID: ruleID})
+		entryObservationOverride{evidence: &ev, quote: quote, ruleID: ruleID, day: dayPrefix(ev.Day)})
 }
 
 func accountFromEntryWithPolicyOpts(s *State, st *store.State, e *entry.Entry, rel, asOfDay string, pol Policy, deriveScenarioTags bool, overrides ...entryObservationOverride) AccountResult {
