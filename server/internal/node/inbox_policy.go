@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/secgate/inboxpolicy"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -138,7 +139,7 @@ func (n *Node) assistantSharedMemoryDirs(cwds ...string) []string {
 	if n.home != "" {
 		assistantHome = identity.AssistantDir(n.home)
 	}
-	return inboxpolicy.BuildSharedMemoryDirs(n.dir, assistantHome, cwds, oneMemory, memoryKey, n.memoryDir, n.projectDirs())
+	return inboxpolicy.BuildSharedMemoryDirs(n.dir, assistantHome, cwds, nodeassistant.OneMemory, localext.MemoryKey, n.memoryOwner().Dir, n.projectDirs())
 }
 
 func (n *Node) inboxSharedMemoryDenyPaths(cwds ...string) []string {

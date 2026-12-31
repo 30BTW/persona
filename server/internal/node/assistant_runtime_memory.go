@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/localpath"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantmemory "github.com/nwverse/persona/server/internal/node/assistant/memory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,7 +48,7 @@ func (n *Node) sessionAllowsMemoryTools(session string) (string, bool) {
 
 // localMemoryOff applies the owner's assistant.auto_memory switch.
 func (n *Node) localMemoryOff(ctx context.Context, cwd string) bool {
-	return oneMemory(cwd) && n.sharedMemoryOff(ctx)
+	return nodeassistant.OneMemory(cwd) && n.sharedMemoryOff(ctx)
 }
 
 func (n *Node) sharedMemoryOff(ctx context.Context) bool {
@@ -99,11 +100,11 @@ func (d w123MemoryDeps) Mode(session string) string {
 	return mode
 }
 
-func (d w123MemoryDeps) LockMemory()   { d.n.memoryMu.Lock() }
-func (d w123MemoryDeps) UnlockMemory() { d.n.memoryMu.Unlock() }
+func (d w123MemoryDeps) LockMemory()   { d.n.memoryOwner().Lock() }
+func (d w123MemoryDeps) UnlockMemory() { d.n.memoryOwner().Unlock() }
 
 func (d w123MemoryDeps) MergedMemoryDir(cwd string) string {
-	return d.n.mergedMemoryDir(cwd)
+	return d.n.memoryOwner().MergedDir(cwd)
 }
 
 func (d w123MemoryDeps) OpenFile(root *os.Root, name string) (*os.File, error) {
@@ -111,9 +112,41 @@ func (d w123MemoryDeps) OpenFile(root *os.Root, name string) (*os.File, error) {
 }
 
 func (d w123MemoryDeps) ValidName(name string) bool {
-	return memoryNameRe.MatchString(name)
+	return assistantmemory.ValidName(name)
 }
 
 func (d w123MemoryDeps) InboxWriteRefusal() string {
 	return inboxMemoryWriteRefusal
+}
+
+// memoryHost is the narrow adapter between the memory owner and node-root facts. The owner never imports the root
+// package; the root supplies directory discovery, logging and the session predicates.
+type memoryHost struct{ n *Node }
+
+func (h memoryHost) DefaultClaudeDir() string { return h.n.claudeDirsOwner().DefaultDir() }
+func (h memoryHost) ProjectDirs() []string    { return h.n.projectDirs() }
+func (h memoryHost) DataDir() string          { return h.n.dir }
+func (h memoryHost) HomeDir() string          { return h.n.home }
+
+func (h memoryHost) Logf(format string, args ...any) {
+	if h.n.logger != nil {
+		h.n.logger.Printf(format, args...)
+	}
+}
+
+func (h memoryHost) OneMemory(cwd string) bool { return nodeassistant.OneMemory(cwd) }
+
+func (h memoryHost) ConversationBlocked(id, cwd string) bool {
+	isGuest, _, _, _, _ := h.n.guestSessionInfo(id, cwd)
+	return isGuest || h.n.assistantOrigin(id) == originInbox || h.n.isVisitorSession(id) ||
+		h.n.localMemoryOff(context.Background(), cwd)
+}
+
+// memoryOwner assembles the single memory owner on first use. Hand-built Node values that never ran New get the same
+// nil-safe directory discovery as claudeDirsOwner; Once publishes the handle without a separate lock.
+func (n *Node) memoryOwner() *assistantmemory.Owner {
+	n.memoryOnce.Do(func() {
+		n.memory = assistantmemory.New(memoryHost{n: n})
+	})
+	return n.memory
 }

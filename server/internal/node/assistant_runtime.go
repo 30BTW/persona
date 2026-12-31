@@ -550,10 +550,10 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 	var writer bool
 	if !noOwnerData && origin != originInbox {
 		cfg := n.assistantLark(ctx)
-		shared := oneMemory(cwd)
+		shared := nodeassistant.OneMemory(cwd)
 		writer = shared && cfg.PrimaryMemoryWriter
 		if !shared || !cfg.AutoMemoryOff {
-			memDir = n.memoryForUse(cwd)
+			memDir = n.memoryOwner().ForUse(cwd)
 		}
 	}
 	var environment map[string]string
@@ -1348,7 +1348,7 @@ func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params m
 	return s, isolated, nil
 }
 func (n *Node) runtimeInstructionsWithTools(cwd, memDir string, memoryTools bool) string {
-	return nodeassistant.RuntimeInstructionsWithTools(w123GateDeps{n}, cwd, memDir, memoryTools, oneMemory(cwd) && n.primaryMemoryWriter(context.Background()))
+	return nodeassistant.RuntimeInstructionsWithTools(w123GateDeps{n}, cwd, memDir, memoryTools, nodeassistant.OneMemory(cwd) && n.primaryMemoryWriter(context.Background()))
 }
 
 // assistantRuntimeSkillsForSend refreshes skills only while this process still has the prepare's connector state.

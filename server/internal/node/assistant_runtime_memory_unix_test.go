@@ -33,7 +33,7 @@ func TestRemoteAgentMemoryRejectsFIFO(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"launcher": "pac", "cwd": cwd, "text": "hello"}); err != nil {
 		t.Fatal(err)
 	}
-	memDir := n.memoryDir(cwd)
+	memDir := n.memoryOwner().Dir(cwd)
 	if err := os.MkdirAll(memDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

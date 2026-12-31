@@ -388,7 +388,7 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 	}
 	live = nodeassistant.JoinInstructionRemainderAndPolicy(prompts.RenderRuntimeInstructionRemainder(remainder), live)
 	if startedNew || st.AwaitingFirstMessage() {
-		if inst := n.runtimeInstructionsWithTools(cwd, n.memoryForUse(cwd), false); inst != "" {
+		if inst := n.runtimeInstructionsWithTools(cwd, n.memoryOwner().ForUse(cwd), false); inst != "" {
 			live = strings.TrimSpace(inst + "\n" + live)
 		}
 	}

@@ -436,7 +436,7 @@ func TestInboxReadOnlyBashFDBaseDirectoryCannotBypassLayer3(t *testing.T) {
 			t.Fatal("inboxRuntimePermissionSecretDenied dropped secondary baseDirs candidate when resolving nested cwd")
 		}
 		// file:// URI with trailing control whitespace must still match isInboxSharedMemoryPath.
-		memDir := f.n.memoryDir(filepath.Join(f.home, ".persona", "assistant"))
+		memDir := f.n.memoryOwner().Dir(filepath.Join(f.home, ".persona", "assistant"))
 		if !f.n.isInboxSharedMemoryPath("file://"+filepath.ToSlash(filepath.Join(memDir, "MEMORY.md"))+"\n", cleanRepo) {
 			t.Fatal("isInboxSharedMemoryPath missed file:// URI with trailing newline")
 		}

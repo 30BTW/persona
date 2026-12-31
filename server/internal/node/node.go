@@ -54,6 +54,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	assistantmemory "github.com/nwverse/persona/server/internal/node/assistant/memory"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
@@ -135,12 +136,10 @@ type Node struct {
 	tunnels               *netdiag.Tunnels
 	stopLoss              stoploss.NodeState
 
-	// The assistant's one memory (memory_merge.go), both under memoryMu: per project key, the other profiles' notes
-	// already merged, and when a merge that failed is tried again.
-	memoryMerged     map[string]map[string]bool
-	memoryMergeRetry map[string]time.Time
-
-	memoryMu sync.Mutex
+	// The assistant's one auto-memory owner (assistant/memory): its merge state, retry window and mutex are private to
+	// the owner; the root only assembles the narrow host facts and keeps this handle.
+	memoryOnce sync.Once
+	memory     *assistantmemory.Owner
 
 	homeSpaceMu sync.Mutex // panes.home: one look, find or make, open at a time (panes_home.go)
 	Version     string
@@ -2306,7 +2305,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &a); err != nil {
 			return nil, err
 		}
-		return n.assistantMemory(a)
+		return n.memoryOwner().Handle(a)
 	case "session.switch": // the switch picked a moment before, carried out now with no message (launcher_switch.go)
 		var to struct {
 			From string `json:"from"`

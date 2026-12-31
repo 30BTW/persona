@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -196,7 +197,7 @@ func TestAssistantOnARuntimeStartsAndSendsWithTheSnapshot(t *testing.T) {
 	assistantHub(hub)
 	n.dir = filepath.Join(n.home, ".persona")
 	cwd := filepath.Join(n.dir, "assistant")
-	privateMemory := filepath.Join(n.dir, "profiles", "claude", "projects", memoryKey(cwd), "memory")
+	privateMemory := filepath.Join(n.dir, "profiles", "claude", "projects", localext.MemoryKey(cwd), "memory")
 	writeNote(t, privateMemory, "runtime-copy.md", "A note from another profile.\n", time.Time{})
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	if a, err := n.assistantAgent(context.Background(), "dsh"); err != nil || a != assistantOnRuntime {
@@ -228,7 +229,7 @@ func TestAssistantOnARuntimeStartsAndSendsWithTheSnapshot(t *testing.T) {
 	if !strings.Contains(p.Context, "测试时间") || !strings.Contains(p.Context, "MEMORY.md") {
 		t.Fatalf("the first message's context: %q", p.Context)
 	}
-	if p.MemoryDir != n.memoryDir(cwd) || !strings.Contains(p.Context, "(runtime-copy.md)") {
+	if p.MemoryDir != n.memoryOwner().Dir(cwd) || !strings.Contains(p.Context, "(runtime-copy.md)") {
 		t.Fatalf("the runtime's first turn missed the merged memory: %s", sends[0])
 	}
 	if got := readNote(t, p.MemoryDir, "runtime-copy.md"); got != "A note from another profile.\n" {
@@ -1084,13 +1085,13 @@ func TestRemoteAgentMemoryToolsAndPlanMode(t *testing.T) {
 	}
 
 	// Reading before the memory directory exists returns an empty note rather than an error, without creating the directory.
-	if _, err := os.Stat(n.memoryDir(cwd)); !os.IsNotExist(err) {
+	if _, err := os.Stat(n.memoryOwner().Dir(cwd)); !os.IsNotExist(err) {
 		t.Fatalf("expected memory directory to not exist yet, stat err = %v", err)
 	}
 	if res := callMemory("memory_read", map[string]any{"name": "MEMORY.md"}); res.IsError || len(res.Content) != 1 || res.Content[0].Text != "" {
 		t.Fatalf("expected empty note before memory dir exists, got: %+v", res)
 	}
-	if _, err := os.Stat(n.memoryDir(cwd)); !os.IsNotExist(err) {
+	if _, err := os.Stat(n.memoryOwner().Dir(cwd)); !os.IsNotExist(err) {
 		t.Fatalf("expected memory_read not to create directory, stat err = %v", err)
 	}
 
@@ -1118,7 +1119,7 @@ func TestRemoteAgentMemoryToolsAndPlanMode(t *testing.T) {
 	}
 
 	// Symlinks and directories inside the memory directory must be refused.
-	memDir := n.memoryDir(cwd)
+	memDir := n.memoryOwner().Dir(cwd)
 	symPath := filepath.Join(memDir, "link.md")
 	_ = os.WriteFile(filepath.Join(t.TempDir(), "outside.md"), []byte("secret"), 0o600)
 	if err := os.Symlink(filepath.Join(t.TempDir(), "outside.md"), symPath); err == nil {
@@ -1374,7 +1375,7 @@ func TestRemoteAgentMemoryToolsSymlinkDirAndWorkspaceScoping(t *testing.T) {
 
 	// 1. Symlinked memory directory (~/.claude/projects/<key>/memory -> dotfiles) works, while symlinked note targets are still rejected.
 	realMemDir := t.TempDir()
-	memLink := n.memoryDir(assistantDir)
+	memLink := n.memoryOwner().Dir(assistantDir)
 	if err := os.MkdirAll(filepath.Dir(memLink), 0o700); err != nil {
 		t.Fatal(err)
 	}

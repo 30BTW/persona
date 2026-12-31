@@ -1,14 +1,12 @@
-package node
+package memory
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/node/workspace"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,16 +16,16 @@ import (
 	"strings"
 	"time"
 
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
 // One memory for the assistant (#9440). Claude Code keeps auto memory under the config directory, so conversations in
-// different Claude profiles each had their own. memoryDir is now one fixed directory for the assistant's own
-// directory, every Claude start is told to use it (assistantCompactionSettings), and the copies the other profiles
-// hold are merged into it here: before the directory is handed to a conversation, the Memory page or dreaming, under
-// memoryMu. The check runs again each time, because a conversation that was already running keeps the settings it
-// started with and can write to its profile's copy until it restarts.
+// different Claude profiles each had their own. Dir is now one fixed directory for the assistant's own directory,
+// every Claude start is told to use it (assistantCompactionSettings), and the copies the other profiles hold are
+// merged into it here: before the directory is handed to a conversation, the Memory page or dreaming, under mu. The
+// check runs again each time, because a conversation that was already running keeps the settings it started with and
+// can write to its profile's copy until it restarts.
 //
 // Rules: a note only another copy has is copied in with its index line; the same name with the same bytes is left;
 // the same name with different content keeps the one modified later. Nothing is deleted: the other copies are never
@@ -130,74 +128,71 @@ type memoryNote struct {
 
 func (f memoryNote) seenKey() string { return f.name + "\x00" + f.sum }
 
-// oneMemory: cwd is an assistant's own directory, whose memory is one for every profile. A space's directory (the
-// Health space) is not: its memory stays where Claude Code keeps it.
-func oneMemory(cwd string) bool { return nodeassistant.OneMemory(cwd) }
-
-// memoryKey is how Claude Code names cwd's project directory (it encodes the resolved path). The pure encoding core
-// lives in node/localext (W8-1b #33387).
-func memoryKey(cwd string) string { return localext.MemoryKey(cwd) }
-
-// memoryForUse is memoryDir for something about to read or write the memory: the other profiles' copies are merged
-// in first. A merge that fails is logged and the directory is used as it is.
-func (n *Node) memoryForUse(cwd string) string {
-	n.memoryMu.Lock()
-	defer n.memoryMu.Unlock()
-	return n.mergedMemoryDir(cwd)
+// ForUse is Dir for something about to read or write the memory: the other profiles' copies are merged in first. A
+// merge that fails is logged and the directory is used as it is.
+func (o *Owner) ForUse(cwd string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.mergedDirLocked(cwd)
 }
 
-// mergedMemoryDir is memoryForUse with memoryMu held.
-func (n *Node) mergedMemoryDir(cwd string) string {
-	dir := n.memoryDir(cwd)
-	if !oneMemory(cwd) {
+// Lock and Unlock serialize the memory against the assistant tool core's multi-step file workflow, which calls
+// MergedDir while holding the lock (assistant.MemoryDeps).
+func (o *Owner) Lock()   { o.mu.Lock() }
+func (o *Owner) Unlock() { o.mu.Unlock() }
+
+// MergedDir is mergedDirLocked for callers that already hold Lock.
+func (o *Owner) MergedDir(cwd string) string { return o.mergedDirLocked(cwd) }
+
+// mergedDirLocked is Dir with mu held.
+func (o *Owner) mergedDirLocked(cwd string) string {
+	dir := o.Dir(cwd)
+	if !o.host.OneMemory(cwd) {
 		return dir
 	}
-	key := memoryKey(cwd)
-	if time.Now().Before(n.memoryMergeRetry[key]) {
+	key := localext.MemoryKey(cwd)
+	if time.Now().Before(o.retry[key]) {
 		return dir
 	}
-	if _, err := n.mergeMemoryCopies(cwd, dir); err != nil {
+	if _, err := o.mergeCopies(cwd, dir); err != nil {
 		// Not on every start: a merge that cannot be done now (a directory that cannot be written) is tried again later.
-		if n.memoryMergeRetry == nil {
-			n.memoryMergeRetry = map[string]time.Time{}
+		if o.retry == nil {
+			o.retry = map[string]time.Time{}
 		}
-		n.memoryMergeRetry[key] = time.Now().Add(memoryMergeRetryAfter)
-		if n.logger != nil {
-			n.logger.Printf("assistant memory: merge the other profiles' copies: %v", err)
-		}
+		o.retry[key] = time.Now().Add(memoryMergeRetryAfter)
+		o.host.Logf("assistant memory: merge the other profiles' copies: %v", err)
 	}
 	return dir
 }
 
-// conversationMemoryDir is the autoMemoryDirectory of conversation id's Claude start in cwd, "" when the start keeps
+// ConversationDir is the autoMemoryDirectory of conversation id's Claude start in cwd, "" when the start keeps
 // Claude Code's own or disables auto memory: a guest or a meeting's room, an Inbox AI twin (auto memory is off there),
-// and any directory but the assistant's own.
-func (n *Node) conversationMemoryDir(id, cwd string) string {
-	isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
-	if !oneMemory(cwd) || isGuest || n.assistantOrigin(id) == originInbox || n.isVisitorSession(id) || n.localMemoryOff(context.Background(), cwd) {
+// a visitor, the owner switch off, and any directory but the assistant's own.
+func (o *Owner) ConversationDir(id, cwd string) string {
+	if !o.host.OneMemory(cwd) || o.host.ConversationBlocked(id, cwd) {
 		return ""
 	}
-	return n.memoryForUse(cwd)
+	return o.ForUse(cwd)
 }
 
-func (n *Node) memoryMergeRoot(key string) string {
-	dir := n.dir
+func (o *Owner) mergeRoot(key string) string {
+	dir := o.host.DataDir()
 	if dir == "" {
-		dir = filepath.Join(n.home, ".persona")
+		dir = filepath.Join(o.host.HomeDir(), ".persona")
 	}
 	return filepath.Join(dir, memoryMergeDirName, key)
 }
 
-// memoryCopies lists the other config directories' memory for the project key, each once. A directory reached by more
+// copies lists the other config directories' memory for the project key, each once. A directory reached by more
 // than one path (a profile's projects linked to another's) is the memory itself or one copy, never two: compared with
 // os.SameFile, because filepath.EvalSymlinks does not resolve a Windows junction (#11277).
-func (n *Node) memoryCopies(key, dir string) []string {
+func (o *Owner) copies(key, dir string) []string {
 	var kept []os.FileInfo
 	if st, err := os.Stat(dir); err == nil {
 		kept = append(kept, st)
 	}
 	var out []string
-	for _, p := range n.projectDirs() {
+	for _, p := range o.host.ProjectDirs() {
 		c := filepath.Join(p, key, "memory")
 		st, err := os.Stat(c)
 		if err != nil || !st.IsDir() || slices.ContainsFunc(kept, func(k os.FileInfo) bool { return os.SameFile(k, st) }) {
@@ -268,35 +263,35 @@ func memoryMergeRuns(root string) []memoryMergeRun {
 	return runs
 }
 
-// memorySeen is the notes earlier runs already read for the project key, loaded once from their manifests.
-func (n *Node) memorySeen(key string) map[string]bool {
-	if seen, ok := n.memoryMerged[key]; ok {
+// seen is the notes earlier runs already read for the project key, loaded once from their manifests.
+func (o *Owner) seen(key string) map[string]bool {
+	if seen, ok := o.merged[key]; ok {
 		return seen
 	}
 	seen := map[string]bool{}
-	for _, run := range memoryMergeRuns(n.memoryMergeRoot(key)) {
+	for _, run := range memoryMergeRuns(o.mergeRoot(key)) {
 		for _, c := range run.Copies {
 			for _, f := range c.Files {
 				seen[f.Name+"\x00"+f.SHA256] = true
 			}
 		}
 	}
-	if n.memoryMerged == nil {
-		n.memoryMerged = map[string]map[string]bool{}
+	if o.merged == nil {
+		o.merged = map[string]map[string]bool{}
 	}
-	n.memoryMerged[key] = seen
+	o.merged[key] = seen
 	return seen
 }
 
-// mergeMemoryCopies brings the notes of the other profiles' copies into dir, cwd's memory. It returns the run it
-// recorded, nil when no copy had a note it has not seen. memoryMu is held.
-func (n *Node) mergeMemoryCopies(cwd, dir string) (_ *memoryMergeRun, err error) {
-	key := memoryKey(cwd)
-	copies := n.memoryCopies(key, dir)
+// mergeCopies brings the notes of the other profiles' copies into dir, cwd's memory. It returns the run it
+// recorded, nil when no copy had a note it has not seen. mu is held.
+func (o *Owner) mergeCopies(cwd, dir string) (_ *memoryMergeRun, err error) {
+	key := localext.MemoryKey(cwd)
+	copies := o.copies(key, dir)
 	if len(copies) == 0 {
 		return nil, nil
 	}
-	seen := n.memorySeen(key)
+	seen := o.seen(key)
 	type pending struct {
 		dir   string
 		notes []memoryNote
@@ -323,7 +318,7 @@ func (n *Node) mergeMemoryCopies(cwd, dir string) (_ *memoryMergeRun, err error)
 		return nil, nil
 	}
 
-	root := n.memoryMergeRoot(key)
+	root := o.mergeRoot(key)
 	at := time.Now().UTC()
 	id, runDir, err := newMemoryMergeRun(root, at)
 	if err != nil {
@@ -352,7 +347,7 @@ func (n *Node) mergeMemoryCopies(cwd, dir string) (_ *memoryMergeRun, err error)
 	var errs []error
 	for i, p := range todo {
 		for _, f := range p.notes {
-			rec, changed, err := mergeMemoryCopyNote(dir, filepath.Join(runDir, "copies", strconv.Itoa(i)), filepath.Join(runDir, "replaced", strconv.Itoa(i)), p.index, f)
+			rec, changed, err := mergeCopyNote(dir, filepath.Join(runDir, "copies", strconv.Itoa(i)), filepath.Join(runDir, "replaced", strconv.Itoa(i)), p.index, f)
 			applied = applied || changed
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", f.name, err))
@@ -375,9 +370,9 @@ func (n *Node) mergeMemoryCopies(cwd, dir string) (_ *memoryMergeRun, err error)
 	return run, errors.Join(errs...)
 }
 
-// mergeMemoryCopyNote merges one note of the copy whose backups go to copyBackup and replacedBackup into dir, with
+// mergeCopyNote merges one note of the copy whose backups go to copyBackup and replacedBackup into dir, with
 // its index line: the copy's own (from index) or one made from the note. changed says the memory was written.
-func mergeMemoryCopyNote(dir, copyBackup, replacedBackup, index string, f memoryNote) (rec memoryMergeFile, changed bool, err error) {
+func mergeCopyNote(dir, copyBackup, replacedBackup, index string, f memoryNote) (rec memoryMergeFile, changed bool, err error) {
 	if memoryMergeFault != nil {
 		if err := memoryMergeFault(f.name); err != nil {
 			return rec, false, err
@@ -441,7 +436,7 @@ func newMemoryMergeRun(root string, at time.Time) (id, dir string, err error) {
 }
 
 // mergeMemoryNote applies the rules to one note of another copy. The model may be writing the memory at the same
-// moment with its own file tools, outside memoryMu: a new note is created only if the name is still free, and the
+// moment with its own file tools, outside mu: a new note is created only if the name is still free, and the
 // memory's version is replaced only if it has not changed since it was compared. replaced is the memory's version a
 // newer copy took the place of.
 func mergeMemoryNote(dir string, f memoryNote) (action, kept string, memoryMod *time.Time, replaced []byte, err error) {
@@ -532,7 +527,7 @@ func createMemoryNote(dst string, f memoryNote) (bool, error) {
 	if errors.Is(err, os.ErrExist) {
 		return false, nil
 	}
-	if !errors.Is(err, errNoReplaceRename) {
+	if !errors.Is(err, workspace.ErrNoReplaceRename) {
 		return false, err
 	}
 	return createMemoryNoteInPlace(dst, f)
@@ -641,21 +636,21 @@ func addMemoryIndexLines(dir string, lines []memoryIndexEntry) error {
 	return errors.New("the memory index kept changing")
 }
 
-// memoryMerges answers the manager's "merges": the runs after id `after` that brought a note in or met a conflict,
+// merges answers the manager's "merges": the runs after id `after` that brought a note in or met a conflict,
 // oldest first, with each conflict's other version from the run's backup.
-func (n *Node) memoryMerges(cwd, after string) []memoryMergeRunOut {
-	root := n.memoryMergeRoot(memoryKey(cwd))
+func (o *Owner) merges(cwd, after string) []memoryMergeRunOut {
+	root := o.mergeRoot(localext.MemoryKey(cwd))
 	out := []memoryMergeRunOut{}
 	for _, run := range memoryMergeRuns(root) {
 		if run.ID <= after {
 			continue
 		}
-		o := memoryMergeRunOut{ID: run.ID, At: run.At, Backup: filepath.Join(root, run.ID), Added: []string{}, Conflicts: []memoryMergeConflictOut{}}
+		runOut := memoryMergeRunOut{ID: run.ID, At: run.At, Backup: filepath.Join(root, run.ID), Added: []string{}, Conflicts: []memoryMergeConflictOut{}}
 		for i, c := range run.Copies {
 			for _, f := range c.Files {
 				switch f.Action {
 				case memoryMergeAdded:
-					o.Added = append(o.Added, f.Name)
+					runOut.Added = append(runOut.Added, f.Name)
 				case memoryMergeConflict:
 					conflict := memoryMergeConflictOut{Name: f.Name, Kept: f.Kept, CopyModified: f.Modified}
 					if f.MemoryModified != nil {
@@ -671,12 +666,12 @@ func (n *Node) memoryMerges(cwd, after string) []memoryMergeRunOut {
 						}
 						conflict.Other = strings.ToValidUTF8(string(b), "")
 					}
-					o.Conflicts = append(o.Conflicts, conflict)
+					runOut.Conflicts = append(runOut.Conflicts, conflict)
 				}
 			}
 		}
-		if len(o.Added)+len(o.Conflicts) > 0 {
-			out = append(out, o)
+		if len(runOut.Added)+len(runOut.Conflicts) > 0 {
+			out = append(out, runOut)
 		}
 	}
 	return out

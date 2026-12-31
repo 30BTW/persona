@@ -914,7 +914,7 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	if _, ok := n.sessionAllowsMemoryTools(corruptGuestID); ok {
 		t.Fatal("sessionAllowsMemoryTools returned true for corrupted guest")
 	}
-	if got := n.conversationMemoryDir(corruptGuestID, ownerDir); got != "" {
+	if got := n.memoryOwner().ConversationDir(corruptGuestID, ownerDir); got != "" {
 		t.Fatalf("conversationMemoryDir(corruptGuestID) = %q, want empty", got)
 	}
 	rtGuestSID := "agy:r5-compact-guest"

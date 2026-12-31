@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -34,7 +35,7 @@ func (n *Node) writeBoundaryMain(id string) (record.View, bool) {
 func (n *Node) writeBoundaryRoots(cfg proto.AssistantWriteBoundary, cwd string) []string {
 	roots := append([]string{n.assistantDirOf(".persona/assistant")}, cfg.WritableRoots...)
 	if cwd != "" {
-		roots = append(roots, n.memoryDir(cwd), filepath.Join(cwd, "memory"))
+		roots = append(roots, n.memoryOwner().Dir(cwd), filepath.Join(cwd, "memory"))
 	}
 	return roots
 }
@@ -322,7 +323,7 @@ func (n *Node) confineClaudeStart(cfg proto.AssistantWriteBoundary, cwd string, 
 	if !cfg.OSSandbox {
 		return cmd, nil
 	}
-	prefix, err := n.writeSandboxPrefix(cfg, cwd, writeboundary.ClaudeSandboxRoots(firstNonEmpty(envValue(cmd.Env, "CLAUDE_CONFIG_DIR"), n.claudeDirsOwner().DefaultDir()), memoryKey(cwd)))
+	prefix, err := n.writeSandboxPrefix(cfg, cwd, writeboundary.ClaudeSandboxRoots(firstNonEmpty(envValue(cmd.Env, "CLAUDE_CONFIG_DIR"), n.claudeDirsOwner().DefaultDir()), localext.MemoryKey(cwd)))
 	if err != nil {
 		return nil, err
 	}

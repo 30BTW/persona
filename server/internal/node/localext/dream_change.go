@@ -684,7 +684,7 @@ func (c dreamDiskChange) publish(r *dreamReceipt, i int, expected, target dreamF
 	if err := c.verifyStage(i, stage, target); err != nil {
 		return err
 	}
-	// Direct file writers do not hold memoryMu. Recheck the directory and target immediately before the mutation.
+	// Direct file writers do not hold the memory owner's merge lock. Recheck the directory and target immediately before the mutation.
 	opened, err := c.memory.Stat(".")
 	if err != nil {
 		return err

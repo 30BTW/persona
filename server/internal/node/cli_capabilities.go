@@ -58,7 +58,7 @@ func (n *Node) sessionContextDetail(ctx context.Context, id string) (any, error)
 			profile, transcriptPath, tools, deferred := n.cli(s.Agent).contextSources(s, true)
 			assistantDir := n.assistantDirOf(".persona/assistant")
 			return localext.NewContextSources(n.home, profile, transcriptPath, tools, deferred).
-				InAssistant(assistantDir, n.memoryDir(cmp.Or(s.Cwd, assistantDir)), n.isVisitorSession(s.SessionID), n.canonicalAssistantSession(s.SessionID), n.discoverMCP).
+				InAssistant(assistantDir, n.memoryOwner().Dir(cmp.Or(s.Cwd, assistantDir)), n.isVisitorSession(s.SessionID), n.canonicalAssistantSession(s.SessionID), n.discoverMCP).
 				Collect(ctx, s)
 		}
 	}

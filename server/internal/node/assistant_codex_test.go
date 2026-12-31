@@ -1113,7 +1113,7 @@ func TestCodexGetsRealWritableRoots(t *testing.T) {
 			if want := real(cwd); root != want {
 				t.Fatalf("workspace %s, want %s", root, want)
 			}
-			shown := n.memoryDir(cwd) // the one the app's "Memory" page shows, maybe through a link
+			shown := n.memoryOwner().Dir(cwd) // the one the app's "Memory" page shows, maybe through a link
 			if want := real(shown); mem != want {
 				t.Fatalf("memory %s, want %s", mem, want)
 			}

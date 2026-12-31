@@ -1,8 +1,7 @@
-package node
+package memory
 
 import (
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/node/localext"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,36 +9,85 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
-// oneMemoryNode is a node in a temporary home with the assistant's directory, the Health space's, the default Claude
-// profile (~/.claude) and Persona's private one (profiles/claude). Nothing outside the temporary home is touched.
-type oneMemoryNode struct {
-	*Node
-	cwd, health      string
-	shared, private  string // the assistant's memory in ~/.claude, and the private profile's copy
-	privateProfile   string
-	healthInProfile  string
-	healthInDefaults string
+// testHost supplies the directory layout the node root derives from its ClaudeDirs owner. Nothing outside the
+// temporary home is touched.
+type testHost struct {
+	home, dataDir string
 }
 
-func newOneMemoryNode(t *testing.T) oneMemoryNode {
+func (h testHost) DefaultClaudeDir() string { return filepath.Join(h.home, ".claude") }
+
+func (h testHost) ProjectDirs() []string {
+	var out []string
+	if st, err := os.Stat(filepath.Join(h.home, ".claude", "projects")); err == nil && st.IsDir() {
+		out = append(out, filepath.Join(h.home, ".claude", "projects"))
+	}
+	profiles := filepath.Join(h.dataDir, "profiles")
+	entries, err := os.ReadDir(profiles)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		projects := filepath.Join(profiles, e.Name(), "projects")
+		if st, err := os.Stat(projects); err == nil && st.IsDir() {
+			out = append(out, projects)
+		}
+	}
+	return out
+}
+
+func (h testHost) DataDir() string     { return h.dataDir }
+func (h testHost) HomeDir() string     { return h.home }
+func (h testHost) Logf(string, ...any) {}
+func (h testHost) OneMemory(cwd string) bool {
+	return nodeassistant.OneMemory(cwd)
+}
+func (h testHost) ConversationBlocked(string, string) bool { return false }
+
+// oneMemoryNode is an owner in a temporary home with the assistant's directory, the Health space's, the default
+// Claude profile (~/.claude) and Persona's private one (profiles/claude).
+type oneMemoryNode struct {
+	*Owner
+	home, dir, cwd, health string
+	shared, private        string // the assistant's memory in ~/.claude, and the private profile's copy
+	privateProfile         string
+	healthInProfile        string
+	healthInDefaults       string
+}
+
+func newOneMemoryNode(t testing.TB) *oneMemoryNode {
 	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	home := t.TempDir()
-	n := userSetupNode(t, home)
-	f := oneMemoryNode{Node: n, cwd: filepath.Join(n.dir, "assistant"), health: filepath.Join(n.dir, "health")}
-	for _, d := range []string{f.cwd, f.health} {
+	dir := filepath.Join(home, ".persona")
+	for _, d := range []string{filepath.Join(dir, "assistant"), filepath.Join(dir, "health")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.privateProfile = filepath.Join(n.dir, "profiles", "claude")
-	f.shared = filepath.Join(home, ".claude", "projects", memoryKey(f.cwd), "memory")
-	f.private = filepath.Join(f.privateProfile, "projects", memoryKey(f.cwd), "memory")
-	f.healthInDefaults = filepath.Join(home, ".claude", "projects", memoryKey(f.health), "memory")
-	f.healthInProfile = filepath.Join(f.privateProfile, "projects", memoryKey(f.health), "memory")
+	f := &oneMemoryNode{
+		Owner:          New(testHost{home: home, dataDir: dir}),
+		home:           home,
+		dir:            dir,
+		cwd:            filepath.Join(dir, "assistant"),
+		health:         filepath.Join(dir, "health"),
+		privateProfile: filepath.Join(dir, "profiles", "claude"),
+	}
+	key := localext.MemoryKey(f.cwd)
+	healthKey := localext.MemoryKey(f.health)
+	f.shared = filepath.Join(home, ".claude", "projects", key, "memory")
+	f.private = filepath.Join(f.privateProfile, "projects", key, "memory")
+	f.healthInDefaults = filepath.Join(home, ".claude", "projects", healthKey, "memory")
+	f.healthInProfile = filepath.Join(f.privateProfile, "projects", healthKey, "memory")
 	return f
 }
 
@@ -106,139 +154,17 @@ func sameState(a, b map[string]string) bool {
 	return true
 }
 
-func mergeRunDirs(t *testing.T, n oneMemoryNode) []string {
+func mergeRunDirs(t *testing.T, n *oneMemoryNode) []string {
 	t.Helper()
-	entries, err := os.ReadDir(n.memoryMergeRoot(memoryKey(n.cwd)))
+	entries, err := os.ReadDir(n.mergeRoot(localext.MemoryKey(n.cwd)))
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	var out []string
 	for _, e := range entries {
-		out = append(out, filepath.Join(n.memoryMergeRoot(memoryKey(n.cwd)), e.Name()))
+		out = append(out, filepath.Join(n.mergeRoot(localext.MemoryKey(n.cwd)), e.Name()))
 	}
 	return out
-}
-
-// Every way the assistant reaches its memory names one directory, whichever Claude profile a conversation runs in
-// and whichever directories exist: the Claude start's settings, Codex and the
-// other runtimes, the Memory page and dreaming.
-func TestAssistantMemoryIsOneDirectoryInEveryProfile(t *testing.T) {
-	n := newOneMemoryNode(t)
-	// Only the private profile has the project so far: the old rule ("the first directory that has it") would pick it.
-	writeNote(t, n.private, "side.md", "from a side conversation\n", time.Time{})
-	if got := n.memoryDir(n.cwd); got != n.shared {
-		t.Fatalf("memory directory %s, want the default profile's %s", got, n.shared)
-	}
-
-	for _, profile := range []string{"", "default", n.privateProfile, filepath.Join(n.home, "elsewhere")} {
-		s := writtenSettings(t, n.Node, n.cwd, "", profile)
-		if got, _ := s["autoMemoryDirectory"].(string); got != n.shared {
-			t.Errorf("a conversation in profile %q is told %q, want %s", profile, got, n.shared)
-		}
-	}
-	real, err := filepath.EvalSymlinks(n.shared)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, mem := n.codexDirs(n.cwd); mem != real {
-		t.Errorf("Codex gets %s, want %s", mem, real)
-	}
-	if got := n.memoryForUse(n.cwd); got != n.shared { // what a runtime's turn carries as memory_dir
-		t.Errorf("a runtime gets %s, want %s", got, n.shared)
-	}
-	res, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := res.(map[string]any)["dir"]; got != n.shared {
-		t.Errorf("the Memory page lists %v, want %s", got, n.shared)
-	}
-	if files := res.(map[string]any)["files"].([]MemoryFile); len(files) != 2 || files[1].Name != "side.md" {
-		t.Errorf("the Memory page does not show the side conversation's note: %+v", files)
-	}
-	snapshot, err := n.assistantMemory(localext.MemoryOp{Op: "dream-read", Cwd: n.cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	index, _ := snapshot.(map[string]any)["index"].(string)
-	if !strings.Contains(index, "(side.md)") {
-		t.Errorf("dreaming reads an index without the side conversation's note: %q", index)
-	}
-	if _, err := n.assistantMemory(localext.MemoryOp{Op: "dream-write", Cwd: n.cwd, PreviousIndex: index, Content: "Prefers tea."}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(readNote(t, n.shared, localext.DreamNoteName), "Prefers tea.") || !noteMissing(n.private, localext.DreamNoteName) {
-		t.Error("dreaming did not write the one memory")
-	}
-}
-
-// The boundaries stay: a guest and a meeting's room get no memory directory and keep auto memory off, and the Health
-// space keeps its own memory where Claude Code puts it, with no new setting and no merge.
-func TestOneMemoryLeavesGuestsAndHealthAlone(t *testing.T) {
-	n := newOneMemoryNode(t)
-	writeNote(t, n.private, "side.md", "from a side conversation\n", time.Time{})
-
-	recordtest.Put(n.state, "guest-1", recordtest.Row{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
-	recordtest.Put(n.state, "room-1", recordtest.Row{Launcher: "claude", Guest: []string{"meeting_lines"}, GuestKind: guestMeeting})
-	for _, id := range []string{"guest-1", "room-1"} {
-		start, err := n.assistantCompactionSettings(id, n.cwd, "", assistantCompaction{profile: n.privateProfile})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if s, err := readLauncherSettings(start, n.cwd, n.home); err != nil || s["autoMemoryDirectory"] != nil {
-			t.Errorf("%s: the start's settings name a memory directory: %v %v", id, s["autoMemoryDirectory"], err)
-		}
-		path, err := n.guestSettingsFile(id, n.cwd, n.privateProfile, start, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err := readLauncherSettings(path, n.cwd, n.home)
-		if err != nil {
-			t.Fatal(err)
-		}
-		env, _ := s["env"].(map[string]any)
-		if s["autoMemoryDirectory"] != nil || env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
-			t.Errorf("%s: settings %v", id, s)
-		}
-	}
-	if runs := mergeRunDirs(t, n); len(runs) != 0 {
-		t.Errorf("a guest's start merged the memory: %v", runs)
-	}
-
-	// Health: only the private profile has its project, so that is its memory, as before. Nothing is merged for it.
-	writeNote(t, n.healthInProfile, "sleep.md", "health note\n", time.Time{})
-	if got := n.memoryDir(n.health); got != n.healthInProfile {
-		t.Errorf("health memory %s, want %s", got, n.healthInProfile)
-	}
-	writeNote(t, n.healthInDefaults, "weight.md", "another health note\n", time.Time{})
-	if got := n.memoryDir(n.health); got != n.healthInDefaults { // the default directory first, as before
-		t.Errorf("health memory %s, want %s", got, n.healthInDefaults)
-	}
-	before := dirState(t, filepath.Join(n.home, ".claude", "projects", memoryKey(n.health)))
-	if s := writtenSettings(t, n.Node, n.health, "", n.privateProfile); s["autoMemoryDirectory"] != nil {
-		t.Errorf("a Health conversation is told a memory directory: %v", s["autoMemoryDirectory"])
-	}
-	res, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.health})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if files := res.(map[string]any)["files"].([]MemoryFile); len(files) != 1 || files[0].Name != "weight.md" {
-		t.Errorf("health memory lists %+v", files)
-	}
-	if _, mem := n.codexDirs(n.health); !strings.HasSuffix(mem, filepath.Join(memoryKey(n.health), "memory")) || strings.Contains(mem, memoryKey(n.cwd)+string(filepath.Separator)) {
-		t.Errorf("Codex in the Health space gets %s", mem)
-	}
-	if !sameState(before, dirState(t, filepath.Join(n.home, ".claude", "projects", memoryKey(n.health)))) || !noteMissing(n.healthInDefaults, "sleep.md") {
-		t.Error("the Health space's memory was merged")
-	}
-	if _, err := os.Stat(n.memoryMergeRoot(memoryKey(n.health))); !os.IsNotExist(err) {
-		t.Errorf("a merge was recorded for the Health space: %v", err)
-	}
-	// And the main memory holds no health note, nor the other way round.
-	n.memoryForUse(n.cwd)
-	if !noteMissing(n.shared, "sleep.md") || !noteMissing(n.shared, "weight.md") || !noteMissing(n.healthInDefaults, "side.md") {
-		t.Error("notes crossed between the main memory and the Health space's")
-	}
 }
 
 // The copies other profiles hold are merged once: a note only a copy has comes in with its index line, the same
@@ -264,7 +190,7 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 	copyBefore := dirState(t, n.private)
 	mainBefore := dirState(t, n.shared)
 
-	if got := n.memoryForUse(n.cwd); got != n.shared {
+	if got := n.ForUse(n.cwd); got != n.shared {
 		t.Fatalf("memory directory %s", got)
 	}
 	for name, want := range map[string]string{
@@ -330,7 +256,7 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 	}
 
 	// What the manager's report is built from: the notes brought in, and each conflict with the other version.
-	res, err := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
+	res, err := n.Handle(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,16 +278,16 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 			t.Errorf("unexpected conflict %+v", c)
 		}
 	}
-	if res, _ := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd, After: out[0].ID}); len(res.(map[string]any)["runs"].([]memoryMergeRunOut)) != 0 {
+	if res, _ := n.Handle(localext.MemoryOp{Op: "merges", Cwd: n.cwd, After: out[0].ID}); len(res.(map[string]any)["runs"].([]memoryMergeRunOut)) != 0 {
 		t.Error("a run already told is listed again")
 	}
 
 	// Again, in this process and in a node that has just started: nothing is done twice.
 	after := dirState(t, n.shared)
-	n.memoryForUse(n.cwd)
-	n.memoryMerged = nil
-	n.memoryForUse(n.cwd)
-	if _, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.cwd}); err != nil {
+	n.ForUse(n.cwd)
+	n.merged = nil
+	n.ForUse(n.cwd)
+	if _, err := n.Handle(localext.MemoryOp{Op: "list", Cwd: n.cwd}); err != nil {
 		t.Fatal(err)
 	}
 	if !sameState(after, dirState(t, n.shared)) || len(mergeRunDirs(t, n)) != 1 {
@@ -369,14 +295,14 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 	}
 
 	// A note the user deletes on the Memory page stays deleted, and an edit made there is not undone.
-	if _, err := n.assistantMemory(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "indexed.md"}); err != nil {
+	if _, err := n.Handle(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "indexed.md"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.assistantMemory(localext.MemoryOp{Op: "write", Cwd: n.cwd, Name: "copy-newer.md", Content: "the user's own wording\n"}); err != nil {
+	if _, err := n.Handle(localext.MemoryOp{Op: "write", Cwd: n.cwd, Name: "copy-newer.md", Content: "the user's own wording\n"}); err != nil {
 		t.Fatal(err)
 	}
-	n.memoryMerged = nil
-	n.memoryForUse(n.cwd)
+	n.merged = nil
+	n.ForUse(n.cwd)
 	if !noteMissing(n.shared, "indexed.md") || strings.Contains(readNote(t, n.shared, memoryIndexName), "(indexed.md)") ||
 		readNote(t, n.shared, "copy-newer.md") != "the user's own wording\n" || len(mergeRunDirs(t, n)) != 1 {
 		t.Error("a deleted or edited note came back from the copy")
@@ -384,7 +310,7 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 
 	// A conversation still running with its old settings writes to its profile's copy afterwards: that is merged too.
 	writeNote(t, n.private, "late.md", "written after the merge\n", time.Now())
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "late.md"); got != "written after the merge\n" || len(mergeRunDirs(t, n)) != 2 {
 		t.Errorf("late.md = %q, runs %v", got, mergeRunDirs(t, n))
 	}
@@ -398,12 +324,12 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 func TestMemoryMergeKeepsEveryReplacedVersion(t *testing.T) {
 	n := newOneMemoryNode(t)
 	old := time.Now().Add(-72 * time.Hour).Truncate(time.Second)
-	other := filepath.Join(n.dir, "profiles", "other", "projects", memoryKey(n.cwd), "memory")
+	other := filepath.Join(n.dir, "profiles", "other", "projects", localext.MemoryKey(n.cwd), "memory")
 	writeNote(t, n.shared, "x.md", "the memory's original\n", old)
 	writeNote(t, n.private, "x.md", "the first copy's\n", old.Add(24*time.Hour))
 	writeNote(t, other, "x.md", "the second copy's\n", old.Add(48*time.Hour))
 
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	runs := mergeRunDirs(t, n)
 	if got := readNote(t, n.shared, "x.md"); got != "the second copy's\n" || len(runs) != 1 {
 		t.Fatalf("x.md = %q, runs %v", got, runs)
@@ -411,7 +337,7 @@ func TestMemoryMergeKeepsEveryReplacedVersion(t *testing.T) {
 	if got := readNote(t, filepath.Join(runs[0], "before"), "x.md"); got != "the memory's original\n" {
 		t.Errorf("the backup of the memory as it was holds %q", got)
 	}
-	res, err := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
+	res, err := n.Handle(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +359,7 @@ func TestMemoryCopyThroughALinkIsNotMerged(t *testing.T) {
 		t.Skip("no symlinks here")
 	}
 	before := dirState(t, n.shared)
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if !sameState(before, dirState(t, n.shared)) || len(mergeRunDirs(t, n)) != 0 {
 		t.Error("the memory was merged with itself")
 	}
@@ -449,7 +375,7 @@ func TestMemoryMergeThatFailsIsRetriedLater(t *testing.T) {
 	if err := os.WriteFile(n.shared, []byte("not a directory"), 0o600); err != nil { // the memory cannot be written
 		t.Fatal(err)
 	}
-	if got := n.memoryForUse(n.cwd); got != n.shared {
+	if got := n.ForUse(n.cwd); got != n.shared {
 		t.Fatalf("memory directory %s", got)
 	}
 	if runs := mergeRunDirs(t, n); len(runs) != 0 {
@@ -458,12 +384,12 @@ func TestMemoryMergeThatFailsIsRetriedLater(t *testing.T) {
 	if err := os.Remove(n.shared); err != nil {
 		t.Fatal(err)
 	}
-	n.memoryForUse(n.cwd) // too soon after the failure
+	n.ForUse(n.cwd) // too soon after the failure
 	if !noteMissing(n.shared, "side.md") {
 		t.Fatal("the merge was tried again at once")
 	}
-	n.memoryMergeRetry[memoryKey(n.cwd)] = time.Now().Add(-time.Second)
-	n.memoryForUse(n.cwd)
+	n.retry[localext.MemoryKey(n.cwd)] = time.Now().Add(-time.Second)
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "side.md"); got != "from a side conversation\n" || len(mergeRunDirs(t, n)) != 1 {
 		t.Fatalf("after the wait: %q, runs %v", got, mergeRunDirs(t, n))
 	}
@@ -530,31 +456,22 @@ func TestMemoryMergeYieldsToConcurrentWrites(t *testing.T) {
 
 // The check before every start costs a directory listing when there is nothing new to merge.
 func BenchmarkMemoryMergeCheck(b *testing.B) {
-	home := b.TempDir()
-	b.Setenv("CLAUDE_CONFIG_DIR", "")
-	os.Unsetenv("CLAUDE_CONFIG_DIR")
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords()}
-	cwd := filepath.Join(n.dir, "assistant")
-	if err := os.MkdirAll(cwd, 0o700); err != nil {
-		b.Fatal(err)
-	}
-	shared := filepath.Join(home, ".claude", "projects", memoryKey(cwd), "memory")
-	private := filepath.Join(n.dir, "profiles", "claude", "projects", memoryKey(cwd), "memory")
-	for _, d := range []string{shared, private} {
+	n := newOneMemoryNode(b)
+	for _, d := range []string{n.shared, n.private} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			b.Fatal(err)
 		}
 	}
 	body := []byte(strings.Repeat("a line of a memory note\n", 120)) // about 3 KB, a typical note
 	for i := 0; i < 20; i++ {
-		if err := os.WriteFile(filepath.Join(private, "note-"+string(rune('a'+i))+".md"), body, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(n.private, "note-"+string(rune('a'+i))+".md"), body, 0o600); err != nil {
 			b.Fatal(err)
 		}
 	}
-	n.memoryForUse(cwd) // the merge itself
+	n.ForUse(n.cwd) // the merge itself
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		n.memoryForUse(cwd)
+		n.ForUse(n.cwd)
 	}
 }
 
@@ -577,8 +494,8 @@ func failMemoryMerge(t *testing.T, names ...string) (stop func()) {
 }
 
 // retryMemoryMergeNow lets the next check run at once instead of after memoryMergeRetryAfter.
-func retryMemoryMergeNow(n oneMemoryNode) {
-	n.memoryMergeRetry[memoryKey(n.cwd)] = time.Now().Add(-time.Second)
+func retryMemoryMergeNow(n *oneMemoryNode) {
+	n.retry[localext.MemoryKey(n.cwd)] = time.Now().Add(-time.Second)
 }
 
 // A note a run compared is recorded with its run at once, so it is never compared again while its bytes stay the same:
@@ -593,7 +510,7 @@ func TestMemoryMergeComparesAnUnchangedNoteOnce(t *testing.T) {
 	writeNote(t, n.private, "z.md", "z\n", mid)
 
 	failMemoryMerge(t, "z.md")
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "x.md"); got != "the copy's\n" || !noteMissing(n.shared, "z.md") {
 		t.Fatalf("after the first run: x.md = %q", got)
 	}
@@ -606,7 +523,7 @@ func TestMemoryMergeComparesAnUnchangedNoteOnce(t *testing.T) {
 
 	memoryMergeFault = nil
 	retryMemoryMergeNow(n)
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "x.md"); got != "the memory's original\n" {
 		t.Fatalf("the retry compared x.md again and replaced the user's version: %q", got)
 	}
@@ -616,12 +533,12 @@ func TestMemoryMergeComparesAnUnchangedNoteOnce(t *testing.T) {
 
 	// Another new note in the copy starts a run; x.md is still left as the user has it, in this process and after a restart.
 	writeNote(t, n.private, "y.md", "y\n", time.Now())
-	n.memoryMerged = nil
-	n.memoryForUse(n.cwd)
+	n.merged = nil
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "x.md"); got != "the memory's original\n" || readNote(t, n.shared, "y.md") != "y\n" {
 		t.Fatalf("after a later run: x.md = %q", got)
 	}
-	res, err := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
+	res, err := n.Handle(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,14 +556,14 @@ func TestMemoryMergeComparesAnUnchangedNoteOnce(t *testing.T) {
 func TestMemoryMergeFailureHoldsNothingElseBack(t *testing.T) {
 	n := newOneMemoryNode(t)
 	mod := time.Now().Add(-time.Hour).Truncate(time.Second)
-	other := filepath.Join(n.dir, "profiles", "other", "projects", memoryKey(n.cwd), "memory")
+	other := filepath.Join(n.dir, "profiles", "other", "projects", localext.MemoryKey(n.cwd), "memory")
 	writeNote(t, n.private, "a.md", "a\n", mod)
 	writeNote(t, n.private, "b.md", "b\n", mod)
 	writeNote(t, n.private, "c.md", "c\n", mod)
 	writeNote(t, other, "d.md", "d\n", mod)
 
 	stop := failMemoryMerge(t, "b.md")
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	for _, name := range []string{"a.md", "c.md", "d.md"} {
 		if noteMissing(n.shared, name) {
 			t.Errorf("%s was held back by b.md's failure", name)
@@ -664,12 +581,12 @@ func TestMemoryMergeFailureHoldsNothingElseBack(t *testing.T) {
 	writeNote(t, n.shared, "e.md", "e\n", mod) // what a first attempt copied in before its index line failed
 
 	stop()
-	n.memoryForUse(n.cwd) // too soon after the failure
+	n.ForUse(n.cwd) // too soon after the failure
 	if !noteMissing(n.shared, "b.md") {
 		t.Fatal("the failed note was tried again at once")
 	}
 	retryMemoryMergeNow(n)
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "b.md"); got != "b\n" {
 		t.Fatalf("b.md = %q after the retry", got)
 	}
@@ -717,17 +634,17 @@ func TestMemoryIndexMatchesTheLinkTarget(t *testing.T) {
 	writeNote(t, n.shared, "tea.md", "tea\n", time.Time{})
 	writeNote(t, n.shared, "coffee.md", "coffee\n", time.Time{})
 	writeNote(t, n.shared, memoryIndexName, "- [Tea](tea.md) — goes with (coffee.md)\n- [Coffee](coffee.md) — c\n", time.Time{})
-	if _, err := n.assistantMemory(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md"}); err != nil {
+	if _, err := n.Handle(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readNote(t, n.shared, memoryIndexName); got != "- [Tea](tea.md) — goes with (coffee.md)\n" {
 		t.Errorf("index after deleting coffee.md: %q", got)
 	}
 	writeNote(t, n.private, "coffee.md", "old profile copy", time.Time{})
-	if out, err := n.assistantMemory(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md", PurgeID: "purge", PolicyEpoch: 1}); err != nil || out.(map[string]any)["verified"] != true || !noteMissing(n.private, "coffee.md") {
+	if out, err := n.Handle(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md", PurgeID: "purge", PolicyEpoch: 1}); err != nil || out.(map[string]any)["verified"] != true || !noteMissing(n.private, "coffee.md") {
 		t.Fatalf("purge of profile copies: %v %v", out, err)
 	}
-	if _, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.cwd}); err != nil || !noteMissing(n.shared, "coffee.md") {
+	if _, err := n.Handle(localext.MemoryOp{Op: "list", Cwd: n.cwd}); err != nil || !noteMissing(n.shared, "coffee.md") {
 		t.Fatalf("profile merge revived purged memory: %v", err)
 	}
 }
@@ -750,7 +667,7 @@ func TestMemoryMergeGivesUpUnrecordedWhenTheNoteIsGone(t *testing.T) {
 		os.Remove(dst) // and removed at the last attempt
 	}
 	t.Cleanup(func() { memoryMergeRace = nil })
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if races != 3 || !noteMissing(n.shared, "x.md") {
 		t.Fatalf("races %d, x.md missing %v", races, noteMissing(n.shared, "x.md"))
 	}
@@ -762,7 +679,7 @@ func TestMemoryMergeGivesUpUnrecordedWhenTheNoteIsGone(t *testing.T) {
 
 	memoryMergeRace = nil
 	retryMemoryMergeNow(n)
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if got := readNote(t, n.shared, "x.md"); got != "the copy's\n" {
 		t.Fatalf("x.md = %q after the retry", got)
 	}
@@ -801,7 +718,7 @@ func TestMemoryNoteWithoutLinksIsWholeOrAbsent(t *testing.T) {
 	noTemp()
 
 	// Neither: written in place, and a write that fails midway leaves nothing.
-	memoryRenameNoReplace = func(string, string) error { return errNoReplaceRename }
+	memoryRenameNoReplace = func(string, string) error { return workspace.ErrNoReplaceRename }
 	memoryNoteWrite = func(f *os.File, b []byte) (int, error) {
 		n, _ := f.Write(b[:len(b)/2])
 		return n, syscall.ENOSPC
@@ -839,7 +756,7 @@ func TestMemoryMergeBacksUpAMemoryThatIsALink(t *testing.T) {
 	}
 	writeNote(t, n.private, "x.md", "the copy's\n", old.Add(24*time.Hour))
 
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if got := readNote(t, elsewhere, "x.md"); got != "the copy's\n" {
 		t.Fatalf("x.md = %q", got)
 	}

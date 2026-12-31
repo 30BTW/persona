@@ -30,10 +30,10 @@ func TestInboxClaudeDisablesAutoMemoryAndOrdinaryKeepsIt(t *testing.T) {
 	recordtest.Put(n.state, "inbox-claude", recordtest.Row{Launcher: "claude", Cwd: n.cwd, Origin: originInbox, OriginKnown: true})
 	recordtest.Put(n.state, "ordinary-claude", recordtest.Row{Launcher: "claude", Cwd: n.cwd, Origin: "user", OriginKnown: true})
 
-	if got := n.conversationMemoryDir("inbox-claude", n.cwd); got != "" {
+	if got := n.memoryOwner().ConversationDir("inbox-claude", n.cwd); got != "" {
 		t.Fatalf("conversationMemoryDir for OriginInbox = %q, want empty", got)
 	}
-	if got := n.conversationMemoryDir("ordinary-claude", n.cwd); got != n.shared {
+	if got := n.memoryOwner().ConversationDir("ordinary-claude", n.cwd); got != n.shared {
 		t.Fatalf("conversationMemoryDir for ordinary = %q, want %q", got, n.shared)
 	}
 
@@ -140,7 +140,7 @@ printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$CLI_FAKE_DIR/last-disable-
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeNote(t, f.n.memoryDir(cwd), "pref.md", "Prefers concise replies.\n", time.Time{})
+	writeNote(t, f.n.memoryOwner().Dir(cwd), "pref.md", "Prefers concise replies.\n", time.Time{})
 
 	extractSettingsPath := func(t *testing.T, argv string) string {
 		t.Helper()
@@ -191,8 +191,8 @@ printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$CLI_FAKE_DIR/last-disable-
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := ordSettings["autoMemoryDirectory"].(string); got != f.n.memoryDir(cwd) {
-		t.Errorf("ordinary Claude --settings autoMemoryDirectory = %q, want %q", got, f.n.memoryDir(cwd))
+	if got, _ := ordSettings["autoMemoryDirectory"].(string); got != f.n.memoryOwner().Dir(cwd) {
+		t.Errorf("ordinary Claude --settings autoMemoryDirectory = %q, want %q", got, f.n.memoryOwner().Dir(cwd))
 	}
 }
 
@@ -212,7 +212,7 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sharedMem := n.memoryDir(cwd)
+	sharedMem := n.memoryOwner().Dir(cwd)
 	writeNote(t, sharedMem, "pref.md", "Owner preference.\n", time.Time{})
 	fh := withFakeHub(t, n)
 	t.Cleanup(n.stopAllAssistants)
@@ -307,7 +307,7 @@ func TestInboxRuntimeOmitsMemoryDirInstructionsAndRemoteMemoryTools(t *testing.T
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sharedMem := n.memoryDir(cwd)
+	sharedMem := n.memoryOwner().Dir(cwd)
 	writeNote(t, sharedMem, "pref.md", "Owner preference.\n", time.Time{})
 
 	// Unit check on runtimeInstructionsWithTools: when memDir == "" with no gates, returns ""; with gates, omits memory
@@ -433,7 +433,7 @@ func TestInboxBuiltinAgyDeniesSharedMemoryWithoutApprovalCard(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sharedMem := n.memoryDir(cwd)
+	sharedMem := n.memoryOwner().Dir(cwd)
 	writeNote(t, sharedMem, "pref.md", "Owner preference.\n", time.Time{})
 
 	fr, h := dialBuiltinAgyForInbox(t, n, "builtin-inbox-mem", nil)

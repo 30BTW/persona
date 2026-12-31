@@ -277,12 +277,3 @@ func errExists(name string) error {
 	data, _ := json.Marshal(map[string]any{"name": name})
 	return &rpc.Error{Code: proto.CodeExists, Message: fmt.Sprintf("%s already exists", name), Data: data}
 }
-
-// The exclusive-rename foundation (platform renameat2 / RenameatxNp /
-// MoveFileEx plus the link-and-remove fallback) converged into
-// node/workspace in W8-1a (#33387). The node root keeps these thin lowercase
-// shims so the file/edit/memory call sites and their white-box tests are
-// unchanged; the sentinel is the same value, so errors.Is still matches.
-
-// errNoReplaceRename is workspace.ErrNoReplaceRename.
-var errNoReplaceRename = workspace.ErrNoReplaceRename

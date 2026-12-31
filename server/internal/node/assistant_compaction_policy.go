@@ -384,7 +384,7 @@ func (d *w12CompactionSettingsDeps) LocalMemoryOff(cwd string) bool {
 }
 
 func (d *w12CompactionSettingsDeps) ConversationMemoryDir(id, cwd string) string {
-	return d.n.conversationMemoryDir(id, cwd)
+	return d.n.memoryOwner().ConversationDir(id, cwd)
 }
 
 func (d *w12CompactionSettingsDeps) InboxOrigin() string { return originInbox }

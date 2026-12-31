@@ -917,7 +917,7 @@ func TestInboxTextEditTargetNotTreatedAsPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sharedMem := n.memoryDir(assistantDir)
+	sharedMem := n.memoryOwner().Dir(assistantDir)
 	if err := os.MkdirAll(sharedMem, 0o700); err != nil {
 		t.Fatal(err)
 	}

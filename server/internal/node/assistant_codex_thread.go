@@ -145,7 +145,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 		memoryPrompt := ""
 		if c.Process().Origin() != originInbox && n.assistantOrigin(id) != originInbox {
 			var cfg proto.AssistantLark
-			if oneMemory(cwd) {
+			if nodeassistant.OneMemory(cwd) {
 				cfg = n.assistantLark(ctx)
 			}
 			memoryPrompt = sessionassistant.CodexMemoryPrompt(link.MemDir, cfg)

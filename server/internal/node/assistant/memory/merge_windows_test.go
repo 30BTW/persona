@@ -1,4 +1,4 @@
-package node
+package memory
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/localext"
 )
 
 // A private profile whose projects directory is a junction to the default profile's (how a Windows user shares one
@@ -21,11 +23,11 @@ func TestMemoryCopyThroughAJunctionIsNotMerged(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Skipf("no junctions here: %v: %s", err, out)
 	}
-	if got := n.memoryCopies(memoryKey(n.cwd), n.shared); len(got) != 0 {
+	if got := n.copies(localext.MemoryKey(n.cwd), n.shared); len(got) != 0 {
 		t.Fatalf("the memory is listed as its own copy: %v", got)
 	}
 	before := dirState(t, n.shared)
-	n.memoryForUse(n.cwd)
+	n.ForUse(n.cwd)
 	if !sameState(before, dirState(t, n.shared)) || len(mergeRunDirs(t, n)) != 0 {
 		t.Error("the memory was merged with itself")
 	}
