@@ -33,16 +33,39 @@ jobs:
         with:
           node-version-file: web/.nvmrc
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - uses: actions/setup-go@v5
+          cache-dependency-path: |
+            desktop/package-lock.json
+            web/package-lock.json
+      - id: go
+        uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+          cache: false
+      # Reuse the shared Go module cache populated by server-test.yml (read-only restore) so pake:build
+      # avoids cold module downloads without creating a separate cache entry.
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/go/pkg/mod
+          key: server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      # Reuse the shared web/node_modules cache populated by web-test.yml on main (read-only restore).
+      - name: Restore Web node_modules cache
+        id: web-node-modules
+        uses: actions/cache/restore@v4
+        with:
+          path: web/node_modules
+          key: web-node-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/.nvmrc', 'web/package-lock.json') }}
       - name: Desktop checks
         run: scripts/ci/desktop.sh
       # The acceptance smoke loads the built web client the way the hub serves it. It is built once here (its sign-in
       # module needs Go) and handed to the macOS and Windows jobs, which need neither Go nor the web's dependencies.
+      # Kept sequential after Desktop checks so timing-sensitive process-group tests in desktop/scripts/link-real-common.test.mjs
+      # never contend for CPU with Vite's production build.
       - name: Build the web client for the desktop smoke
+        env:
+          CI_WEB_NODE_MODULES_READY: ${{ steps.web-node-modules.outputs.cache-hit == 'true' && '1' || '0' }}
         run: scripts/ci/desktop-web.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.linux_only }}

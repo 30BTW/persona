@@ -1,17 +1,29 @@
 #!/bin/bash
 # Builds the web client's bundle (web/dist) for the desktop acceptance smoke.
 #
-# The desktop lane needs the bundle the hub would serve, not the web lane's verdict. The web build's last step checks
-# the first screen's size against its budget after every file is written, and that check belongs to the web lane
-# (scripts/ci/web.sh), which reports it. When it is the only thing that failed here and the bundle is complete, this
-# script says so in a warning and lets the smoke run on that bundle; any other build failure fails as usual.
+# The desktop lane needs the bundle the hub would serve, not the web lane's verdict. Full 5-project TypeScript
+# checking (including all web test projects) and the first-screen size budget belong to the web lane
+# (scripts/ci/web.sh), which owns them. Building the PAKE Wasm module and Vite bundles directly keeps the desktop
+# lane fast without duplicating ~3 minutes of serial web typechecking. When only the first-screen budget check fails
+# after every bundle file is written, this script warns and lets the smoke run on that complete bundle; any other build
+# failure fails as usual.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
-ci_run 'Web dependencies for the desktop smoke' 900 npm --prefix web ci
+if [[ "${CI_WEB_NODE_MODULES_READY:-}" == "1" ]] && [[ -d web/node_modules/.bin ]] && [[ -f web/node_modules/vite/bin/vite.js ]]; then
+  printf 'desktop-web: reusing pre-installed web/node_modules\n'
+else
+  ci_run 'Web dependencies for the desktop smoke' 900 npm --prefix web ci --no-audit --no-fund
+fi
 log="$(mktemp)"
 trap 'rm -f "${log:?}"' EXIT
 set +e
-ci_run 'Web client bundle for the desktop smoke' 1200 npm --prefix web run build 2>&1 | tee "$log"
+ci_run 'Web client bundle for the desktop smoke' 1200 bash -c '
+  set -euo pipefail
+  cd web
+  npm run prebuild
+  PATH="$PWD/node_modules/.bin:$PATH" node scripts/heap.mjs vite build
+  PATH="$PWD/node_modules/.bin:$PATH" node scripts/build-subapps.mjs
+' 2>&1 | tee "$log"
 code="${PIPESTATUS[0]}"
 set -e
 if [[ "$code" -eq 0 ]]; then

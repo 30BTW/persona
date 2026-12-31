@@ -346,6 +346,120 @@ class ConcurrencyTests(unittest.TestCase):
             self.assertNotIn('test', build_calls)
             self.assertNotIn('run test:core-only', build_calls)
 
+    def test_desktop_linux_reuses_shared_caches_for_web_bundle(self):
+        desktop_wf = workflow('desktop-test.yml')
+        linux_steps = desktop_wf['jobs']['linux']['steps']
+        node_step = next(s for s in linux_steps if str(s.get('uses', '')).startswith('actions/setup-node@'))
+        self.assertIn('desktop/package-lock.json', node_step['with']['cache-dependency-path'])
+        self.assertIn('web/package-lock.json', node_step['with']['cache-dependency-path'])
+        go_step = next(s for s in linux_steps if str(s.get('uses', '')).startswith('actions/setup-go@'))
+        self.assertEqual(go_step['with'].get('cache'), 'false')
+        restore_keys = [s['with']['key'] for s in linux_steps if s.get('uses') == 'actions/cache/restore@v4']
+        self.assertTrue(any('server-go-mod-v2-' in k for k in restore_keys), restore_keys)
+        self.assertTrue(any('web-node-modules-v1-' in k for k in restore_keys), restore_keys)
+        desktop_step = next(s for s in linux_steps if s.get('name') == 'Desktop checks')
+        self.assertEqual(desktop_step['run'], 'scripts/ci/desktop.sh')
+        web_step = next(s for s in linux_steps if s.get('name') == 'Build the web client for the desktop smoke')
+        self.assertEqual(web_step['run'], 'scripts/ci/desktop-web.sh')
+        self.assertIn('CI_WEB_NODE_MODULES_READY', web_step['env'])
+        upload_dist = next(
+            s for s in linux_steps
+            if str(s.get('uses', '')).startswith('actions/upload-artifact@')
+            and s.get('with', {}).get('name') == 'persona-desktop-web-dist'
+        )
+        self.assertIn('!inputs.linux_only', upload_dist['if'])
+
+    def test_desktop_web_sh_reuses_preinstalled_node_modules_and_builds_bundle_directly(self):
+        with tempfile.TemporaryDirectory(prefix='persona-desktop-web-sh-') as tmp:
+            root = Path(tmp)
+            (root / 'scripts/ci').mkdir(parents=True)
+            (root / 'web/node_modules/.bin').mkdir(parents=True)
+            (root / 'web/node_modules/vite/bin').mkdir(parents=True)
+            (root / 'web/node_modules/vite/bin/vite.js').write_text('')
+            (root / 'bin').mkdir()
+            for name in ('desktop-web.sh', 'common.sh', 'run.py'):
+                shutil.copyfile(ROOT / 'scripts/ci' / name, root / 'scripts/ci' / name)
+            log = root / 'calls.txt'
+            fake_exe.write(root / 'bin/npm', '#!/usr/bin/env bash\nprintf \'npm %s\\n\' "$*" >> "$MOCK_LOG"\n')
+            fake_exe.write(root / 'bin/node', '#!/usr/bin/env bash\nprintf \'node %s\\n\' "$*" >> "$MOCK_LOG"\n')
+            base_env = dict(
+                os.environ,
+                MOCK_LOG=str(log),
+                PATH=str(root / 'bin') + os.pathsep + os.environ.get('PATH', ''),
+            )
+
+            # With CI_WEB_NODE_MODULES_READY=1 and vite present, npm ci is skipped and only prebuild + vite + subapps run.
+            proc = subprocess.run(
+                [host_bash.bash(), str(root / 'scripts/ci/desktop-web.sh')],
+                cwd=root,
+                env=dict(base_env, CI_WEB_NODE_MODULES_READY='1'),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            calls = log.read_text().splitlines()
+            self.assertEqual(
+                calls,
+                [
+                    'npm run prebuild',
+                    'node scripts/heap.mjs vite build',
+                    'node scripts/build-subapps.mjs',
+                ],
+            )
+
+            # Without CI_WEB_NODE_MODULES_READY=1 (e.g. cache miss or local run), npm ci runs first.
+            log.unlink(missing_ok=True)
+            proc = subprocess.run(
+                [host_bash.bash(), str(root / 'scripts/ci/desktop-web.sh')],
+                cwd=root,
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            calls = log.read_text().splitlines()
+            self.assertEqual(
+                calls,
+                [
+                    'npm --prefix web ci --no-audit --no-fund',
+                    'npm run prebuild',
+                    'node scripts/heap.mjs vite build',
+                    'node scripts/build-subapps.mjs',
+                ],
+            )
+
+            # First-screen budget warning fallback still passes when all required bundle files exist.
+            log.unlink(missing_ok=True)
+            (root / 'web/dist/pake').mkdir(parents=True)
+            (root / 'web/dist/assets').mkdir(parents=True)
+            (root / 'web/dist/index.html').write_text('<html/>')
+            (root / 'web/dist/sw.js').write_text('self')
+            (root / 'web/dist/pake/client.wasm').write_bytes(b'wasm')
+            (root / 'web/dist/assets/main-abc.js').write_text('main')
+            fake_exe.write(
+                root / 'bin/node',
+                '#!/usr/bin/env bash\n'
+                'printf \'node %s\\n\' "$*" >> "$MOCK_LOG"\n'
+                'if [[ "$*" == *"vite build"* ]]; then\n'
+                '  echo "error during build:"\n'
+                '  echo "the ja first screen is over its budget of 480000 B (ja 480100 B; over by 100 B)"\n'
+                '  exit 1\n'
+                'fi\n',
+            )
+            proc = subprocess.run(
+                [host_bash.bash(), str(root / 'scripts/ci/desktop-web.sh')],
+                cwd=root,
+                env=dict(base_env, CI_WEB_NODE_MODULES_READY='1'),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('::warning title=Web first-screen budget::', proc.stdout)
+            self.assertIn('desktop-web: PASS with a warning:', proc.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
