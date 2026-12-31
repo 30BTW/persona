@@ -305,9 +305,7 @@ func (s *Service) channelDrives(ctx context.Context, id, machine, session string
 // channelInteractionBack: a card that went is back as the same question: the chats that asked it take its answer again.
 func (s *Service) channelInteractionBack(ix proto.Interaction) {
 	s.channels().CardBack(context.Background(), channelPorts{s}, ix)
-	if s.nativeBot(context.Background()) {
-		s.larkModule().AskBack(ix)
-	}
+	s.nativeAsks(context.Background()).AskBack(ix)
 }
 
 // resolveInteractionAt answers a card as the user did in channel ch (interactions.resolve), with the owner's action the

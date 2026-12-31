@@ -5,22 +5,30 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+type personaCardRequestKey struct{}
+
 type personaScopeHub struct {
 	mu       sync.Mutex
 	features assistantwire.FeishuFeatures
+	listErr  error
+	listed   bool
+	updates  int
 	posted   []map[string]any
 	postCh   chan map[string]any
 	statusCh chan struct{}
@@ -68,10 +76,19 @@ func (h *personaScopeHub) DeviceCall(context.Context, assistant.DeviceCall) (jso
 	return json.RawMessage(`{}`), nil
 }
 
-func (h *personaScopeHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
+func (h *personaScopeHub) AppCall(ctx context.Context, call assistant.AppCall) (json.RawMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch {
+	case call.AppID == assistant.AppChannels && call.Method == assistant.ChannelsList:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if ctx.Value(personaCardRequestKey{}) == nil {
+			return json.RawMessage(`{}`), h.listErr
+		}
+		h.listed = true
+		return json.Marshal(map[string]any{"channels": []channel.View{{ID: channel.Feishu, Kind: channel.KindIM, Source: channel.SourcePlugin}}})
 	case call.AppID == assistant.AppFeishu && call.Method == assistantwire.FeishuStatusGet:
 		select {
 		case h.statusCh <- struct{}{}:
@@ -89,6 +106,7 @@ func (h *personaScopeHub) AppCall(_ context.Context, call assistant.AppCall) (js
 		h.postCh <- m
 		return json.Marshal(map[string]any{"message_id": fmt.Sprintf("om_card_%d", h.seq)})
 	case call.AppID == assistant.AppFeishu && call.Method == assistantwire.FeishuUpdateCard:
+		h.updates++
 		return json.RawMessage(`{}`), nil
 	}
 	return json.RawMessage(`{}`), nil
@@ -158,6 +176,50 @@ func newPersonaScopeService(t *testing.T, h *personaScopeHub, st *personaScopeSt
 	})
 	t.Cleanup(s.Close)
 	return s
+}
+
+func TestFeishuPersonaCardsDuringChannelListFailure(t *testing.T) {
+	skipWithoutLarkModule(t)
+	synctest.Test(t, func(t *testing.T) {
+		h := newPersonaScopeHub(assistantwire.FeishuFeatures{Cards: true, PersonaCards: true})
+		h.listErr = errors.New("channels.list temporarily unavailable")
+		s := newPersonaScopeService(t, h, &personaScopeStore{MemStore: &platformtest.MemStore{}})
+		ix := proto.Interaction{ID: "ix_delayed", Kind: proto.IxPermission, MachineID: "mac", SessionID: "delayed",
+			ToolName: "Bash", Summary: "git status", CreatedAt: time.Now()}
+		s.InteractionAnnounced(t.Context(), assistant.InteractionAnnounced{Interaction: ix})
+		synctest.Wait()
+		if h.postCount() != 0 {
+			t.Fatal("posted before session ownership was verified")
+		}
+		owned := assistant.DeviceSessions{MachineID: ix.MachineID, Connected: time.Now(),
+			Sessions: []proto.Session{{SessionID: ix.SessionID, StartedByPersona: true}}}
+		s.SessionsChanged(t.Context(), owned)
+		synctest.Wait()
+		s.SessionsChanged(t.Context(), owned)
+		synctest.Wait()
+		if got := h.postCount(); got != 1 {
+			t.Fatalf("posts after delayed verification during channels.list failure = %d, want 1", got)
+		}
+		s.InteractionEnded(t.Context(), assistant.InteractionEnded{Interaction: ix})
+		synctest.Wait()
+		if h.updates != 1 {
+			t.Fatalf("card updates during channels.list failure = %d, want 1", h.updates)
+		}
+
+		// Only the announcement can refresh the list, so concurrent fanout cannot warm the cache.
+		ctx, cancel := context.WithCancel(context.WithValue(t.Context(), personaCardRequestKey{}, true))
+		cancel()
+		h.drainStatus()
+		ix.ID = "ix_plugin"
+		s.InteractionAnnounced(ctx, assistant.InteractionAnnounced{Interaction: ix})
+		synctest.Wait()
+		if !h.listed {
+			t.Fatal("plugin ownership was not checked after the caller canceled")
+		}
+		if len(h.statusCh) != 0 || h.postCount() != 1 {
+			t.Fatal("native bot handled a plugin-owned card")
+		}
+	})
 }
 
 func TestFeishuPersonaCardsEndToEndScopeAndDelayedOwnership(t *testing.T) {

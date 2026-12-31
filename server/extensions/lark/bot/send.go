@@ -90,6 +90,9 @@ func (s *Service) send(ctx context.Context, p wire.ChannelSendParams) (wire.Chan
 	if err != nil {
 		return wire.ChannelSendResult{}, err
 	}
+	if p.ReplyTo == "" && who.Owner == "" {
+		return wire.ChannelSendResult{}, errNoOwner
+	}
 	if strings.HasPrefix(p.Ref, "bg:") {
 		v, err := s.visitor(ctx, p.ReplyTo)
 		if err != nil {
@@ -149,8 +152,14 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 	}
 	var segs []segmentDoc
 	if found {
-		if doc.Fingerprint != fp || doc.Pair != who.Pair || doc.Generation != who.Generation {
+		if doc.Fingerprint != fp {
 			return wire.ChannelSendResult{}, errFingerprintConflict
+		}
+		if doc.Pair != who.Pair || doc.Generation != who.Generation {
+			if p.ReplyTo != "" || !doc.failedBeforePairing() {
+				return wire.ChannelSendResult{}, errFingerprintConflict
+			}
+			doc.Pair, doc.Generation = who.Pair, who.Generation
 		}
 		if len(doc.Segments) != len(plans) {
 			return wire.ChannelSendResult{}, errors.New("send receipt segment plan differs from payload")
@@ -198,14 +207,6 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 		}
 		rev++
 		return nil
-	}
-
-	// The owner is required for proactive sends; reply anchors need no owner id.
-	if p.ReplyTo == "" && who.Owner == "" {
-		s.markAllFailed(doc, segs)
-		doc.State = segFailed
-		_ = persist()
-		return wire.ChannelSendResult{}, errNoOwner
 	}
 
 	// Phase 1: upload every media segment before sending the first message, so a later upload failure
@@ -296,6 +297,19 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 	doc.Err = ""
 	_ = persist()
 	return wire.ChannelSendResult{MessageID: primaryID}, nil
+}
+
+// Older senders claimed the ref before checking for an owner. A failed batch can still contain sent segments.
+func (d *receiptDoc) failedBeforePairing() bool {
+	if d.Pair != "" || d.State != segFailed || d.MessageID != "" {
+		return false
+	}
+	for _, seg := range d.Segments {
+		if seg.State != segFailed || seg.MessageID != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) dispatchSegment(ctx context.Context, p wire.ChannelSendParams, pl plannedSegment, content, owner string) (string, error) {

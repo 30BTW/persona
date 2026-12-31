@@ -27,11 +27,6 @@ type channelTyping interface {
 	typing(ctx context.Context, on bool)
 }
 
-func (s *Service) nativeBot(ctx context.Context) bool {
-	v, _ := s.messageChannel(ctx, channel.Feishu)
-	return v.Source == channel.SourceBuiltin
-}
-
 func (s *Service) sinkFor(ctx context.Context, id string) (channelSink, error) {
 	v, err := s.messageChannel(ctx, id)
 	switch v.Source {
