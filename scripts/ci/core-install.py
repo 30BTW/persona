@@ -185,36 +185,49 @@ def build_packages(work, env, update_url):
     # links every binary in parallel.
     stage = work / "full/stage"
     stage.mkdir(parents=True)
+    t_build = time.monotonic()
     must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
           *(f"./cmd/{program}" for program in PROGRAMS)],
          900, "build full edition programs", cwd=SERVER, env=full_env)
+    t_full_done = time.monotonic()
     for program in PROGRAMS:
         shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
 
     def pack_full():
+        t0 = time.monotonic()
         binaries = sorted(full.iterdir())
+        gzip_level = os.environ.get("PERSONA_CI_GZIP_LEVEL", "-1")
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(binaries)) as gz_pool:
-            list(gz_pool.map(lambda binary: must(["gzip", "-n", "-9", "-k", str(binary)], 300, "gzip"), binaries))
+            list(gz_pool.map(lambda binary: must(["gzip", "-n", gzip_level, "-k", str(binary)], 300, "gzip"), binaries))
         host = str(full / f"personad-{PLAT}")
         # Informal CI install harness (v0.0.0-ci-* packages), not a release path:
         # it does not run `personad release policy-check` or publish.sh's gates.
         must([host, "release", "manifest", "--dir", str(full), "--version", version, "--build", build, "--commit", commit,
               "--out", str(full / "latest.json")], 300, "the full manifest", cwd=ROOT, env=env)
+        return time.monotonic() - t0
 
     def build_core():
+        t0 = time.monotonic()
         # The core edition: the release's own script, which also checks the two editions against each other.
         must([str(ROOT / "scripts/release/core_edition.sh"), "build", str(core), f"linux/{ARCH}"], 900,
              "build the core edition", cwd=ROOT, env=core_env)
+        return time.monotonic() - t0
 
     # Overlap full gzip/manifest generation with core compilation.
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         pack_future = pool.submit(pack_full)
         core_future = pool.submit(build_core)
-        pack_future.result()
-        core_future.result()
+        full_pack_s = pack_future.result()
+        core_build_s = core_future.result()
 
+    # Use fast gzip compression inside this disposable local-loopback CI harness (default release packing keeps -9).
+    t_core_pack = time.monotonic()
+    pack_env = dict(env, PERSONA_CORE_GZIP_LEVEL=os.environ.get("PERSONA_CI_GZIP_LEVEL", "-1"))
     must([str(ROOT / "scripts/release/core_edition.sh"), "pack", str(core), version, build, commit, "release", str(full)],
-         600, "pack the core edition", cwd=ROOT, env=env)
+         600, "pack the core edition", cwd=ROOT, env=pack_env)
+    core_pack_s = time.monotonic() - t_core_pack
+    print(f"build_packages timing: full_build={t_full_done - t_build:.1f}s full_pack={full_pack_s:.1f}s "
+          f"core_build={core_build_s:.1f}s core_pack={core_pack_s:.1f}s", flush=True)
     # One flat directory, as the site serves it.
     site = work / "site"
     (site / "dl").mkdir(parents=True)
@@ -587,6 +600,9 @@ def main():
         print("installer: a second run without --core kept the core edition", flush=True)
 
         # 4. The full edition from the same directory: the same commands without --core.
+        # Stop the core container first so its background update poller cannot hit /dl/core-latest.json while we
+        # record the full install's own HTTP requests on the shared Site.
+        docker("rm", "--force", "--volumes", core.name, timeout=60)
         shutil.copy2(release["full"] / "latest.json", dl / "latest.json")
         mark = site.mark()
         install(full, blocks, site_url, database("persona_full"), "full edition", edit=lambda s: s.replace(" --core", ""))

@@ -398,6 +398,7 @@ func TestAudioIsDueExactlyWhenNoMinutesArePending(t *testing.T) {
 // written; then the minutes stored were made of the final transcript. Once deleted it is never due again. A try that
 // fails after a new text or request replaced its own is not counted against the next.
 func TestAudioDueProperty(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		f := newFinalMeeting(t)
 		ctx := t.Context()

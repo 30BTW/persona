@@ -23,6 +23,7 @@ import time
 
 DEFAULT_JOBS = 2
 DEFAULT_GO_PROCS = 4
+DEFAULT_SINGLE_MODULE_GO_PROCS = 12
 
 
 def parse_positive_int(raw, name, default):
@@ -70,7 +71,18 @@ def run_module_check(server_dir: Path, module_id: str, go_procs: int) -> tuple[s
     chunks: list[str] = [f"=== module without {module_id} (tag={tag}, -p {go_procs}) ===\n"]
     commands = (
         ["go", "build", "-p", str(go_procs), "-tags", tag, "./..."],
-        ["go", "test", "-p", str(go_procs), "-tags", tag, "-count=1", "-timeout=4m", "./internal/modules/all/..."],
+        [
+            "go",
+            "test",
+            "-p",
+            str(go_procs),
+            "-ldflags=-w",
+            "-tags",
+            tag,
+            "-count=1",
+            "-timeout=4m",
+            "./internal/modules/all/...",
+        ],
     )
     rc = 0
     for cmd in commands:
@@ -107,9 +119,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     server_dir = Path("server").resolve()
+    raw_go_procs = os.environ.get("CI_SERVER_MODULE_GO_PROCS")
     try:
         jobs = parse_positive_int(os.environ.get("CI_SERVER_MODULE_JOBS"), "CI_SERVER_MODULE_JOBS", DEFAULT_JOBS)
-        go_procs = parse_positive_int(os.environ.get("CI_SERVER_MODULE_GO_PROCS"), "CI_SERVER_MODULE_GO_PROCS", DEFAULT_GO_PROCS)
+        go_procs_override = (
+            parse_positive_int(raw_go_procs, "CI_SERVER_MODULE_GO_PROCS", DEFAULT_GO_PROCS)
+            if raw_go_procs is not None and str(raw_go_procs).strip()
+            else None
+        )
         shard_spec = args.shard if args.shard is not None else os.environ.get("CI_SERVER_MODULE_SHARD")
         shard = parse_shard(shard_spec)
     except ValueError as error:
@@ -140,6 +157,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if modules:
         workers = min(jobs, len(modules))
+        if go_procs_override is not None:
+            go_procs = go_procs_override
+        elif workers == 1:
+            go_procs = DEFAULT_SINGLE_MODULE_GO_PROCS
+        else:
+            go_procs = DEFAULT_GO_PROCS
         shard_note = f" [shard {shard[0]}/{shard[1]}]" if shard is not None else ""
         print(
             f"server-module-builds: checking {len(modules)}/{len(all_modules)} modules{shard_note} "

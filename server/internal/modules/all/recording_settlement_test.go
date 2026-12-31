@@ -42,6 +42,7 @@ func (m *readingModel) CompleteJSON(ctx context.Context, purpose, system, user s
 // not when only photos did. What they are to know has three tries; then its minutes have failed, which is told once, and wait for new
 // text, a request or, when there are older ones, a photo.
 func TestRecordingMinutesSettleProperty(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 		clock := func() time.Time { return now }

@@ -130,6 +130,7 @@ func TestANoteDuringACalendarEventGetsItsNameAndMinutes(t *testing.T) {
 
 // The extension picks what the rules of recordingwire and minutesalgo pick, over any calendar and any time of the round.
 func TestRecordingExtensionKeepsTheHostsCalendarRules(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		n := newCalendarNote(t)
 		minute := func(name string, from, to int) time.Duration {

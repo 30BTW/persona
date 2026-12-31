@@ -2,9 +2,9 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 lane="${1:-all}"
-usage='Usage: scripts/ci/server.sh [all|compile|build|build-compile|build-windows|build-tags|build-modules-1|build-modules-2|build-modules-3|build-modules-4|build-modules-5|build-archguard|build-smoke|build-core-sample|build-schedule-sample|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other]'
+usage='Usage: scripts/ci/server.sh [all|compile|build|build-compile|build-windows|build-tags|build-modules-1|build-modules-2|build-modules-3|build-modules-4|build-modules-5|build-modules-6|build-modules-7|build-modules-8|build-modules-9|build-modules-10|build-archguard|build-smoke|build-core-sample|build-schedule-sample|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other]'
 [ "$#" -le 1 ] || { printf '%s\n' "$usage" >&2; exit 2; }
-case "$lane" in all|compile|build|build-compile|build-windows|build-tags|build-modules-1|build-modules-2|build-modules-3|build-modules-4|build-modules-5|build-archguard|build-smoke|build-core-sample|build-schedule-sample|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
+case "$lane" in all|compile|build|build-compile|build-windows|build-tags|build-modules-1|build-modules-2|build-modules-3|build-modules-4|build-modules-5|build-modules-6|build-modules-7|build-modules-8|build-modules-9|build-modules-10|build-archguard|build-smoke|build-core-sample|build-schedule-sample|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
 # Go's build cache key holds each package's directory unless -trimpath is set: add it, so checkouts and worktrees
 # share compiled packages (#10614). The helper keeps the caller's GOFLAGS; vet clears -ldflags on its command line.
 GOFLAGS=$(sh scripts/test/go_trimpath.sh)
@@ -25,7 +25,9 @@ compile_host_steps() {
 
 compile_windows_step() {
   local vet_seconds="${CI_VET_SECONDS:-600}"
-  ci_run 'Windows node build and vet' "$vet_seconds" bash -c 'cd server && GOOS=windows GOARCH=amd64 go build ./... && GOOS=windows GOARCH=amd64 go vet -ldflags= ./...'
+  # Run go vet before go build (matching compile_host_steps): go vet compiles packages and test variants in one action
+  # graph and populates GOCACHE, so the subsequent go build hits cache and only links ./cmd/... binaries.
+  ci_run 'Windows node build and vet' "$vet_seconds" bash -c 'cd server && GOOS=windows GOARCH=amd64 go vet -ldflags= ./... && GOOS=windows GOARCH=amd64 go build ./...'
 }
 
 compile_gofmt_step() {
@@ -103,9 +105,9 @@ if [ "$lane" = build-tags ]; then
   exit 0
 fi
 case "$lane" in
-  build-modules-[1-5])
+  build-modules-[1-9]|build-modules-10)
     shard_idx="${lane#build-modules-}"
-    ci_run "Builds without each module (${shard_idx}/5)" 900 python3 scripts/ci/server-module-builds.py --shard "${shard_idx}/5" --skip-archguard
+    ci_run "Builds without each module (${shard_idx}/10)" 900 python3 scripts/ci/server-module-builds.py --shard "${shard_idx}/10" --skip-archguard
     exit 0
     ;;
 esac

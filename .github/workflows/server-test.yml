@@ -112,7 +112,7 @@ jobs:
 
   # The lanes' checks without a test shard. With tests they are a job of their own, so that a failing check hides no test
   # result and neither takes the other's time. CI's routine dispatch passes tests: false (ci.yml's server_tests): then only
-  # the parallel build sub-lanes (build-compile, build-windows, build-tags, build-modules-1..5, build-archguard,
+  # the parallel build sub-lanes (build-compile, build-windows, build-tags, build-modules-1..10, build-archguard,
   # build-smoke, build-core-sample, build-schedule-sample, build-n1) and the core-only install from packages (core-other)
   # run, keeping every PR job under 4 minutes on warm caches while preserving 100% check coverage. The test shards run on
   # a direct dispatch of this workflow (tests defaults to true) or with ci.yml's server_tests.
@@ -122,9 +122,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 18
+      max-parallel: 23
       matrix:
-        shard: ${{ fromJSON(inputs.tests && '["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "node", "managers", "other", "core-node", "core-other"]' || '["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "core-other"]') }}
+        shard: ${{ fromJSON(inputs.tests && '["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-modules-6", "build-modules-7", "build-modules-8", "build-modules-9", "build-modules-10", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "node", "managers", "other", "core-node", "core-other"]' || '["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-modules-6", "build-modules-7", "build-modules-8", "build-modules-9", "build-modules-10", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "core-other"]') }}
     env:
       CI_SERVER_SHARD: ${{ matrix.shard }}
       CI_SERVER_TESTS: '0'
@@ -166,10 +166,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: scripts/ci/trim-go-cache.sh --prepare
-      - uses: oven-sh/setup-bun@v2
-        if: matrix.shard == 'core-other'
-        with:
-          bun-version: '1.4.2'
       - name: Load the hub AppArmor profile on the hosted test VM
         if: matrix.shard == 'other'
         shell: bash

@@ -85,15 +85,15 @@ ci_run_step() {
                         self.assertEqual([label for label, *_ in actual_checks(rows)], [tested])
                         remote += rows
                     local = trace("full.sh", *("server-" + lane for lane in normal))
-                    # Hosted CI fans 'Builds without each module' across 5 disjoint shard lanes + 1 archguard lane;
-                    # normalize those 6 hosted steps back to the single unsharded portable step when comparing sets.
+                    # Hosted CI fans 'Builds without each module' across 10 disjoint shard lanes + 1 archguard lane;
+                    # normalize those 11 hosted steps back to the single unsharded portable step when comparing sets.
                     remote_checks = actual_checks(remote)
                     sharded_mod_keys = [
                         k for k in remote_checks
-                        if re.fullmatch(r"Builds without each module \([1-5]/5\)", k[0])
+                        if re.fullmatch(r"Builds without each module \((?:[1-9]|10)/10\)", k[0])
                         or k[0] == "Untagged server archguard"
                     ]
-                    self.assertEqual(len(sharded_mod_keys), 6, sharded_mod_keys)
+                    self.assertEqual(len(sharded_mod_keys), 11, sharded_mod_keys)
                     for k in sharded_mod_keys:
                         self.assertEqual(remote_checks.pop(k), 1)
                     remote_checks[("Builds without each module", "900", "-trimpath", "python3 scripts/ci/server-module-builds.py")] = 1
@@ -116,8 +116,8 @@ ci_run_step() {
                     self.assertEqual(where["Builds without the speech modules"], "core-node")
                     self.assertEqual(where["Core-only hub smoke"], "build-smoke")
                     self.assertEqual(where["Core-only install from packages"], "core-other")
-                    for idx in range(1, 6):
-                        self.assertEqual(where[f"Builds without each module ({idx}/5)"], f"build-modules-{idx}")
+                    for idx in range(1, 11):
+                        self.assertEqual(where[f"Builds without each module ({idx}/10)"], f"build-modules-{idx}")
                     self.assertEqual(where["Untagged server archguard"], "build-archguard")
                     self.assertEqual(where["Server vet"], "build-compile")
                     self.assertEqual(where["Windows node build and vet"], "build-windows")

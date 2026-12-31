@@ -71,9 +71,10 @@ pack)
       || { echo "the core edition's $name is not the same build as its personad" >&2; exit 1; }
   done
   rm -f "$out/bin"/*.gz "$out/bin/latest.json"
+  gzip_level="${PERSONA_CORE_GZIP_LEVEL:--9}"
   gz_pids=()
   for bin in "$out/bin"/*; do
-    gzip -n -9 -c "$bin" > "$bin.gz" &
+    gzip -n "$gzip_level" -c "$bin" > "$bin.gz" &
     gz_pids+=($!)
   done
   for pid in "${gz_pids[@]}"; do

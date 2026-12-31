@@ -49,6 +49,7 @@ func (m *dayModel) CompleteJSON(_ context.Context, _, _, user string, _ int) ([]
 // takes no writes, and restarts: no answer is paid for twice before the recap is stored, and once the trouble is over
 // it is stored with everything said by then, or has failed for the tries that count.
 func TestDayRecapPaysForEachPartOnceProperty(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("a read-only folder does not stop root")
 	}

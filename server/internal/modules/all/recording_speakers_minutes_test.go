@@ -192,6 +192,7 @@ func (f *spokenMeeting) hostSays(m *recordingwire.Minutes, timing string, expire
 // nobody is told, the version and a confirmed to-do stay, and minutes.md is the same text. Who holds a position is as
 // the host's own rule has it.
 func TestMinutesReadAsMadeWithTheSpeakersOfNowProperty(t *testing.T) {
+	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
 		timing := rapid.SampledFrom([]string{"exact", "exact", "exact", "turn", "turn", "spread"}).Draw(rt, "timing")
 		model := &disputeModel{who: rapid.SampledFrom([]string{"", "Ada", "Bo"}).Draw(rt, "who")}

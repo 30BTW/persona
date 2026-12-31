@@ -783,8 +783,8 @@ class ShardTests(unittest.TestCase):
         shards = [*server.SHARDS, *("core-" + shard for shard in server.SHARDS)]
         self.assertIn(f"shard: [{', '.join(shards)}]", workflow)
         self.assertIn(
-            """fromJSON(inputs.tests && '["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "node", "managers", "other", "core-node", "core-other"]' || """
-            """'["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "core-other"]')""",
+            """fromJSON(inputs.tests && '["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-modules-6", "build-modules-7", "build-modules-8", "build-modules-9", "build-modules-10", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "node", "managers", "other", "core-node", "core-other"]' || """
+            """'["build-compile", "build-windows", "build-tags", "build-modules-1", "build-modules-2", "build-modules-3", "build-modules-4", "build-modules-5", "build-modules-6", "build-modules-7", "build-modules-8", "build-modules-9", "build-modules-10", "build-archguard", "build-smoke", "build-core-sample", "build-schedule-sample", "build-n1", "core-other"]')""",
             workflow,
         )
         self.assertIn("      CI_SERVER_TESTS: only\n      PERSONA_CI_SERVER_VETTED: '1'\n", workflow)

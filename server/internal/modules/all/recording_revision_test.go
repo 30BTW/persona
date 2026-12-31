@@ -232,6 +232,7 @@ func TestRecordingLeftBehindGetsItsMinutesOnce(t *testing.T) {
 // Minutes that are saved are never paid for again, whatever comes after them: rounds, restarts, names, the same text
 // sent once more, a disk that takes no writes. Only new text or a new request asks the model, and once each.
 func TestRecordingMinutesAreWrittenOncePerText(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("a read-only folder does not stop root")
 	}

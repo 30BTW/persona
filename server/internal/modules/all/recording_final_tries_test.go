@@ -110,6 +110,7 @@ func (h *recordingHub) ended(want int) {
 
 // A service that keeps failing is asked three times in all.
 func TestAServiceThatKeepsFailingIsAskedThreeTimes(t *testing.T) {
+	t.Parallel()
 	h := newRecordingHub(t)
 	h.finishing(refused)
 	h.failed(1)
@@ -122,6 +123,7 @@ func TestAServiceThatKeepsFailingIsAskedThreeTimes(t *testing.T) {
 
 // Restarts change nothing of that: one between two tries forgets no failure, and one in the middle of a try is none.
 func TestRestartsDoNotChangeHowOftenAFailingServiceIsAsked(t *testing.T) {
+	t.Parallel()
 	h := newRecordingHub(t)
 	restart := func() {
 		h.t.Helper()
