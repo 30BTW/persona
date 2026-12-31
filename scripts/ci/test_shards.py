@@ -874,13 +874,25 @@ class ShardTests(unittest.TestCase):
 
     def test_server_go_cache_is_saved_only_by_main_dispatches_and_pushes(self):
         # actions/cache saves on every ref; branch entries pushed main's out of the repository cache.
-        # One writer per key: build-compile (build), build-windows (build-windows), and core-other (core-other).
-        # The test shards only restore build's.
+        # Module cache (~/go/pkg/mod) is split into its own go.sum-keyed entry written only by build-compile.
+        # Build cache (~/.cache/go-build) has one writer per key: build-compile (build), build-windows (build-windows),
+        # build-tags (build-tags), and core-other (core-other). The test shards only restore build's.
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
         self.assertNotIn("actions/cache@", workflow)
         tests, checks = workflow.split("\njobs:\n", 1)[1].split("\n  build:\n")
         self.assertNotIn("actions/cache/save", tests)
-        self.assertEqual(checks.count("actions/cache/save@v4"), 1)
+        self.assertEqual(checks.count("actions/cache/save@v4"), 2)
+        mod_save = checks.split("- name: Save Go module cache", 1)[1].split("- name: Drop unused Go cache entries", 1)[0]
+        self.assertIn(
+            "if: always() && (steps.server-checks.outcome == 'success' || steps.server-checks.outcome == 'failure') "
+            "&& matrix.shard == 'build-compile' "
+            "&& (github.event_name == 'workflow_dispatch' || github.event_name == 'push') "
+            "&& github.ref == 'refs/heads/main' "
+            "&& steps.go-mod-cache.outputs.cache-hit != 'true'",
+            mod_save,
+        )
+        self.assertIn("path: ~/go/pkg/mod\n", mod_save)
+        self.assertIn("key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}", mod_save)
         save = checks.split("- name: Save shard Go caches", 1)[1]
         # Whatever the checks said: saved after a pass only, a cold build lane that outlasts a limit never left a cache,
         # so every later run was as cold (four daily runs in a row, 28 of 28 jobs).
@@ -891,34 +903,54 @@ class ShardTests(unittest.TestCase):
             "&& github.ref == 'refs/heads/main'",
             save,
         )
+        self.assertIn("path: ~/.cache/go-build\n", save)
+        self.assertNotIn("~/go/pkg/mod", save)
         self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
         self.assertIn(
             "CI_GO_CACHE: ${{ matrix.shard == 'core-other' && 'core-other' || (matrix.shard == 'build-windows' && 'build-windows' || (matrix.shard == 'build-tags' && 'build-tags' || 'build')) }}\n",
             checks,
         )
 
-        def restored(text):
-            step = text.split("uses: actions/cache/restore@v4", 1)[1].split("\n      - ", 1)[0]
-            return re.findall(r"server-go-\S.*", step)
+        def restored(text, prefix):
+            steps = text.split("uses: actions/cache/restore@v4")[1:]
+            keys = []
+            for raw in steps:
+                step = raw.split("\n      - ", 1)[0]
+                keys.extend(re.findall(rf"{re.escape(prefix)}\S.*", step))
+            return keys
 
-        self.assertEqual(restored(tests), [key.replace("${{ env.CI_GO_CACHE }}", "build") for key in restored(checks)[:3]])
-        self.assertEqual(len(restored(tests)), 3)
+        self.assertEqual(restored(tests, "server-go-mod-v2-"), restored(checks, "server-go-mod-v2-"))
+        self.assertEqual(len(restored(tests, "server-go-mod-v2-")), 2)
+        self.assertEqual(
+            restored(tests, "server-go-build-v2-"),
+            [key.replace("${{ env.CI_GO_CACHE }}", "build") for key in restored(checks, "server-go-build-v2-")[:3]],
+        )
+        self.assertEqual(len(restored(tests, "server-go-build-v2-")), 3)
         guards = (ROOT / ".github/workflows/pr-fast-guards.yml").read_text()
-        self.assertEqual(restored(guards)[:2], restored(tests)[:2])
+        self.assertEqual(restored(guards, "server-go-mod-v2-"), restored(tests, "server-go-mod-v2-"))
+        self.assertEqual(restored(guards, "server-go-build-v2-")[:2], restored(tests, "server-go-build-v2-")[:2])
+        self.assertNotIn("server-go-build-v1-", workflow)
+        self.assertNotIn("server-go-build-v1-", guards)
 
     def test_the_growing_server_go_cache_is_trimmed_before_it_is_saved(self):
-        # Restored, added to and saved whole, the build job's cache grew by 0.5 GB a run. The trim runs exactly when the
-        # save does, right before it, and may fail without failing the job.
+        # Restored, added to and saved whole, the build job's cache snowballed whenever main pushes landed inside the
+        # old 120-minute window. `--prepare` rewinds restored mtimes before Server checks, and the trim runs right
+        # before the save with the matching cache-writer condition, and may fail without failing the job.
         job = (ROOT / ".github/workflows/server-test.yml").read_text().split("\n  build:\n", 1)[1]
-        trim, save = job.split("- name: Drop unused Go cache entries", 1)[1].split("- name: Save shard Go caches", 1)
+        prepare_before_checks, after_checks = job.split("- name: Server checks", 1)
+        self.assertIn("- name: Prepare Go build cache for trimming", prepare_before_checks)
+        prepare = prepare_before_checks.split("- name: Prepare Go build cache for trimming", 1)[1]
+        self.assertIn("continue-on-error: true", prepare)
+        self.assertIn("timeout-minutes: 5\n", prepare)
+        self.assertIn("run: scripts/ci/trim-go-cache.sh --prepare\n", prepare)
+        trim, save = after_checks.split("- name: Drop unused Go cache entries", 1)[1].split("- name: Save shard Go caches", 1)
         condition = next(line for line in trim.splitlines() if line.strip().startswith("if: "))
         self.assertIn(condition, save.splitlines())
         self.assertIn("continue-on-error: true", trim)
         self.assertIn("timeout-minutes: 5\n", trim)
         self.assertEqual(trim.count("run: "), 1)
         self.assertIn("run: scripts/ci/trim-go-cache.sh\n", trim)
-        # What a job used is at most an hour older than its start (Go refreshes an entry once an hour), so the script
-        # keeps 60 minutes and the longest the job may run.
+        # Fallback mtime window still keeps 60 minutes plus the longest the job may run when called without --prepare.
         minutes = int(re.search(r"minutes=\$\{2:-(\d+)\}", (ROOT / "scripts/ci/trim-go-cache.sh").read_text()).group(1))
         self.assertGreaterEqual(minutes, 60 + int(re.search(r"timeout-minutes: (\d+)", job).group(1)))
 
@@ -960,6 +992,77 @@ class ShardTests(unittest.TestCase):
             self.assertEqual([path.name for path in gone if path.exists()], [])
             # No cache yet is no error.
             subprocess.run([host_bash.bash(), str(script), str(cache / "missing")], check=True, capture_output=True, timeout=30)
+
+    def test_trim_go_cache_prepare_prevents_high_frequency_push_snowball(self):
+        # Simulates back-to-back main pushes landing 10 minutes apart: entries written 10 minutes ago would survive
+        # a fixed 120-minute window forever, but --prepare rewinds every restored entry past Go's 1-hour mtimeInterval
+        # so only entries hit or newly written in the current run survive.
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "go-build"
+            script = ROOT / "scripts/ci/trim-go-cache.sh"
+            now = time.time()
+
+            def entry(name, minutes, folder=False, text="x"):
+                path = cache / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if folder:
+                    path.mkdir()
+                    (path / "program").write_text("x")
+                    os.utime(path / "program", (now - 9000 * 60, now - 9000 * 60))
+                else:
+                    path.write_text(text)
+                os.utime(path, (now - minutes * 60, now - minutes * 60))
+                return path
+
+            reused_data_id = "ab" + "1" * 62
+            hit_data_id = "cd" + "2" * 62
+            stale_data_id = "ef" + "3" * 62
+            hit_result = f"v1 {'11' * 32} {hit_data_id} {1:20} {1:20}\n"
+            reused_result = f"v1 {'22' * 32} {reused_data_id} {1:20} {1:20}\n"
+            stale_result = f"v1 {'33' * 32} {stale_data_id} {1:20} {1:20}\n"
+
+            # Entries from a previous run only 10 minutes ago (all well inside 120m).
+            hit_a = entry("11/hit-a", 10, text=hit_result)
+            hit_d = entry(f"cd/{hit_data_id}-d", 10)
+            reused_d = entry(f"ab/{reused_data_id}-d", 10)
+            stale_a = entry("33/stale-a", 10, text=stale_result)
+            stale_d = entry(f"ef/{stale_data_id}-d", 10)
+            stale_prog = entry("44/stale-prog-d", 10, folder=True)
+            hit_prog = entry("55/hit-prog-d", 10, folder=True)
+            meta = [entry("README", 10), entry("trim.txt", 10)]
+
+            # Step 1: --prepare rewinds all restored entries to ~2 hours ago and creates marker at ~1 hour ago.
+            subprocess.run([host_bash.bash(), str(script), "--prepare", str(cache)], check=True, capture_output=True, timeout=30)
+            marker = cache / ".persona-trim-marker"
+            self.assertTrue(marker.exists())
+            self.assertGreater(time.time() - hit_a.stat().st_mtime, 3600)
+            self.assertLess(hit_a.stat().st_mtime, marker.stat().st_mtime)
+
+            # Edge case: if the job fails before Go touches anything, trim keeps every restored entry and clears marker.
+            subprocess.run([host_bash.bash(), str(script), str(cache)], check=True, capture_output=True, timeout=30)
+            self.assertFalse(marker.exists())
+            for p in (hit_a, hit_d, reused_d, stale_a, stale_d, stale_prog, hit_prog, *meta):
+                self.assertTrue(p.exists(), p.name)
+
+            # Round 2: --prepare again, then simulate Go hitting hit_a/hit_prog and writing a new -a pointing to reused_d.
+            subprocess.run([host_bash.bash(), str(script), "--prepare", str(cache)], check=True, capture_output=True, timeout=30)
+            cur = time.time()
+            os.utime(hit_a, (cur, cur))       # Go's markUsed refreshed hit_a because now - mtime >= 1h
+            os.utime(hit_prog, (cur, cur))    # Go's markUsed refreshed cached executable dir
+            new_a = entry("22/new-a", 0, text=reused_result)   # new action producing same output hash as reused_d
+            new_d = entry("66/new-d", 0)
+            # Note: hit_d and reused_d still have rewound mtimes, as when Go skips rewriting identical -d content.
+
+            subprocess.run([host_bash.bash(), str(script), str(cache)], check=True, capture_output=True, timeout=30)
+            self.assertFalse(marker.exists())
+            for p in (hit_a, hit_d, reused_d, new_a, new_d, hit_prog, *meta):
+                self.assertTrue(p.exists(), f"expected kept: {p.name}")
+            self.assertTrue((hit_prog / "program").exists())
+            for p in (stale_a, stale_d, stale_prog):
+                self.assertFalse(p.exists(), f"expected dropped: {p.name}")
+
+            # Missing cache dir is a no-op for --prepare too.
+            subprocess.run([host_bash.bash(), str(script), "--prepare", str(cache / "missing")], check=True, capture_output=True, timeout=30)
 
 
 # Synthetic go -> compile process tree for the group-reaping tests. The driver stands in for the `go test` wrapper

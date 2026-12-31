@@ -54,18 +54,25 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false
+      # Shared Go module cache: keyed only by go.sum + Go version, restored by every shard and saved once per go.sum
+      # change on main by build-compile.
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/go/pkg/mod
+          key: server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
       # Restored only: the checks job's build-compile lane compiles every package and saves the cache all of them share.
       # A cache per shard would not fit the repository's 10 GB, nor last there from one day's run to the next.
       - name: Restore the build lane's Go cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          path: ~/.cache/go-build
+          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
           restore-keys: |
-            server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
-            server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-
+            server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-build-
       - uses: oven-sh/setup-bun@v2
         if: matrix.shard == 'other' || matrix.shard == 'core-other'
         with:
@@ -134,18 +141,31 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false
+      - name: Restore Go module cache
+        id: go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/go/pkg/mod
+          key: server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            server-go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
       - name: Restore shard Go caches
         id: go-cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
+          path: ~/.cache/go-build
+          key: server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ hashFiles('server/**/*.go', 'sdk/go/**/*.go') }}
           restore-keys: |
-            server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
-            server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-
-            ${{ (matrix.shard == 'build-windows' || matrix.shard == 'build-tags') && format('server-go-build-v1-{0}-{1}-{2}-build-{3}-', runner.os, runner.arch, steps.go.outputs.go-version, hashFiles('server/go.sum', 'sdk/go/go.sum')) || '' }}
+            server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            server-go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-
+            ${{ (matrix.shard == 'build-windows' || matrix.shard == 'build-tags') && format('server-go-build-v2-{0}-{1}-{2}-build-{3}-', runner.os, runner.arch, steps.go.outputs.go-version, hashFiles('server/go.sum', 'sdk/go/go.sum')) || '' }}
+      # Rewind restored Go build cache entries past Go's 1-hour mtimeInterval before Server checks run so Go refreshes
+      # only the entries this run actually hits, letting trim-go-cache.sh drop every unused entry with zero accumulation.
+      - name: Prepare Go build cache for trimming
+        if: (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'build-tags' || matrix.shard == 'core-other') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: scripts/ci/trim-go-cache.sh --prepare
       - uses: oven-sh/setup-bun@v2
         if: matrix.shard == 'core-other'
         with:
@@ -187,6 +207,12 @@ jobs:
       # run was cancelled during checkout/cache restore before any Go build ran, which would publish an empty 2 MB cache).
       # Refresh on both main push and main workflow_dispatch so PRs always restore fresh main Go caches.
       # The restored entries this run did not use stay out of the saved cache, or it grows with every run.
+      - name: Save Go module cache
+        if: always() && (steps.server-checks.outcome == 'success' || steps.server-checks.outcome == 'failure') && matrix.shard == 'build-compile' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
       - name: Drop unused Go cache entries
         if: always() && (steps.server-checks.outcome == 'success' || steps.server-checks.outcome == 'failure') && (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'build-tags' || matrix.shard == 'core-other') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -196,7 +222,5 @@ jobs:
         if: always() && (steps.server-checks.outcome == 'success' || steps.server-checks.outcome == 'failure') && (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'build-tags' || matrix.shard == 'core-other') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
+          path: ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
