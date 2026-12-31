@@ -95,3 +95,10 @@ HINDSIGHT_TEST_URL=http://127.0.0.1:18888 \
 ```
 
 The remaining repository-wide checks are left to CI.
+
+## Optional conversation source
+
+Disabled by default. The standard packager installs locked dependencies into the output directory. Provide Node 22.5+ on PATH or at `assets/conversations/node`.
+Grant `assistant.read`, set `conversation_bank` to a dedicated empty bank on a local endpoint without an API key, set `allowed_projects`, then enable `conversation_enabled`. Restrict the main and eligible project conversations with `conversation_ids`.
+The official Stop hook sends plain text, one document per conversation. Up to ten attributed hits precede legacy results on the first v2 page.
+Keep private data with the bank. Removing projects, narrowing IDs or setting `forget_conversations` deletes affected documents on sync. Drain pending writes and verify deletion. Setting `conversation_enabled=false` stops reads and sync but retains documents.

@@ -3,6 +3,11 @@
   "description": "Connect explicitly authorized project memory to a self-managed Hindsight service with isolated recall and experimental memory lifecycle operations. Disabled by default; credentials are managed by Persona.",
   "tags": ["Hindsight", "Memory", "Self-hosted"],
   "configuration": {
+    "conversation_enabled": {"title": "Sync and recall conversations"},
+    "conversation_bank": {"title": "Dedicated conversation bank"},
+    "allowed_projects": {"title": "Allowed conversation projects"},
+    "conversation_ids": {"title": "Limit sync to these conversation IDs (empty for all eligible conversations)"},
+    "forget_conversations": {"title": "Forget and exclude conversations"},
     "endpoint": {"title": "Hindsight endpoint", "description": "HTTPS service origin, or a numeric loopback HTTP address."},
     "enabled": {"title": "Allow Hindsight memory processing", "description": "Allows matching scoped queries to reach the configured service. Use only the service and datasets authorized for this installation."},
     "allow_writes": {"title": "Enable experimental writes", "description": "Allow the trusted Persona host to invoke memory retention and deletion operations."},

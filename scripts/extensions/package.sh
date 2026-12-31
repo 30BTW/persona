@@ -92,6 +92,7 @@ import os
 import pathlib
 import shutil
 import stat
+import subprocess
 import sys
 
 src = pathlib.Path(sys.argv[1])
@@ -122,6 +123,11 @@ def copy_tree_no_symlinks(src_dir, dst_dir, label):
 
 for extra in ("skills", "assistant", "looks", "assets", "l10n"):
     copy_tree_no_symlinks(src / extra, out / extra, extra)
+
+for lock in sorted((out / "assets").rglob("package-lock.json")):
+    subprocess.run(["npm", "ci", "--prefix", ".", "--ignore-scripts", "--omit=dev", "--no-bin-links",
+                    "--registry=https://registry.npmjs.org", "--no-audit", "--no-fund"],
+                   cwd=lock.parent, check=True)
 PY
 # The packaged manifest owns the exact contents of each offline Web UI bundle.
 python3 -I - "$src" "$out" "$id" <<'PY'

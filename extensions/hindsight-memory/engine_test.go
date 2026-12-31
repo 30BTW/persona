@@ -521,9 +521,8 @@ func TestRetainContextReachesProvider(t *testing.T) {
 	}
 }
 
-func TestHindsightRetainRevisionAndResume(t *testing.T) {
-	f, e := newFake(t)
-	p := fixtureRetain("alpha", "source", "atlas", "VIOLET-731", 1)
+func interruptAfterSubmission(t *testing.T, f *fakeHindsight, e *engine, p retainRequest) receipt {
+	t.Helper()
 	// Interrupt only after submission. A wall-clock timeout can expire
 	// during bank creation, before there is a pending operation to fence.
 	started := make(chan struct{})
@@ -546,6 +545,13 @@ func TestHindsightRetainRevisionAndResume(t *testing.T) {
 	if err != nil || r.Status != "pending" || r.ProviderOperation == "" {
 		t.Fatalf("timeout receipt: %+v %v", r, err)
 	}
+	return r
+}
+
+func TestHindsightRetainRevisionAndResume(t *testing.T) {
+	f, e := newFake(t)
+	p := fixtureRetain("alpha", "source", "atlas", "VIOLET-731", 1)
+	r := interruptAfterSubmission(t, f, e, p)
 	// Recreate the adapter with its existing persisted state.
 	restarted := &engine{cfg: e.cfg, client: e.client, dir: e.dir}
 	newer := p
@@ -1092,13 +1098,7 @@ func TestHindsightArchiveRetainRecoversPreviousReceipt(t *testing.T) {
 	previous := fixtureGlobalRetain("previous-archive", "PREVIOUS-PRIVATE-FIXTURE", "assistant_only")
 	next := fixtureGlobalRetain("next-archive", "NEXT-PRIVATE-FIXTURE", "assistant_only")
 	next.Source.Revision = previous.Source.Revision + 1
-	f.pauseRetain = true
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	pending, err := e.retain(ctx, previous)
-	cancel()
-	if err != nil || pending.Status != "pending" || pending.ProviderOperation == "" {
-		t.Fatalf("previous write did not leave a pending receipt: %+v %v", pending, err)
-	}
+	pending := interruptAfterSubmission(t, f, e, previous)
 	assertBusy := func() {
 		t.Helper()
 		if r, err := e.retain(t.Context(), next); err != errBusy {
@@ -1645,8 +1645,8 @@ func TestHindsightNoRuleMirrorOrModelRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	handlers := program(nil).Namespaces
-	if len(manifest.Permissions.Hub) != 0 || len(manifest.Contributes.Connectors) != 0 || handlers["connector"] != nil {
-		t.Fatal("unexpected ledger access or connector")
+	if !slices.Equal(manifest.Permissions.Hub, []string{"assistant.read"}) || len(manifest.Contributes.Connectors) != 0 || handlers["connector"] != nil {
+		t.Fatal("expected only assistant.read and no connector")
 	}
 	for _, method := range []string{"models.read", "models.refresh", "reflect", "inspect", "mutate"} {
 		_, err := handlers["memory"](t.Context(), method, json.RawMessage(`{"contribution":"hindsight-memory","contract_version":2}`))
