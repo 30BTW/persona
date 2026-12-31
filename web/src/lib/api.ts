@@ -1,3 +1,4 @@
+import { botNews } from "./bot-shut";
 import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCredentials, compatibleEnvelope } from "./compatibility";
 // REST client for the hub. The page is served by the hub itself (same origin), so every path is relative.
 
@@ -756,6 +757,7 @@ function throwHttpError(
   }
   const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
   noteCompat409(res.status, data);
+  if (data.code === "bot_blocked" && authMatches(owner, token, false, isAuthContextCurrent)) botNews({ refused: path });
   throw new ApiError(res.status, msg, data, isJson, hubRequestId(res), path, retryAfterOf(res.headers), readFailed);
 }
 

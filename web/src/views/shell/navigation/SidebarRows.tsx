@@ -78,6 +78,7 @@ import { askOverviewSubagents } from "../../../lib/subagent-link";
 import { backgroundStall } from "../../../lib/background-work";
 import { SESSIONS_LIST_FEATURE } from "../../../lib/session-list";
 import { personalOrder, personalSessions, useGoingIds } from "../../../lib/agents";
+import { botNews } from "../../../lib/bot-shut";
 import { BADGE_CLASS, CURRENT_ROW, type GoFn, GroupCount, type RegFn, ROW_TITLE_MIN, type RowMenuFn, Section, useRowMenuSource } from "../../SidebarParts";
 import { InGroupFill, NAV_ROW_CLASS, NavRowInner, SIDEBAR_FOOTER_ROW_BASE } from "../../SidebarAtoms";
 export { InGroupFill };
@@ -1462,6 +1463,7 @@ export const PersonalAgents = memo(function PersonalAgents(props: { reg: RegFn; 
   return bounded ? <BoundedPersonalAgents {...props} /> : <LegacyPersonalAgents {...props} />;
 });
 
+const noteBotRows = (rows: readonly AgentSession[]) => botNews({ rows });
 function BoundedPersonalAgents({ reg, hover, activeKey, go }: { reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn }) {
   const locateCtx = useSidebarLocateContext();
   const prefs = useAgentPrefs();
@@ -1485,7 +1487,7 @@ function BoundedPersonalAgents({ reg, hover, activeKey, go }: { reg: RegFn; hove
   if (!page.loaded || !page.rows.some((s) => !going.has(s.id))) return null;
   const isOpen = (s: AgentSession) => agentRowOpen(s, locateBotKey ?? activeKey);
   return <Section top title={t("sidebar.personal_agents")} folded={folded} onToggle={toggle} right={<GroupCount n={page.total} label={t("sidebar.agent_count", { count: page.total })} />}>
-    {!folded && <PagedSessionList root={personalSessions} path="/agents/sessions" identity={personalIdentity} compare={personalOrder} order={order} needsYou={botWaits} expand={personalLines} event="agents" personal label={accounts.label} accountMark={accounts.accountMark} isOpen={isOpen} locating={locatingBot} onVisibleRows={setPersonalAgentsFilteredIds}
+    {!folded && <PagedSessionList root={personalSessions} path="/agents/sessions" identity={personalIdentity} compare={personalOrder} order={order} needsYou={botWaits} noteRows={noteBotRows} expand={personalLines} event="agents" personal label={accounts.label} accountMark={accounts.accountMark} isOpen={isOpen} locating={locatingBot} onVisibleRows={setPersonalAgentsFilteredIds}
       renderRow={(s) => (going.has(s.id) ? null : <AgentRow s={s} reg={reg} hover={hover} active={agentRowOpen(s, activeKey)} go={go} pinned={prefs.pins.includes(s.id)} onMenu={onMenu} />)} />}
     {rowMenu && <Suspense fallback={null}><PersonalAgentMenu anchor={rowMenu.el} onClose={() => setRowMenu(null)} prefs={prefs} session={rowMenu.s} /></Suspense>}
   </Section>;

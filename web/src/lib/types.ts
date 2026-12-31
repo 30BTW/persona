@@ -695,6 +695,8 @@ export interface Session {
 
 export interface SessionBot {
   id: string;
+  /** Its owner keeps it to Orca (lib/bot-blocked.ts). Absent says nothing. */
+  blocked?: boolean;
   name?: string;
   home?: boolean;
   /** Nobody has named this chat (#50238): the title is only the word its app shows for one, "Home" or "Grok Chat". Never

@@ -1,12 +1,14 @@
 // Personal agents: one Lark gateway personal agent session — its messages (older pages on demand), a send box with an
 // idempotent clientId, marked read on open; re-pulled when the hub broadcasts {"type":"agents"}.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentAvatar, type AvatarSession } from "./AgentAvatar";
 import { arrangeSessions, togglePin, updateAgentPrefs, useAgentPrefs, providerLabel, useAgentList, type AgentMessage, type Outgoing } from "../../lib/agents";
 import { pendingOutgoing } from "../../lib/agent-outgoing";
 import { fetchMessages, pageRows, personalAgentDraftKey, fetchAgentOutbox, markRead, mergeMessages, onAgentsChanged, sendMessage, setLocalRead, type PageRow } from "../../lib/agent-more";
 import { agentRoute, noRoute, takeDraftAlong } from "../../lib/agent-bot";
-import { personalLines } from "../../lib/bot-rows";
+import { botNews, useBotRowShut } from "../../lib/bot-shut";
+import { handledInApp, personalLines } from "../../lib/bot-rows";
+import { lazyPage } from "../../lib/lazy-page";
 import {
   applyPersonalOutbox,
   discardPersonalOutgoing,
@@ -57,6 +59,8 @@ export function AgentConversation({ id }: { id: string }) {
   return <AgentSessionView key={id} id={id} embedded onToggleSidebar={() => {}} />;
 }
 
+const BlockedBot = lazyPage(() => import("../chat/BlockedBot").then((m) => m.BlockedBot));
+
 function Header({ title, sub, avatar, onToggleSidebar }: { title: string; sub?: string; avatar?: AvatarSession; onToggleSidebar: () => void }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
@@ -82,6 +86,7 @@ function AgentList({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   return bounded ? <BoundedAgentList onToggleSidebar={onToggleSidebar} /> : <LegacyAgentList onToggleSidebar={onToggleSidebar} />;
 }
 
+const noteBotRows = (rows: readonly AgentSession[]) => botNews({ rows });
 function BoundedAgentList({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const prefs = useAgentPrefs();
   const { sessions, loaded, error, sources } = useAgentList();
@@ -93,7 +98,7 @@ function BoundedAgentList({ onToggleSidebar }: { onToggleSidebar: () => void }) 
     <Header title={t("agents-agentsview.title")} sub={t("agents-agentsview.subtitle")} onToggleSidebar={onToggleSidebar} />
     <div className="min-h-0 flex-1 overflow-y-auto"><div className={SESSION_LIST_STYLE.personalPage}>
       {loaded && !error && sessions.length > 0 && <SourceNotice hints={hints} />}
-      <PagedSessionList root={personalSessions} path="/agents/sessions" identity={personalIdentity} compare={personalOrder} order={order} needsYou={botWaits} expand={personalLines} event="agents" personal label={accounts.label} accountMark={accounts.accountMark} providerOptions={accounts.providerOptions} renderRow={(s) => <div className={SESSION_LIST_STYLE.personalRow}>
+      <PagedSessionList root={personalSessions} path="/agents/sessions" identity={personalIdentity} compare={personalOrder} order={order} needsYou={botWaits} noteRows={noteBotRows} expand={personalLines} event="agents" personal label={accounts.label} accountMark={accounts.accountMark} providerOptions={accounts.providerOptions} renderRow={(s) => <div className={SESSION_LIST_STYLE.personalRow}>
         <a href={noRoute(s) ? undefined : href(agentRoute(s))} aria-disabled={noRoute(s) || undefined} onClick={(e) => onLinkClick(e, agentRoute(s))} className={cx("flex min-w-0 flex-1 items-center gap-2", noRoute(s) && "pointer-events-none")}>
           {s.bot ? <BotRow s={s} /> : <>
             <AgentAvatar s={s} size={SESSION_LIST_METRICS.avatar} /><span className={SESSION_LIST_STYLE.personalTitle}>{s.title || t("lib-format.untitled_session")}</span>
@@ -257,6 +262,9 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
   // (#41197). Not once they have typed here, and not over a message of theirs that has not gone out: this page has it.
   const [typed, setTyped] = useState(false);
   const to = session && !embedded && !typed && out.every((o) => o.status === "sent") ? agentRoute(session) : undefined;
+  const blocked = useBotRowShut(id);
+  const open = useRef(!blocked); // for an answer that was on its way
+  open.current = !blocked;
   const chatMid = to?.name === "session" ? to.mid : "";
   const chatSid = to?.name === "session" ? to.sid : "";
   useEffect(() => {
@@ -279,7 +287,7 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
           // An older hub or a failed metadata read must not take the transcript down with it. Null changes no status.
           fetchAgentOutbox(id).then((r) => r.outbox).catch(() => null),
         ]);
-        if (!personalOutgoingStoreCurrent(outgoingStore)) return;
+        if (!personalOutgoingStoreCurrent(outgoingStore) || !open.current) return;
         if (p.session) setPageSession(p.session);
         setMessages((cur) => (cur && !first ? mergeMessages(cur, p.messages) : p.messages));
         commitOut(reconcilePersonalOutgoing(outRef.current, p.messages, metadata));
@@ -295,7 +303,7 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
           void markRead(id).then(() => setLocalRead(id)).catch(() => {});
         }
       } catch (e) {
-        if (!personalOutgoingStoreCurrent(outgoingStore)) return;
+        if (!personalOutgoingStoreCurrent(outgoingStore) || !open.current) return;
         if (e instanceof ApiError && e.status === 404) setMissing(true);
         setError(errorText(e));
       }
@@ -305,11 +313,17 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
 
   useEffect(() => {
     if (chatMid) return; // the chat reads its own messages
+    if (blocked) { // a blocked bot's are Orca's: none is read, and what was read goes
+      setMessages([]);
+      setHasMore(false);
+      setError("");
+      return;
+    }
     void loadLatest(true);
     return onAgentsChanged((ids) => {
       if (!ids.length || ids.includes(id)) void loadLatest(false);
     });
-  }, [id, loadLatest, chatMid]);
+  }, [id, loadLatest, chatMid, blocked]);
 
   const loadOlder = async () => {
     if (!cursor || older) return;
@@ -328,8 +342,8 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
     }
   };
 
-  const shown = pendingOutgoing(out, messages ?? []);
-  const rows = useMemo(() => pageRows(messages ?? []), [messages]);
+  const shown = blocked ? [] : pendingOutgoing(out, messages ?? []);
+  const rows = useMemo(() => pageRows(blocked ? [] : messages ?? []), [messages, blocked]);
   // opened at the end of the page, a turn's work stays under the pointer: the next message does not scroll it away
   const opened = useOpenedWork(() => { stick.current = false; });
   useLayoutEffect(() => {
@@ -388,7 +402,8 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
           )}
           {!messages && !error && <Loading />}
           {error && <p className="text-[13px] text-red">{error}</p>}
-          {messages && !rows.length && !shown.length && <p className="text-center text-[13px] text-ink-3">{t("agents-agentsview.no_messages")}</p>}
+          {blocked && <Suspense fallback={<Loading />}><BlockedBot row={id} out={out} /></Suspense>}
+          {messages && !blocked && !rows.length && !shown.length && <p className="text-center text-[13px] text-ink-3">{t("agents-agentsview.no_messages")}</p>}
           {rows.map(({ m, parts }) => <MessageRow key={m.externalId} m={m} parts={parts} opened={opened} />)}
           {shown.map((o) => (
             <div key={o.clientId} className="flex flex-col items-end gap-1">
@@ -412,7 +427,7 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
           ))}
         </div>
       </div>
-      <AgentComposer id={id} onTyped={() => setTyped(true)} disabled={!canSend} reason={session ? t("agents-agentsview.cannot_send") : t("agents-agentsview.loading")} onSend={(text) => { const at = Date.now(); void deliver({ clientId: uuid(), text, at, updatedAt: at, status: "sending" }); }} />
+      <AgentComposer id={id} onTyped={() => setTyped(true)} blocked={blocked} disabled={!canSend || blocked} reason={blocked ? handledInApp() : session ? t("agents-agentsview.cannot_send") : t("agents-agentsview.loading")} onSend={(text) => { const at = Date.now(); void deliver({ clientId: uuid(), text, at, updatedAt: at, status: "sending" }); }} />
     </div>
   );
 }
@@ -520,7 +535,8 @@ function AttachmentBlock({ name, image, url }: { name: string; image: boolean; u
 /** The long side an attachment picture is fetched at: twice its largest drawn box, for sharp high-density screens. */
 const ATTACHMENT_IMAGE_SIZE = 720;
 
-export function AgentComposer({ id, disabled, reason, onSend, onTyped }: { id: string; disabled: boolean; reason: string; onSend: (text: string) => void; onTyped?: () => void }) {
+/** `blocked`: the page has the words in its own list, to copy (chat/BlockedBot.tsx); they stay this box's. */
+export function AgentComposer({ id, disabled, blocked, reason, onSend, onTyped }: { id: string; disabled: boolean; blocked?: boolean; reason: string; onSend: (text: string) => void; onTyped?: () => void }) {
   const draftKey = personalAgentDraftKey(id);
   const [text, setText] = useState(() => storedPageDraft(draftKey));
   useEffect(() => {
@@ -538,7 +554,7 @@ export function AgentComposer({ id, disabled, reason, onSend, onTyped }: { id: s
     <div className="shrink-0 border-t border-line px-3 py-3 sm:px-4">
       <div className="mx-auto flex max-w-[760px] items-end gap-2 rounded-[16px] bg-surface p-2 shadow-card">
         <textarea
-          value={text}
+          value={blocked ? "" : text}
           disabled={disabled}
           onChange={(e) => {
             setText(e.target.value);

@@ -5,6 +5,7 @@ import { storedValue, storeValue } from "./compatibility";
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { api, credentialOwner, errorText, invalidateInFlightGets } from "./api";
+import { botNews } from "./bot-shut";
 import { afterFirstMessages, isFirstScreenGateOpen } from "./first-screen-gate";
 import { SessionList, compareListIds } from "./session-list";
 import { stateName } from "./state-labels";
@@ -77,6 +78,8 @@ export interface AgentBot {
   openItems?: number;
   /** The newest question that waits, one plain line. */
   ask?: string;
+  /** Its owner keeps it to Orca: nothing of it is read or sent here (lib/bot-blocked.ts). Absent says nothing. */
+  blocked?: boolean;
 }
 
 /** A source's account allowance as the hub passes it on (server/internal/agents/wire.go AgentQuota). */
@@ -276,6 +279,7 @@ type ListState = { sessions: AgentSession[]; loaded: boolean; error: string; sou
 let list: ListState = { sessions: [], loaded: false, error: "", sources: null };
 const listeners = new Set<() => void>();
 const emit = (p: Partial<ListState>) => {
+  if (p.sessions) botNews({ rows: p.sessions });
   list = { ...list, ...p };
   listeners.forEach((l) => l());
 };

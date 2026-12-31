@@ -7,7 +7,7 @@ const sourceLabel = () => t("sidebar-row-hover.source");
 import { agentId, agentName } from "../lib/agent-kind";
 import { awaitsReply, justFinished, replyAsk, sessionSource, sourceName } from "../lib/agent-groups";
 import { agentRoute } from "../lib/agent-bot";
-import { botLine, botStateName, type BotState, personalLines } from "../lib/bot-rows";
+import { botLine, botStateName, type BotState, handledInApp, personalLines } from "../lib/bot-rows";
 import { providerLabel, type AgentSession, useAgentRows } from "../lib/agents";
 import { listOf } from "../lib/drawn-list";
 import { fetchMessages, mergeMessages, personalAgentDraftKey } from "../lib/agent-more";
@@ -326,7 +326,7 @@ function PersonalDetails({ title, agent: opened, row, onClose, placement }: { ti
   const atIso = agent.rankTimeMs > 0 && Number.isFinite(at.getTime()) ? at.toISOString() : undefined;
   const hasActivity = Boolean(atIso && exactTime(atIso).slice(0, -3));
   const { state } = botLine(agent);
-  const said = bot ? (state === "needs_you" && bot.ask) || agent.previewText : latest;
+  const said = bot?.blocked ? handledInApp() : bot ? (state === "needs_you" && bot.ask) || agent.previewText : latest;
   const chips = bot ? <>
     <span className="flex items-center gap-1.5 rounded-full bg-hover px-2 py-0.5 text-ink-2">
       <span className="sr-only">{statusLabel()}</span>

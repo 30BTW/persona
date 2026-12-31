@@ -247,6 +247,8 @@ async function send(ix: Interaction, body: Resolution, headers?: Record<string, 
       endInteraction(ix.id, undefined, ix.created_at); // over (expired, withdrawn, handed back): nothing left to answer
       return { ok: false, error: endedText(e.body.status, e.code) };
     }
+    // refused after a try that had no answer (lib/ops.ts): nobody can say whether that one arrived
+    if (e instanceof ApiError && e.code === "bot_blocked" && e.body.delivered === "unknown") return { ok: false, error: t("chat-interactions.answer_unconfirmed") };
     if (e instanceof ApiError && e.code === "prompt_changed") return { ok: false, error: t("chat-interactions.prompt_changed") };
     if (e instanceof ApiError && e.code === "voice_lint_ack_required") return { ok: false, error: t("chat-interactions.voice_lint_ack_required") };
     if (e instanceof ApiError && e.code === "approved_text_mismatch") return { ok: false, error: t("chat-interactions.approved_text_mismatch") };

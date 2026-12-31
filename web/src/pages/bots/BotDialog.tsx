@@ -8,7 +8,7 @@ import { onAgentsChanged } from "../../lib/agent-more";
 import type { AgentSession, BotWaiting } from "../../lib/agents";
 import { ApiError, credentialOwner, errorText, isAbort } from "../../lib/api";
 import { BOT_CHATS_MAX, BotChatMismatch, botChatTarget, botTargetKey, createBotChat, fetchBotChats, groupBotChats, openBotChat, unconfirmedBotChat, unresolvedBotChat, type BotChat, type BotChats, type OpenedBotChat } from "../../lib/bot-chats";
-import { botApp, botChatRoute } from "../../lib/bot-rows";
+import { botApp, botChatRoute, handledInApp } from "../../lib/bot-rows";
 import { unnamedBotChat } from "../../lib/format";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { Button, cx, Dialog, Spinner, toast } from "../../ui/atoms";
@@ -33,6 +33,7 @@ const WORDED = new Set(["assistant_offline", "node_unreachable", "timeout"]);
 function reasonOf(e: unknown): string {
   if (e instanceof BotChatMismatch) return t("bot-chats.wrong_answer");
   if (!(e instanceof ApiError) || WORDED.has(e.code ?? "")) return errorText(e);
+  if (e.code === "bot_blocked") return handledInApp();
   if (e.status === 403) return t("bot-chats.why_forbidden");
   if (e.code === "bot_chat_unavailable") return t("bot-chats.why_unavailable");
   if (e.code === "bot_chat_unsupported") return t("bot-chats.why_unsupported");

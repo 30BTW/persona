@@ -1,0 +1,54 @@
+// Which bots and chats stay closed here, because their owner keeps the bot to Orca. Only what the first screen needs: the
+// answer, as it was kept over the reload, and a line for the news that lib/bot-blocked.ts works out, which loads right
+// after the first render (views/after-paint.tsx). What comes before it waits here, in order.
+import { useSyncExternalStore } from "react";
+import type { AgentSession } from "./agents";
+import { storedValue } from "./compatibility";
+import { feedCacheScope, scopedKey } from "./feed-cache";
+import type { Interaction, Session } from "./types";
+
+/** What the hub says that can be about such a bot: rows of the personal Agents' lists, of the sessions (as it sent them,
+ *  never a copy made here), cards, and the path of a request it refused for it. */
+export type BotNews = { rows: readonly Pick<AgentSession, "id" | "bot">[] } | { chats: readonly Pick<Session, "machine_id" | "session_id" | "bot">[] } | { cards: readonly Interaction[] } | { refused: string };
+
+/** A blocked bot, by `<computer>/<bot>`. */
+export const bots = new Set<string>();
+/** What stays closed, a chat (`<computer>/<session>`) or a bot's row (its id), and the bot it is of ("": not told). */
+export const shut = new Map<string, string>();
+
+let hear: ((news: BotNews) => void) | undefined;
+let waiting: BotNews[] = [];
+export const botNews = (news: BotNews) => {
+  if (hear) hear(news);
+  else if (waiting.push(news) > 300) waiting.shift(); // a page that never gets that file does not grow with every push
+};
+export function hearBotNews(by: typeof hear) {
+  hear = by;
+  if (by) waiting.splice(0).forEach(by);
+}
+
+export const shutKey = () => scopedKey(feedCacheScope(), "bots-blocked") ?? "";
+export function restoreShut() {
+  bots.clear();
+  shut.clear();
+  try {
+    const [was, closed] = JSON.parse(storedValue(shutKey())!) as [string[], [string, string][]];
+    for (const bot of was) bots.add(bot);
+    for (const [what, bot] of closed) shut.set(what, bot);
+  } catch {
+    // nothing was kept
+  }
+}
+restoreShut();
+
+const listeners = new Set<() => void>();
+export const shutChanged = () => listeners.forEach((l) => l());
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => { listeners.delete(l); };
+};
+export const useShut = <T,>(read: () => T) => useSyncExternalStore(subscribe, read, read);
+/** Whether nothing of a bot may be shown or sent on its page, by the id of its row. */
+export const useBotRowShut = (id: string) => useShut(() => shut.has(id));
+/** The same of one chat. */
+export const useBotChatShut = (mid: string, sid: string) => useBotRowShut(`${mid}/${sid}`);

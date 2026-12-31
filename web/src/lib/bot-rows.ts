@@ -30,7 +30,7 @@ export function botLine(s: Pick<AgentSession, "bot" | "previewText">): { state: 
     case "unavailable":
       return { state: bot.status, text: botStateName(bot.status) };
     default:
-      return { state: "idle", text: s.previewText?.trim() || bot?.purpose?.trim() || "" };
+      return { state: "idle", text: bot?.blocked ? t("bot-chats.open_in_app", { app: botApp() }) : s.previewText?.trim() || bot?.purpose?.trim() || "" };
   }
 }
 
@@ -40,6 +40,9 @@ export const botChatRoute = (machineId: string, sessionId: string): Extract<Rout
 
 /** The app the bots live in, which keeps what this page cannot do for them. */
 export const botApp = () => engineName("orca");
+
+/** What every way into a blocked bot says (lib/bot-blocked.ts). */
+export const handledInApp = () => t("bot-chats.blocked_title", { app: botApp() });
 
 /** Which of the bot's chats asked, and what to know before opening it, in words. */
 export function askedIn(bot: Pick<AgentBot, "sessionId">, w: BotWaiting): string {
@@ -74,6 +77,7 @@ export function botRowOf<R extends BotRowFacts>(rows: readonly R[], s: Pick<Sess
   const here = rows.filter((r) => r.bot?.machineId === s.machine_id);
   const own = here.find((r) => r.bot?.botId === bot.id) ?? here.find((r) => !r.bot?.botId && r.bot?.sessionId === s.session_id);
   if (own) return own;
-  const named = here.filter((r) => !r.bot?.botId && nameKey(r.title) === nameKey(bot.name ?? ""));
+  // a blocked bot with no id is known by nothing: a name joins nobody to it
+  const named = here.filter((r) => !r.bot?.botId && !r.bot?.blocked && nameKey(r.title) === nameKey(bot.name ?? ""));
   return named.length === 1 ? named[0] : undefined;
 }

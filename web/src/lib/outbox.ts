@@ -1147,6 +1147,8 @@ export async function deliver(mid: string, sid: string, e: OutboxEntry, clearDra
       return false;
     }
     flight.finish("failed");
+    // The try before had no answer, and this refusal is no word on it (docs/web/web.md "Bots kept to Orca").
+    if (previous && !previous.newId && !previous.code && err instanceof ApiError && err.code === "bot_blocked") err.body.delivered = "unknown";
     update(key, e.id, failedWith(err));
     // The chat has its words: whoever sent it hears that it failed, and may send it again, only when the hub says so.
     if (!flight.echoed() || outboxEntry(mid, sid, e.id)?.newId) return false;

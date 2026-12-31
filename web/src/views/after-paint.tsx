@@ -146,7 +146,7 @@ export const loadErrorReady = () => LazyNotice.ready() && LazyHint.ready();
  *  asks for with Data Saver on too: they are drawn when the network or the server is failing, when their own fetch
  *  would likely fail as well. */
 export function preloadAfterPaint(only?: "notice"): Promise<unknown> {
-  const parts = only === "notice" ? [LazyNotice, LazyHint] : [SplitDropZones, LazyNotice, LazyHint, NavHistoryMenu, LazyNavHistoryTooltip, LazyEngineSwitchDivider, LazyCardReplyNote, { preload: turnErrorHelp.load }];
+  const parts = only === "notice" ? [LazyNotice, LazyHint] : [SplitDropZones, LazyNotice, LazyHint, NavHistoryMenu, LazyNavHistoryTooltip, LazyEngineSwitchDivider, LazyCardReplyNote, { preload: turnErrorHelp.load }, { preload: () => import("../lib/bot-blocked") }];
   const all = Promise.all(parts.map((part) => part.preload()));
   all.catch(() => window.addEventListener("online", () => void preloadAfterPaint(only).catch(() => {}), { once: true }));
   return all;

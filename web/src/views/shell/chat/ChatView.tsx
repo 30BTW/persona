@@ -65,6 +65,7 @@ import { stabilizeLines, stableValue } from "../../../lib/stable-lines";
 import { spawnedChild, workLineStyle } from "../../../lib/work-groups";
 import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
+import { useBotChatShut } from "../../../lib/bot-shut";
 import { lazyPage } from "../../../lib/lazy-page";
 import type { EphemeralChat } from "../../../lib/ephemeral-chat";
 import { acceptOutgoing, canRecoverEdgeAuthToDraft, checkOutbox, claimedLines, degradePendingToUnconfirmed, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, isFastSettleCommand, keepFailed, keepInChat, keepOutgoing, mergePlacedFailures, noteWritten, outboxEntry, outboxKey, outboxSent, outboxWentIn, outboxWhileLoading, placeFailed, placeUndelivered, pruneOutboxBefore, registerOutboxRecheck, relayNotice, releaseQueuedOutbox, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, standsInChat, takeFromChat, type DeliveryReply } from "../../../lib/outbox";
@@ -675,11 +676,13 @@ function keyTargetsThisPane(sc: HTMLElement, target: Element | null): boolean {
   return myPane.getAttribute("data-focused") === "true";
 }
 
-/** A deleted chat has no composer or retained transcript, wherever its old link is opened. */
+/** A deleted chat has no composer or retained transcript, wherever its old link is opened. Nor has one of a bot kept to Orca
+ *  (lib/bot-shut.ts): the view goes with its subscription, dialogs and box, and what was typed stays stored. */
 export function ChatView(props: Parameters<typeof ActiveChatView>[0]) {
-  const deleted = useStore(() => getSession(props.mid, props.sid)?.deleted === true);
+  const shut = useBotChatShut(props.mid, props.sid);
+  const deleted = useStore(() => shut || getSession(props.mid, props.sid)?.deleted === true);
   if (deleted) return <Suspense fallback={<div className="flex h-full items-center justify-center"><Loading /></div>}>
-    <DeletedConversation onToggleSidebar={props.onToggleSidebar} />
+    <DeletedConversation mid={props.mid} sid={props.sid} onToggleSidebar={props.onToggleSidebar} onClose={props.panel?.onClose} />
   </Suspense>;
   return <ApprovalHostChat.Provider value={props}><ActiveChatView {...props} /></ApprovalHostChat.Provider>;
 }

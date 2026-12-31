@@ -2859,6 +2859,12 @@ it may have meant that, and give a surface one function for the name rather than
 the system notification, Main chat's tray and the answered history each had one, and a fix of the chain alone would have
 missed them. Test it with a page that does know the name, and with the field going away while the card waits.
 
+## A rule the first screen must know can keep its answer there and its reasoning elsewhere (#51013)
+
+A blocked bot has to be known from the first frame, or its cached chat shows for a moment after a reload. The code that
+works it out cost 630 B of the first screen, most of the room left. Only the kept answer and a short queue stayed there
+(`lib/bot-shut.ts`, 260 B with the calls). The rest loads after the first render and reads what the queue held, in order.
+
 ## Ask the list a row is drawn from, and let the newest read win (#50839)
 
 The hover card looked its row up in the whole list of Bots. By account each section reads by itself, so the whole list can

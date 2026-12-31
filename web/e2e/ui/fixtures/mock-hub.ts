@@ -119,8 +119,8 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
     });
     page.on("console", (msg) => {
       if (msg.type() !== "error") return;
-      // Negative / compatibility API tests may expect a mocked failure (404, 409, 500, 502). Keep all other console failures actionable.
-      const status = /^Failed to load resource: the server responded with a status of (404|409|500|502) /.exec(msg.text())?.[1];
+      // Negative / compatibility API tests may expect a mocked failure (403, 404, 409, 500, 502). Keep all other console failures actionable.
+      const status = /^Failed to load resource: the server responded with a status of (403|404|409|500|502) /.exec(msg.text())?.[1];
       let expected = false;
       if (status === "500") {
         // Consume one matching annotation per 500 console error so a later unexpected 500 on the same URL still fails.

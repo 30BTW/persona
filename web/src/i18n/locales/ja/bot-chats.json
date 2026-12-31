@@ -32,5 +32,11 @@
   "why_forbidden": "このデバイスでは、ボットのチャットを開いたり開始したりできません。",
   "why_unavailable": "ボットのコンピューターからの確認がまだありません。",
   "why_unsupported": "ボットのコンピューターでは、現在この操作を実行できません。",
-  "why_refused": "Persona サーバーがリクエストを受け付けませんでした。"
+  "why_refused": "Persona サーバーがリクエストを受け付けませんでした。",
+  "blocked_title": "{app}で対応してください",
+  "blocked_detail": "このボットのフォルダは Persona でブロックされているため、ここではチャットの表示、返信、新規作成はできません。",
+  "blocked_kept": "このデバイスに残っている内容",
+  "blocked_kept_hint": "自動で送信されることはありません。",
+  "blocked_uncertain": "これが届いたかどうかは、まだ確認できていません。",
+  "blocked_copy": "コピー"
 }

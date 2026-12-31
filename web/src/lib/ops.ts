@@ -3,7 +3,7 @@
 // answering 502/503/504) is sent again with the same id when the socket is back, or after a short wait, for up to a
 // minute before the caller shows its failure; while the socket is down too (the hub redeploying) for as long as the
 // page tells it as a restart (#4174).
-import { api, isTransient } from "./api";
+import { api, ApiError, isTransient } from "./api";
 import { RESTARTING_MS } from "./connection";
 import { isUUID, uuid } from "./format";
 import { isOpen, onHubEvent } from "./store";
@@ -58,7 +58,11 @@ export async function untilDelivered<T>(run: () => Promise<T>, clock: RetryClock
     try {
       return await run();
     } catch (e) {
-      if (!isTransient(e)) throw e;
+      if (!isTransient(e)) {
+        // refused now, after a try that may have arrived: the refusal is no word on that one
+        if (n > 1 && e instanceof ApiError && e.code === "bot_blocked") e.body.delivered = "unknown";
+        throw e;
+      }
       const now = clock.now();
       const away = clock.online ? !clock.online() : false;
       if (away) deadline = Math.max(deadline, start + offlineLimit);

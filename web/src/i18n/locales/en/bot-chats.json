@@ -32,5 +32,11 @@
   "why_forbidden": "This device can’t open or start a bot’s chats.",
   "why_unavailable": "The bot’s computer hasn’t confirmed it.",
   "why_unsupported": "The bot’s computer can’t do this right now.",
-  "why_refused": "The Persona server didn’t accept the request."
+  "why_refused": "The Persona server didn’t accept the request.",
+  "blocked_title": "Handle this bot in {app}",
+  "blocked_detail": "Its folder is blocked in Persona, so its chats can’t be shown, answered or started here.",
+  "blocked_kept": "Kept on this device",
+  "blocked_kept_hint": "Nothing here is sent by itself.",
+  "blocked_uncertain": "It isn’t certain whether this one arrived.",
+  "blocked_copy": "Copy"
 }

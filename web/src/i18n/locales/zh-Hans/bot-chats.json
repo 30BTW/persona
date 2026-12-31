@@ -32,5 +32,11 @@
   "why_forbidden": "这台设备不能打开或新建机器人的聊天。",
   "why_unavailable": "机器人所在的电脑尚未确认。",
   "why_unsupported": "机器人所在的电脑现在无法完成此操作。",
-  "why_refused": "Persona 服务器没有接受这次请求。"
+  "why_refused": "Persona 服务器没有接受这次请求。",
+  "blocked_title": "请在 {app} 中处理",
+  "blocked_detail": "这个机器人的文件夹在 Persona 中已屏蔽，这里不能查看、回复或新建它的聊天。",
+  "blocked_kept": "保留在这台设备上",
+  "blocked_kept_hint": "这些内容不会自动发送。",
+  "blocked_uncertain": "还不能确定这条是否已送达。",
+  "blocked_copy": "复制"
 }

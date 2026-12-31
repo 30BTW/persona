@@ -125,7 +125,7 @@ export function CardToReadBody({ ix, fallback }: { ix: Interaction; fallback?: s
 /** Footer for a card only another app takes the answer to (#41220): one clear line on where to answer, and Stop where
  *  interrupting the turn still works from here. */
 export function CardToReadFooter({ ix }: { ix: Interaction }) {
-  const canStop = useStore((s) => s.conn !== "offline" && sessionCan(getSession(ix.machine_id, ix.session_id), "interrupt"));
+  const canStop = useStore((s) => s.conn !== "offline" && !ix.bot?.blocked && sessionCan(getSession(ix.machine_id, ix.session_id), "interrupt"));
   const [stopping, setStopping] = useState(false);
   const stop = () => {
     setStopping(true);

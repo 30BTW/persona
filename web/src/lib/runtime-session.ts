@@ -1,4 +1,5 @@
 // Complete metadata for one active chat. List projection/cursors never become chat detail state.
+import { botNews } from "./bot-shut";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, errorText, sessionPath } from "./api";
 import { noteArchived } from "./agent-archive-state";
@@ -301,7 +302,7 @@ export function useRuntimeSession(mid: string, sid: string, enabled = true) {
   useEffect(() => {
     if (!online || !enabled) return;
     const emitDetail = (next: DetailState) => setDetailEntry({ key: targetKey, state: next });
-    const loader = new SessionDetailLoader(mid, sid, () => getState().features.includes(SESSIONS_LOOKUP_FEATURE), () => getSession(mid, sid), (row) => applyCompleteSessions([row]), emitDetail);
+    const loader = new SessionDetailLoader(mid, sid, () => getState().features.includes(SESSIONS_LOOKUP_FEATURE), () => getSession(mid, sid), (row) => { botNews({ chats: [row] }); applyCompleteSessions([row]); }, emitDetail);
     let live = true;
     const read = () => { if (live && document.visibilityState !== "hidden") void loader.load(); };
     setRetry(() => () => { if (live) void loader.retry(); });

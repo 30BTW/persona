@@ -123,3 +123,11 @@ it("keeps a card of an app it does not know locked, with the line for the comput
   expect(host.querySelector("[data-card-blocked]")?.textContent).toBe(t("chat-cardblocked.computer"));
   expect(host.querySelector("fieldset[disabled]")).not.toBeNull();
 });
+
+// #51013: the bot is its owner's to handle in Orca, the turn it is in too
+it("offers no Stop on the card of a blocked bot, and says where to answer", async () => {
+  await show({ ...question, bot: { id: "b1", name: "Helper", home: false, blocked: true } });
+  expect(line()!.textContent).toContain(engineName("orca"));
+  expect(card().textContent).toContain("Which database?");
+  expect(buttons()).toHaveLength(0);
+});
