@@ -3,6 +3,7 @@ package linkbrowser
 import (
 	"context"
 	"errors"
+	"net"
 	"runtime"
 	"sync"
 	"time"
@@ -12,6 +13,16 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// lookupHostIP is the DNS hook used by validation and the pre-launch consistency check; tests override it.
+var lookupHostIP = net.DefaultResolver.LookupIPAddr
+
+// nodeResolver adapts the injectable lookup hook to netaddr.Resolver.
+type nodeResolver struct{}
+
+func (nodeResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return lookupHostIP(ctx, host)
+}
 
 // requestIDMinLen mirrors the wire schema.
 const requestIDMinLen = 8
@@ -111,11 +122,25 @@ func Open(ctx context.Context, req request) error {
 		}
 	}()
 
-	dec, err := netaddr.Validate(req.URL, req.AllowPrivateNetwork)
+	dec, err := netaddr.Validate(req.URL, req.AllowPrivateNetwork,
+		netaddr.WithRequireResolution(), netaddr.WithResolver(nodeResolver{}))
 	if err != nil {
 		return mapURLPolicy(err)
 	}
-	_ = dec // the validated URL is handed to the browser below; its query/fragment are never logged here.
+	// Close the DNS-rebinding window between validation and the OS browser launch: repeat the lookup and require the
+	// same public answer set. The native browser still resolves again for its TLS connection (SNI/Origin cannot be
+	// rewritten to an IP); the application's in-app remote browser owns the network-layer binding in PR2.
+	if dec.DNSName() {
+		second, lookupErr := nodeResolver{}.LookupIPAddr(ctx, dec.Host())
+		if lookupErr != nil {
+			return mapURLPolicy(netaddr.ErrResolutionFailed)
+		}
+		if err := dec.CheckResolution(second, req.AllowPrivateNetwork); err != nil {
+			return mapURLPolicy(err)
+		}
+	}
+	// The validated canonical URL (IDNA/dot normalization) is what the browser receives; query/fragment are never logged.
+	canonicalURL := dec.CanonicalURL()
 
 	bs := discover()
 	var browser *browser
@@ -148,7 +173,7 @@ func Open(ctx context.Context, req request) error {
 		}
 	}
 
-	exe, args, err := buildLaunch(browser, profile, req.URL)
+	exe, args, err := buildLaunch(browser, profile, canonicalURL)
 	if err != nil {
 		return coded(nodeproto.CodeBrowserUnavailable, err)
 	}

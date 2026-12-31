@@ -54,7 +54,7 @@ const ID_PATTERN = /^(?:core\/[^/]+|module\/[^/]+\/[^/]+)$/;
 const WEB_SLOT_ROLES = new Set(["containers", "builders", "bindings"]);
 const WEB_SLOT_SURFACES = new Set([
   "card-actions", "composer", "composer-essential", "context-menu", "conversation-banners", "conversation-header",
-  "conversation-row", "conversation-tools", "message-actions", "message-body", "message-display-mode", "message-stream",
+  "conversation-row", "conversation-tools", "link-routing", "message-actions", "message-body", "message-display-mode", "message-stream",
   "model-picker", "module-contributions", "navigation", "navigation-links", "page-toolbar", "root-overlays",
   "row-actions", "workspace-toolbar", "core/navigation.extension-conversation",
 ]);

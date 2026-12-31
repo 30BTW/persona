@@ -130,6 +130,72 @@ func TestUnicodeDotHostNormalization(t *testing.T) {
 	}
 }
 
+func TestHexOnlyDNSLabelsAreNotIPLiterals(t *testing.T) {
+	for _, host := range []string{"face.cafe", "dead.beef", "cafe.face"} {
+		if isIPLiteralish(host) {
+			t.Fatalf("%s is a valid hex-letter DNS name and must not be treated as an IP literal", host)
+		}
+	}
+	for _, host := range []string{"0x7f.0.0.1", "0177.0.0.1", "127.1", "2130706433"} {
+		if !isIPLiteralish(host) {
+			t.Fatalf("%s must be recognized as an IP attempt", host)
+		}
+	}
+	r := fakeResolver{ips: []net.IPAddr{ip("93.184.216.34")}}
+	d, err := Validate("http://face.cafe/", false, WithResolver(r))
+	if err != nil {
+		t.Fatalf("hex-only DNS label should resolve as a name, got %v", err)
+	}
+	if d.classification != ClassPublic {
+		t.Fatalf("want public classification for face.cafe, got %q", d.classification)
+	}
+}
+
+func TestRequireResolutionFailsClosed(t *testing.T) {
+	for _, resolver := range []fakeResolver{{err: errors.New("nxdomain")}, {}} {
+		_, err := Validate("https://example.com/", false, WithRequireResolution(), WithResolver(resolver))
+		if !errors.Is(err, ErrResolutionFailed) {
+			t.Fatalf("want ErrResolutionFailed, got %v", err)
+		}
+	}
+	// Without the option, a lookup failure still allows the browser to resolve as before.
+	d, err := Validate("https://example.com/", false, WithResolver(fakeResolver{err: errors.New("nxdomain")}))
+	if err != nil || d.classification != ClassPublic {
+		t.Fatalf("resolution failure should remain non-blocking, got %v %v", d, err)
+	}
+}
+
+func TestCheckResolutionRejectsRebindingAndRestrictedAnswers(t *testing.T) {
+	dec, err := Validate("https://example.com/", false,
+		WithRequireResolution(), WithResolver(fakeResolver{ips: []net.IPAddr{ip("93.184.216.34")}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dec.CheckResolution([]net.IPAddr{ip("93.184.216.34")}, false); err != nil {
+		t.Fatalf("same public set should pass, got %v", err)
+	}
+	if err := dec.CheckResolution([]net.IPAddr{ip("93.184.216.35")}, false); !errors.Is(err, ErrResolutionChanged) {
+		t.Fatalf("changed set should be ErrResolutionChanged, got %v", err)
+	}
+	if err := dec.CheckResolution([]net.IPAddr{ip("10.0.0.9")}, false); !errors.Is(err, ErrPrivateBlocked) {
+		t.Fatalf("private answer should be blocked, got %v", err)
+	}
+	if err := dec.CheckResolution([]net.IPAddr{ip("169.254.169.254")}, true); !errors.Is(err, ErrMetadataBlocked) {
+		t.Fatalf("metadata answer must stay blocked even with consent, got %v", err)
+	}
+}
+
+func TestCanonicalURLNormalizesUnicodeDots(t *testing.T) {
+	d, err := Validate("http://face。cafe/path?q=1#f", false,
+		WithResolver(fakeResolver{ips: []net.IPAddr{ip("93.184.216.34")}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.CanonicalURL(); got != "http://face.cafe/path?q=1#f" {
+		t.Fatalf("canonical URL = %q", got)
+	}
+}
+
 func TestPrivateNetworkRequiresConsent(t *testing.T) {
 	private := []string{
 		"http://127.0.0.1:3000/",

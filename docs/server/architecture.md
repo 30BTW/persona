@@ -1397,7 +1397,11 @@ in `server/internal/nodecmd/machine_probe.go`. The probe methods share one provi
   `server/internal/node/browser_bridge.go`) support cross-machine link routing. Discovery returns browser and
   profile metadata only; open validates the URL through `server/internal/netaddr/linkurl.go` and launches an argv
   array with no shell. Cloud metadata addresses are always refused; private/loopback addresses require the caller's
-  explicit consent.
+  explicit consent. Node-side open requires a successful DNS answer and repeats the lookup immediately before
+  launch, failing closed on resolution error, an empty answer, a changed IP set or a new metadata/private answer.
+  The native OS browser still performs its own TLS resolution; because TLS SNI and the HTTP Origin cannot be
+  rewritten to an IP literal, this path cannot bind the connection to the validated address. Full network-layer
+  connection binding is the responsibility of the in-app remote browser (PR2).
   The hub answers `node_outdated` for a node that does not announce the capability.
 
 ### Resident session execution

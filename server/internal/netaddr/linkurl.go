@@ -35,6 +35,10 @@ var (
 	ErrMetadataBlocked = errors.New("cloud metadata addresses cannot be opened")
 	// ErrPrivateBlocked is a private/loopback/link-local destination without explicit consent.
 	ErrPrivateBlocked = errors.New("private or local network addresses require explicit confirmation")
+	// ErrResolutionFailed means a required DNS lookup failed or returned no addresses.
+	ErrResolutionFailed = errors.New("DNS resolution failed or returned no addresses")
+	// ErrResolutionChanged means the pre-launch resolution differed from the validated answer (possible DNS rebinding).
+	ErrResolutionChanged = errors.New("DNS resolution changed before browser launch")
 )
 
 // decision is the validated URL and its classification. The URL is safe to hand to a browser; its String() may contain
@@ -45,6 +49,8 @@ type decision struct {
 	port            string
 	classification  string
 	resolvedPrivate bool
+	dnsName         bool
+	resolved        []netip.Addr
 }
 
 // Resolver resolves hostnames for the SSRF check. Production uses net.DefaultResolver; tests inject a fake.
@@ -56,13 +62,21 @@ type Resolver interface {
 type Option func(*options)
 
 type options struct {
-	resolver Resolver
-	timeout  time.Duration
+	resolver          Resolver
+	timeout           time.Duration
+	requireResolution bool
 }
 
 // WithResolver overrides DNS resolution (tests).
 func WithResolver(r Resolver) Option {
 	return func(o *options) { o.resolver = r }
+}
+
+// WithRequireResolution makes a DNS failure or empty answer fail closed instead of allowing the browser to resolve it
+// later. The native OS browser still performs its own resolution for TLS, so this closes split-horizon/rebinding
+// races around the launch decision rather than pinning the connection to an IP (which TLS SNI/Origin would reject).
+func WithRequireResolution() Option {
+	return func(o *options) { o.requireResolution = true }
 }
 
 // WithTimeout bounds hostname resolution.
@@ -146,38 +160,118 @@ func Validate(raw string, allowPrivate bool, opts ...Option) (*decision, error) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout)
 	defer cancel()
+	// RequireResolution makes a DNS failure or empty answer fail closed instead of allowing the browser to resolve it
+	// later. Native OS browser TLS still does its own resolution, so this closes split-horizon/rebinding races around
+	// the launch decision rather than pinning the connection to an IP (which SNI/Origin would reject).
+	dec.dnsName = true
 	addrs, err := cfg.resolver.LookupIPAddr(ctx, canonicalHost)
-	if err == nil && len(addrs) > 0 {
-		meta, priv := false, false
-		for _, a := range addrs {
-			parsed, ok := netip.AddrFromSlice(a.IP)
-			if !ok {
-				continue
-			}
-			parsed = parsed.Unmap()
-			switch {
-			case isMetadataAddr(parsed):
-				meta = true
-			case isPrivateishAddr(parsed):
-				priv = true
-			}
+	if err != nil || len(addrs) == 0 {
+		if cfg.requireResolution {
+			dec.classification = ClassPublic
+			return dec, ErrResolutionFailed
 		}
-		if meta {
-			dec.classification = ClassMetadata
-			return dec, ErrMetadataBlocked
+		dec.classification = ClassPublic
+		return dec, nil
+	}
+	dec.resolved = normalizeIPAddrs(addrs)
+	meta, priv := false, false
+	for _, parsed := range dec.resolved {
+		switch {
+		case isMetadataAddr(parsed):
+			meta = true
+		case isPrivateishAddr(parsed):
+			priv = true
 		}
-		if priv {
-			dec.classification = ClassPrivate
-			dec.resolvedPrivate = true
-			if !allowPrivate {
-				return dec, ErrPrivateBlocked
-			}
-			return dec, nil
+	}
+	if meta {
+		dec.classification = ClassMetadata
+		return dec, ErrMetadataBlocked
+	}
+	if priv {
+		dec.classification = ClassPrivate
+		dec.resolvedPrivate = true
+		if !allowPrivate {
+			return dec, ErrPrivateBlocked
 		}
+		return dec, nil
 	}
 
 	dec.classification = ClassPublic
 	return dec, nil
+}
+
+func normalizeIPAddrs(addrs []net.IPAddr) []netip.Addr {
+	out := make([]netip.Addr, 0, len(addrs))
+	for _, a := range addrs {
+		parsed, ok := netip.AddrFromSlice(a.IP)
+		if !ok {
+			continue
+		}
+		out = append(out, parsed.Unmap())
+	}
+	return out
+}
+
+// CanonicalURL returns the URL with a browser-compatible ASCII host (IDNA/dot mapping), keeping query and fragment.
+func (d *decision) CanonicalURL() string {
+	u := *d.url
+	host := d.host
+	if d.port != "" {
+		host = net.JoinHostPort(host, d.port)
+	}
+	u.Host = host
+	return u.String()
+}
+
+// Host returns the normalized host without port.
+func (d *decision) Host() string { return d.host }
+
+// DNSName reports whether the validated host was a DNS name rather than an IP literal.
+func (d *decision) DNSName() bool { return d.dnsName }
+
+// ResolvedIPs returns the normalized addresses observed during validation.
+func (d *decision) ResolvedIPs() []netip.Addr { return append([]netip.Addr(nil), d.resolved...) }
+
+// CheckResolution reclassifies a fresh pre-launch lookup and rejects it when the answer changed from the validated
+// set or now contains metadata/unauthorized private addresses. IP-literal hosts need no DNS check.
+func (d *decision) CheckResolution(second []net.IPAddr, allowPrivate bool) error {
+	if !d.dnsName {
+		return nil
+	}
+	fresh := normalizeIPAddrs(second)
+	if len(fresh) == 0 {
+		return ErrResolutionFailed
+	}
+	for _, addr := range fresh {
+		switch {
+		case isMetadataAddr(addr):
+			return ErrMetadataBlocked
+		case isPrivateishAddr(addr) && !allowPrivate:
+			return ErrPrivateBlocked
+		}
+	}
+	if !sameIPSet(d.resolved, fresh) {
+		return ErrResolutionChanged
+	}
+	return nil
+}
+
+func sameIPSet(a, b []netip.Addr) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	left := map[string]int{}
+	for _, addr := range a {
+		left[addr.String()]++
+	}
+	for _, addr := range b {
+		key := addr.String()
+		if left[key] == 0 {
+			return false
+		}
+		left[key]--
+	}
+	return true
 }
 
 // AuditHost returns the only host detail safe to put in an audit row: scheme, host and port. It deliberately drops
@@ -325,7 +419,7 @@ func isIPLiteralish(host string) bool {
 	parts := strings.Split(host, ".")
 	if len(parts) >= 2 && len(parts) <= 4 {
 		for _, p := range parts {
-			if p == "" || !isNumericish(p) {
+			if p == "" || !isIPLiteralPart(p) {
 				return false
 			}
 		}
@@ -334,25 +428,36 @@ func isIPLiteralish(host string) bool {
 	return false
 }
 
-func allDigits(s string) bool {
+// isIPLiteralPart recognizes one label of a dotted IP attempt. Bare hex words such as "face" or "cafe" are valid DNS
+// labels, so only decimal/octal digit runs and explicitly 0x-prefixed hex labels count as IP syntax.
+func isIPLiteralPart(p string) bool {
+	if allDigits(p) {
+		return true
+	}
+	if len(p) > 2 && (strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X")) {
+		return allHexDigits(p[2:])
+	}
+	return false
+}
+
+func allHexDigits(s string) bool {
 	if s == "" {
 		return false
 	}
 	for _, r := range s {
-		if r < '0' || r > '9' {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
 			return false
 		}
 	}
 	return true
 }
 
-// isNumericish accepts decimal/octal/hex labels as IP attempts (netip itself only accepts canonical decimal).
-func isNumericish(p string) bool {
-	if p == "" {
+func allDigits(s string) bool {
+	if s == "" {
 		return false
 	}
-	for _, r := range p {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') || r == 'x' || r == 'X') {
+	for _, r := range s {
+		if r < '0' || r > '9' {
 			return false
 		}
 	}

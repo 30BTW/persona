@@ -49,10 +49,36 @@ import type { ChatRecoveryScope, EchoInput } from "../../chat/transcript-catch-u
 import { useStoreRows } from "../../../lib/store-rows";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
 import { LINK_ROUTING_CHOOSE_MACHINE, projectLinkRouting } from "../../../views/link/link-routing-placements";
+import { closeLinkRoutingRequest } from "../../../lib/link-routing-picker-state";
 
-const LinkRoutingPickerHost = lazy(() =>
-  import("../../../views/link/LinkRoutingPickerOverlay").then((m) => ({ default: m.LinkRoutingPickerHost })),
-);
+const LinkRoutingOverlayHost = lazyOverlay<{
+  "data-ui-placement"?: string;
+  formFactor?: "compact" | "regular";
+  onClose: () => void;
+}>(() => import("../../../views/link/LinkRoutingPickerOverlay").then((m) => m.LinkRoutingPickerHost));
+
+// Same local component name as the slots.json binding; the thin wrapper gives the host guard a live local
+// composition node while the mount site below keeps the placement attribute and projection gate.
+function LinkRoutingPickerHost({
+  formFactor,
+}: {
+  "data-ui-placement"?: string;
+  formFactor: "compact" | "regular";
+}) {
+  const placements = usePublicUIPlacements();
+  const projection = useMemo(() => projectLinkRouting(placements, formFactor), [placements, formFactor]);
+  return (
+    projection.showChooseMachine && (
+      <Suspense fallback={null}>
+        <LinkRoutingOverlayHost
+          data-ui-placement={LINK_ROUTING_CHOOSE_MACHINE}
+          formFactor={formFactor}
+          onClose={closeLinkRoutingRequest}
+        />
+      </Suspense>
+    )
+  );
+}
 import { resolvedRegionsOf } from "../../../lib/ui-placements-resolve";
 import type { TimelineReadPolicy } from "../../../lib/timeline-policy";
 import { useCodexThread, waitsForFirstMessage } from "../../../lib/codex-waiting";

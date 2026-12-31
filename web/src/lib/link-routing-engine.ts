@@ -108,9 +108,15 @@ function looksLikeIPLiteral(host: string): boolean {
   if (/^\d+$/.test(host) || /^0x/i.test(host) || host.includes(":")) return true;
   const parts = host.split(".");
   if (parts.length >= 2 && parts.length <= 4) {
-    return parts.every((part) => /^[0-9a-fx]+$/i.test(part));
+    // Bare hex words such as "face" or "cafe" are DNS labels, not IP syntax; only decimal/octal runs and
+    // explicit 0x-prefixed hex labels count as a dotted IP attempt.
+    return parts.every(isIPLiteralPart);
   }
   return false;
+}
+
+function isIPLiteralPart(part: string): boolean {
+  return /^\d+$/.test(part) || /^0x[0-9a-f]+$/i.test(part);
 }
 
 function isPrivateIPv4(octets: number[]): boolean {

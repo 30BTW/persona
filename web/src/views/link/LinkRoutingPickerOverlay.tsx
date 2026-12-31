@@ -1,7 +1,7 @@
 // Governed global overlay for cross-machine link routing. Business hosts (ChatView and TerminalPanel) mount one
 // host; click paths publish a request through link-routing-picker-state. All optional controls are credited through
 // the hidden-by-default placement projection in link-routing-placements.ts.
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { Dialog, toast } from "../../ui/atoms";
 import { t } from "../../i18n";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
@@ -72,7 +72,7 @@ function targetRowsForMachine(machine: Machine, browsers: BrowserInfo[]): Target
 }
 
 export function LinkRoutingPickerHost(
-  _props: { "data-ui-placement"?: string; formFactor?: UIPlacementFormFactor } = {},
+  _props: { "data-ui-placement"?: string; formFactor?: UIPlacementFormFactor; onClose?: () => void } = {},
 ): ReactElement | null {
   const formFactor = _props.formFactor ?? "regular";
   const request = useSyncExternalStore(subscribeLinkRoutingRequest, getLinkRoutingRequest, getLinkRoutingRequest);
@@ -101,10 +101,16 @@ export function LinkRoutingPickerHost(
   const [remember, setRemember] = useState(false);
   const [privateConfirmed, setPrivateConfirmed] = useState(false);
   const [scopeLabel, setScopeLabel] = useState("");
+  // Synchronous fence for double-click / repeated activations: the ref closes the gap before React re-renders,
+  // while `opening` disables the button for the duration of the request.
+  const openingRef = useRef(false);
+  const [opening, setOpening] = useState(false);
 
   // Depend on the request identity only: a machines refresh must not reset the chosen machine/browser/profile.
   useEffect(() => {
     if (!request) return;
+    openingRef.current = false;
+    setOpening(false);
     setRemember(false);
     setPrivateConfirmed(false);
     setSelected("");
@@ -141,42 +147,49 @@ export function LinkRoutingPickerHost(
   const canOpen = Boolean(machineId) && selectedMachineOnline && !blocked && onlineMachines.length > 0;
 
   const open = async () => {
-    if (!canOpen) return;
-    const target = {
-      machineId,
-      browserId: browserId || undefined,
-      profileId: profileId || undefined,
-    };
-    // The Open gesture is the explicit one-shot confirmation; private/link-local targets and a DNS name the hub
-    // resolves to a private address carry the allowance after the owner confirms the warning in this dialog.
-    const allowPrivate = classification === "private" || privateConfirmed;
-    const result = await openRemoteLinkDetailed({
-      machineId: target.machineId,
-      url: request.url,
-      browserId: target.browserId,
-      profileId: target.profileId,
-      ...(allowPrivate ? { allowPrivateNetwork: true } : {}),
-    });
-    if (!result.ok) {
-      // A public-looking DNS name can resolve privately server-side. Keep the dialog open and surface the same
-      // one-shot confirmation; the next explicit click carries the allowance.
-      if (result.code === "link_private_network_blocked") setPrivateConfirmed(true);
-      return;
-    }
-    if (remember && !loopback) {
-      const scope = scopeFields(request.url, request.context);
-      if (scope) {
-        const saved = await rememberLinkRoutingRule({
-          ...scope.fields,
-          targetMachineId: target.machineId,
-          ...(target.browserId ? { browserId: target.browserId } : {}),
-          ...(target.profileId ? { profileId: target.profileId } : {}),
-          ...(allowPrivate ? { allowPrivateNetwork: true } : {}),
-        });
-        if (saved.saved) toast(t("link-routing.remembered"), "ok");
+    if (!canOpen || openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
+    try {
+      const target = {
+        machineId,
+        browserId: browserId || undefined,
+        profileId: profileId || undefined,
+      };
+      // The Open gesture is the explicit one-shot confirmation; private/link-local targets and a DNS name the hub
+      // resolves to a private address carry the allowance after the owner confirms the warning in this dialog.
+      const allowPrivate = classification === "private" || privateConfirmed;
+      const result = await openRemoteLinkDetailed({
+        machineId: target.machineId,
+        url: request.url,
+        browserId: target.browserId,
+        profileId: target.profileId,
+        ...(allowPrivate ? { allowPrivateNetwork: true } : {}),
+      });
+      if (!result.ok) {
+        // A public-looking DNS name can resolve privately server-side. Keep the dialog open and surface the same
+        // one-shot confirmation; the next explicit click carries the allowance.
+        if (result.code === "link_private_network_blocked") setPrivateConfirmed(true);
+        return;
       }
+      if (remember && !loopback) {
+        const scope = scopeFields(request.url, request.context);
+        if (scope) {
+          const saved = await rememberLinkRoutingRule({
+            ...scope.fields,
+            targetMachineId: target.machineId,
+            ...(target.browserId ? { browserId: target.browserId } : {}),
+            ...(target.profileId ? { profileId: target.profileId } : {}),
+            ...(allowPrivate ? { allowPrivateNetwork: true } : {}),
+          });
+          if (saved.saved) toast(t("link-routing.remembered"), "ok");
+        }
+      }
+      closeLinkRoutingRequest();
+    } finally {
+      openingRef.current = false;
+      setOpening(false);
     }
-    closeLinkRoutingRequest();
   };
 
   const targetSelect = projection.showChooseMachine && (
@@ -258,7 +271,8 @@ export function LinkRoutingPickerHost(
               type="button"
               data-ui-placement={LINK_ROUTING_CHOOSE_MACHINE}
               onClick={() => void open()}
-              disabled={!canOpen}
+              disabled={!canOpen || opening}
+              aria-busy={opening}
               className="rounded-md bg-accent px-4 py-2 text-sm text-white disabled:opacity-50"
             >
               {t("link-routing.open_elsewhere")}

@@ -178,7 +178,7 @@ export function NoticeRow({ item, mid, sid }: { item: Item; mid: string; sid: st
         ) : task.kind === "agent" ? (
           detailText && (
             <FoldedReport id={`notice:${item.id}`} text={detailText} className="text-[12px] leading-relaxed">
-              <MarkdownOnDemand text={detailText} small mid={mid} cwd={getSession(mid, sid)?.cwd} />
+              <MarkdownOnDemand text={detailText} small mid={mid} sid={sid} cwd={getSession(mid, sid)?.cwd} />
             </FoldedReport>
           )
         ) : (

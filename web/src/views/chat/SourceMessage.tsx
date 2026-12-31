@@ -273,7 +273,7 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
               <SupervisionInput embedded items={msg.rawInput ?? []} mid={mid} sid={sid}
                 prompt={msg.rawInput?.some((item) => item.full_size) ? undefined : supervisionPrompt} />
             ) : (
-              <MarkdownOnDemand text={keepLineBreaks(supervisionWords(rawSupervision || msg.injected?.line || ""))} mid={mid} small />
+              <MarkdownOnDemand text={keepLineBreaks(supervisionWords(rawSupervision || msg.injected?.line || ""))} mid={mid} sid={sid} small />
             )}
           </Suspense>
         ) : hasSummary ? (
@@ -281,7 +281,7 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
             <SystemEventSummaryText text={text} mid={mid} />
           </Suspense>
         ) : (
-          <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
+          <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} sid={sid} small />
         )}
       </div>}
       {!promoted && toggle}

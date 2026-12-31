@@ -3,6 +3,7 @@ package linkbrowser
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,17 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// TestMain keeps Open's required-resolution lookups offline and stable; individual tests replace lookupHostIP.
+func TestMain(m *testing.M) {
+	old := lookupHostIP
+	lookupHostIP = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	code := m.Run()
+	lookupHostIP = old
+	os.Exit(code)
+}
 
 func withFakeHome(t *testing.T) string {
 	t.Helper()
@@ -391,5 +403,112 @@ func TestFirefoxProfileSlugCollisionDedup(t *testing.T) {
 	}
 	if got[1].ID != "firefox-default:work-2" {
 		t.Fatalf("unexpected dedup id %q", got[1].ID)
+	}
+}
+
+func TestOpenFailsClosedOnDNSFailureAndRebinding(t *testing.T) {
+	old := lookupHostIP
+	t.Cleanup(func() { lookupHostIP = old })
+	lookupHostIP = func(context.Context, string) ([]net.IPAddr, error) {
+		return nil, errors.New("dns unavailable")
+	}
+	err := Open(context.Background(), request{URL: "https://example.com/", RequestID: "req_dnsfail_0001"})
+	if codeOf(err) != nodeproto.CodeLinkURLInvalid {
+		t.Fatalf("want URL invalid for failed resolution, got %v", err)
+	}
+
+	calls := 0
+	lookupHostIP = func(context.Context, string) ([]net.IPAddr, error) {
+		calls++
+		if calls == 1 {
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		}
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.35")}}, nil
+	}
+	launched := false
+	oldLaunch := launchBrowser
+	launchBrowser = func(context.Context, string, []string) error { launched = true; return nil }
+	t.Cleanup(func() { launchBrowser = oldLaunch })
+
+	err = Open(context.Background(), request{URL: "https://example.com/", RequestID: "req_rebind_0001"})
+	if codeOf(err) != nodeproto.CodeLinkURLInvalid {
+		t.Fatalf("want URL invalid for changed resolution, got %v", err)
+	}
+	if launched {
+		t.Fatal("launcher must not run when the resolution changed")
+	}
+}
+
+func TestOpenPassesCanonicalURLToLaunch(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux path discovery fixture")
+	}
+	withFakeHome(t)
+	home := withFakeHome(t)
+	makeExecutable(t, filepath.Join(home, "bin", "google-chrome"))
+	ud := filepath.Join(home, ".config", "google-chrome")
+	if err := os.MkdirAll(filepath.Join(ud, "Default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	oldLookup := lookupHostIP
+	var lookedUp []string
+	lookupHostIP = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		lookedUp = append(lookedUp, host)
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { lookupHostIP = oldLookup })
+
+	var gotArgs []string
+	old := launchBrowser
+	launchBrowser = func(_ context.Context, _ string, args []string) error {
+		gotArgs = args
+		return nil
+	}
+	t.Cleanup(func() { launchBrowser = old })
+
+	cases := []struct {
+		name      string
+		raw       string
+		want      string
+		requestID string
+	}{
+		{
+			name:      "unicode dot host",
+			raw:       "http://face。cafe/path?q=1#f",
+			want:      "http://face.cafe/path?q=1#f",
+			requestID: "req_canon_0001",
+		},
+		{
+			name:      "uppercase host keeps path query and fragment",
+			raw:       "http://FACE.CAFE/Path/To?q=1&x=2#Frag",
+			want:      "http://face.cafe/Path/To?q=1&x=2#Frag",
+			requestID: "req_canon_0002",
+		},
+	}
+	for _, tc := range cases {
+		gotArgs = nil
+		lookedUp = nil
+		err := Open(context.Background(), request{
+			URL:       tc.raw,
+			RequestID: tc.requestID,
+			BrowserID: "chromium-google-chrome",
+			ProfileID: "chromium-google-chrome:default",
+		})
+		if err != nil {
+			t.Fatalf("%s: open: %v", tc.name, err)
+		}
+		// launchBrowser receives the argv built by buildLaunch, so its last element is the URL handed to the browser.
+		if len(gotArgs) == 0 || gotArgs[len(gotArgs)-1] != tc.want {
+			t.Fatalf("%s: launch argv %v must end with canonical URL %q", tc.name, gotArgs, tc.want)
+		}
+		if len(lookedUp) != 2 {
+			t.Fatalf("%s: want validation and pre-launch lookups, got %v", tc.name, lookedUp)
+		}
+		for _, host := range lookedUp {
+			if host != "face.cafe" {
+				t.Fatalf("%s: lookup host = %q, want lower-cased canonical face.cafe", tc.name, host)
+			}
+		}
 	}
 }

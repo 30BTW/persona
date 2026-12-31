@@ -239,6 +239,9 @@ describe("classifyLinkURL", () => {
       expect(classifyLinkURL(url), url).toBe("metadata");
     }
     expect(classifyLinkURL("http://10。0。0。5/")).toBe("private");
+    expect(classifyLinkURL("http://face.cafe/")).toBe("public");
+    expect(classifyLinkURL("http://dead.beef/")).toBe("public");
+    expect(classifyLinkURL("http://0x7f.0.0.1/")).toBe("invalid");
     // Trailing fullwidth dot is trimmed like ASCII: metadata still classifies metadata, while a trailing-dot IP
     // literal stays non-canonical and invalid.
     expect(classifyLinkURL("http://metadata.google.internal。/")).toBe("metadata");

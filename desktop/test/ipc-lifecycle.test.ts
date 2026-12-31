@@ -105,6 +105,7 @@ function createFakeWindow(url: string): FakeWindow {
 interface StubState {
   notifications: FakeNotification[];
   children: FakeChild[];
+  openExternalCalls: string[];
   launch: () => ChildProcessWithoutNullStreams;
   app: EventEmitter & {
     getAppPath(): string;
@@ -157,6 +158,7 @@ function createFakeIPC(): StubState["ipcMain"] {
 async function loadIPCWithStubs(t: test.TestContext) {
   const notifications: FakeNotification[] = [];
   const children: FakeChild[] = [];
+  const openExternalCalls: string[] = [];
 
   const badgeCounts: number[] = [];
   const app = Object.assign(new EventEmitter(), {
@@ -173,6 +175,7 @@ async function loadIPCWithStubs(t: test.TestContext) {
   const state: StubState = {
     notifications,
     children,
+    openExternalCalls,
     launch: () => {
       const child = new FakeChild();
       children.push(child);
@@ -214,7 +217,8 @@ async function loadIPCWithStubs(t: test.TestContext) {
 export const app = s.app;
 export const ipcMain = s.ipcMain;
 export const Notification = s.Notification;
-export const nativeImage = { createFromDataURL: () => ({}) };`,
+export const nativeImage = { createFromDataURL: () => ({}) };
+export const shell = { openExternal: (url) => { s.openExternalCalls.push(url); } };`,
         };
       }
       if (url === dictationProxyUrl) {

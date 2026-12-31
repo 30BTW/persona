@@ -2905,6 +2905,7 @@ export function TypeSelect({ types, value, onChange }) {
                     elif path in (
                         "web/src/lib/extension-conversation-placement.ts",
                         "web/src/lib/labs-extension-conversation.ts",
+                        "web/src/views/link/link-routing-placements.ts",
                     ):
                         # Placement/Labs configuration sources export typed hooks/sources used by host views
                         # without rendering JSX directly.
