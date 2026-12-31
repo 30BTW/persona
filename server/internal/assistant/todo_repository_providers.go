@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -535,15 +536,12 @@ func (s *Service) importReportedLinksWithRoles(ctx context.Context, id string, r
 			links = append(links, *in)
 		}
 	}
-	saveLater := save
-	if onDeferred != nil {
-		saveLater = func(ctx context.Context, links []repository.LinkInput) ([]acceptedReportLink, error) {
-			accepted, err := save(ctx, links)
-			if err == nil && len(accepted) != 0 {
-				onDeferred(ctx, accepted)
-			}
-			return accepted, err
+	saveLater := func(ctx context.Context, links []repository.LinkInput) ([]acceptedReportLink, error) {
+		accepted, err := save(context.WithValue(ctx, deferredReportSaveKey{}, struct{}{}), links)
+		if err == nil && len(accepted) != 0 && onDeferred != nil {
+			onDeferred(ctx, accepted)
 		}
+		return accepted, err
 	}
 	s.askReportedLater(ctx, id, later, only, saveLater, roles)
 	return save(ctx, links)
@@ -585,14 +583,17 @@ func keptLink(in repository.LinkInput, only string) *repository.LinkInput {
 // to-do is asked about by one resolution at a time, and once its provider answered (it is saved, or the provider has
 // no link of the kind kept, needs a sign-in or refused), not again for reportedLinkRetry: only a reply that names it
 // after that asks again. A call that got no answer leaves it to the next reply that names it (providerAnswered).
+type deferredReportSaveKey struct{}
+
 type reportedLinkBook struct {
 	mu     sync.Mutex
 	until  map[string]time.Time // to-do id and address → when it may be asked about again
 	asking map[string]bool      // to-do id and address → a resolution is asking about it now
 	// Only provider metadata is cached; every report must still establish its own ownership.
-	resolved map[string]repository.LinkInput
-	pending  map[string]reportedLinkSave // the latest report awaiting an in-flight resolution
-	runs     sync.WaitGroup              // resolutions running (tests wait for them)
+	resolved  map[string]repository.LinkInput
+	pending   map[string]reportedLinkSave // the latest report awaiting an in-flight resolution
+	runs      sync.WaitGroup              // resolutions running (tests wait for them)
+	artifacts taskapp.ArtifactImportTracker
 }
 
 // reportedLinkRetry is how long a reported address its provider answered is not asked about again.
