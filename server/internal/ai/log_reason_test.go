@@ -10,7 +10,8 @@ import (
 
 // A failed HTTP answer is logged as its status and the gateway's error code, never its body or message: an upstream's
 // error body can echo the request, and model_usage lines are shared by purposes whose logs promise never to show the
-// provider's words (#18514). A code that is not a short identifier is left out, so free text cannot ride in on it.
+// provider's words (#18514). A stream that reported an error after the 200 carries the upstream message the same way
+// (#51035). A code that is not a short identifier is left out, so free text cannot ride in on it.
 func TestLogReasonKeepsTheResponseBodyOut(t *testing.T) {
 	answer := func(status int, body string) error {
 		return newHTTPError(&http.Response{StatusCode: status, Header: http.Header{}}, []byte(body))
@@ -30,6 +31,18 @@ func TestLogReasonKeepsTheResponseBodyOut(t *testing.T) {
 		{"numeric code", answer(503, `{"error":{"code":503,"message":"private-instruction"}}`), "ai: HTTP 503 503"},
 		{"wrapped", fmt.Errorf("naming: %w", answer(502, "private-provider-token")), "ai: HTTP 502"},
 		{"redacted", &redactedError{error: answer(502, "private-provider-token"), text: "ai: HTTP 502: private-provider-token"}, "ai: HTTP 502"},
+		{"stream failure type", &streamFailure{status: 529, kind: "overloaded_error", msg: "private-instruction"}, "ai: HTTP 529 overloaded_error"},
+		{"stream failure code", &streamFailure{status: 500, kind: "api_error", code: "weekly_budget_exhausted", msg: "private-instruction"}, "ai: HTTP 500 weekly_budget_exhausted"},
+		{"stream failure without a status", &streamFailure{kind: "api_error", code: "future_code", msg: "private-instruction"}, "ai: stream failure future_code"},
+		{"stream failure free-text code falls back to the type", &streamFailure{status: 400, kind: "invalid_request_error", code: "private-instruction echoed back", msg: "private-instruction"}, "ai: HTTP 400 invalid_request_error"},
+		{"wrapped stream failure", fmt.Errorf("model: %w", &streamFailure{status: 502, kind: "api_error", msg: "private-instruction"}), "ai: HTTP 502 api_error"},
+		{"chat stream error", streamFailureError("stream error", "future_code", "private-instruction"), "ai: stream failure future_code"},
+		{"responses stream error without a code", streamFailureError("response.failed", "", "private-instruction"), "ai: stream failure response.failed"},
+		{"wrapped chat stream error without a code", fmt.Errorf("model: %w", streamFailureError("stream error", "", "private-instruction")), "ai: stream failure"},
+		{"limit stream error", streamFailureError("stream error", "rate_limit_exceeded", "private-instruction"), "ai: stream failure rate_limit_exceeded"},
+		{"messages limit stream error", &streamLimit{reason: ReasonBusy, event: "error", code: "overloaded_error", msg: "private-instruction"}, "ai: stream failure overloaded_error"},
+		{"responses limit stream error", &streamLimit{reason: ReasonQuota, event: "response.failed", code: "quota_exhausted", msg: "private-instruction"}, "ai: stream failure quota_exhausted"},
+		{"wrapped limit stream error without a code", fmt.Errorf("model: %w", &streamLimit{reason: ReasonBusy, event: "error", msg: "private-instruction"}), "ai: stream failure error"},
 		{"refusal keeps its words", &RefusalError{}, ErrRefused.Error()},
 		{"other error keeps its words", errors.New("ai: read response: unexpected EOF"), "ai: read response: unexpected EOF"},
 		{"no error", nil, ""},
@@ -39,5 +52,17 @@ func TestLogReasonKeepsTheResponseBodyOut(t *testing.T) {
 				t.Fatalf("LogReason = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A stream error keeps its text for callers that show it, while LogReason names only its code or event: the upstream
+// message can echo the request like an HTTP body (#51035).
+func TestStreamFailureErrorKeepsItsText(t *testing.T) {
+	err := streamFailureError("stream error", "future_code", "private-instruction")
+	if got := err.Error(); got != "ai: stream error: private-instruction" {
+		t.Fatalf("Error() = %q", got)
+	}
+	if got := LogReason(err); strings.Contains(got, "private-instruction") {
+		t.Fatalf("LogReason leaked the message: %q", got)
 	}
 }

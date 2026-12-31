@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -20,7 +21,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const advisorEnv = "PERSONA_RULE_ADVISOR"
+const (
+	advisorEnv = "PERSONA_RULE_ADVISOR"
+	// auditAnswerTokens is the output budget of one audit answer. Thinking is off for the request, so the budget goes
+	// to the verdict and its findings rather than to reasoning that would cut the JSON off (#51035).
+	auditAnswerTokens = 2048
+)
 
 type auditConfig struct {
 	Enabled         bool   `json:"enabled,omitempty"`
@@ -37,7 +43,7 @@ type auditRouter interface {
 }
 
 type evaluator interface {
-	JSON(context.Context, string, string, any) error
+	JSONMaxNoThinking(context.Context, string, string, int, any) error
 }
 
 type advisor struct {
@@ -99,8 +105,9 @@ func (c *Component) auditLoop(ctx context.Context) {
 			next, err := c.auditTick(run, now)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				// Provider errors may contain excerpts. Never log the payload.
-				c.host.Logf("rulebooks: audit unavailable, retrying at the next interval")
+				// Provider errors may contain excerpts, in an HTTP body or a stream error message alike. ai.LogReason
+				// keeps the payload out of the log.
+				c.host.Logf("rulebooks: audit unavailable, retrying at the next interval: %s", ai.LogReason(err))
 			}
 			timer.Reset(max(time.Minute, time.Until(next)))
 		}
@@ -283,8 +290,11 @@ func (c *Component) auditReply(ctx context.Context, st auditStore, t auditTarget
 	a := c.advisor
 	var page transcriptPage
 	params := map[string]any{"session_id": t.Session, "limit": 32, "lazy_images": true}
-	if err := c.host.NodeCall(ctx, t.Machine, assistantwire.DeviceSessionItems, params, &page); err != nil || page.Partial {
-		return err
+	if err := c.host.NodeCall(ctx, t.Machine, assistantwire.DeviceSessionItems, params, &page); err != nil {
+		return fmt.Errorf("transcript read: %w", err)
+	}
+	if page.Partial {
+		return nil
 	}
 	reply, request := recentReply(page.Items, now)
 	if reply.ID == "" {
@@ -295,8 +305,11 @@ func (c *Component) auditReply(ctx context.Context, st auditStore, t auditTarget
 		return nil
 	}
 	rules, err := c.auditRules(ctx, t, now, reply.TS, nil)
-	if err != nil || len(rules) == 0 {
-		return err
+	if err != nil {
+		return fmt.Errorf("rules: %w", err)
+	}
+	if len(rules) == 0 {
+		return nil
 	}
 	input, err := json.Marshal(auditInput{Rules: rules, Request: request, Reply: reply.Text})
 	if err != nil {
@@ -306,8 +319,8 @@ func (c *Component) auditReply(ctx context.Context, st auditStore, t auditTarget
 		Verdict  string    `json:"verdict,omitempty"`
 		Findings []finding `json:"findings,omitempty"`
 	}
-	if err := a.model.JSON(ctx, prompts.RenderRuleAudit(), string(input), &answer); err != nil {
-		return err
+	if err := a.model.JSONMaxNoThinking(ctx, prompts.RenderRuleAudit(), string(input), auditAnswerTokens, &answer); err != nil {
+		return fmt.Errorf("model: %w", err)
 	}
 	s := sample{Target: t, Message: message, At: now.Unix(), Verdict: answer.Verdict}
 	seen := map[assistantwire.LedgerEntryID]bool{}
