@@ -1010,7 +1010,8 @@ Inspired by dot and ChatGPT App (user-provided screenshots). Code in `Persona/Vi
   using the same state as the button. UIKit pan (`DrawerPan`) decides after roughly ten points, from **actual displacement since touch-down**; within 45° of horizontal belongs to the sidebar
   (`AssistantDrawer.takes`; thumb diagonals typically 30°–40°, vertical scrolling steeper); when closed only rightward motion counts. Previous pan translation / velocity logic
   read translation 0 at that moment and velocity estimated from the last two samples, misreading a 30° swipe as nearly vertical and yielding to the list: "swipes do nothing".
-  Horizontally scrollable content under the finger that is not at its left edge (wide code blocks, tables) gets priority; at its left edge, right-drag opens the sidebar. Every page scroll-view pan waits for the sidebar's decision
+  Horizontally scrollable content under the finger that is not at its left edge (wide code blocks, tables) gets priority; at its left edge, right-drag opens the sidebar.
+  In the open sidebar too, a strip with room that way (the Agents filters in the Sidebar layout) scrolls first, and at its end a left-drag closes the sidebar; on the page card beside it every drag is the sidebar's (`DrawerPan.Coordinator.openRefusal`, #50349). Every page scroll-view pan waits for the sidebar's decision
   (`shouldBeRequiredToFailBy`; it decides within the same few points where scrolling normally begins, so scrolling is not delayed); otherwise a 40° swipe's vertical component crosses the list threshold first,
   which steals it before the sidebar is asked (at the chat bottom it looks like no response); code blocks at their left edge also steal it for bounce. Pushed pages (profile, Knowledge, scheduled tasks) use system back gestures instead.
 - **Release** matches system back: above 300pt/s follow velocity direction, otherwise open past halfway (including 0.2-second momentum projection, `settlesOpen`); snap with a non-bouncing spring
@@ -1021,7 +1022,7 @@ Inspired by dot and ChatGPT App (user-provided screenshots). Code in `Persona/Vi
   final closing frame. Sidebar reaches the bottom screen edge where the faded tab bar was, with home-indicator clearance. Per-frame main-thread timings before / after are in `docs/operations/testing.md` ("Sidebar dragging").
 - Tests: `AssistantTopBarTests` (avatar menu / copying, left/right buttons, button and gesture opening, selecting a chat closes and switches, fixed top bar during long-chat scrolling, connection status; unit tests guard horizontally fixed, same-size, opaque sidebar across screen widths and drag progress, with closing / reopening following the same path).
   `DrawerSwipeTests` (mock `MOCK_DRAWER=1`): ±30° / ±40° swipes from screen center, over bubbles and after list flicking all open; left/right drags over code scroll it,
-  then right-drag after returning to the left edge opens the sidebar.
+  then right-drag after returning to the left edge opens the sidebar, and a left-drag on the page card over that code closes it; the open sidebar's filters scroll both ways and close it from their end.
   `-openAssistantSidebar YES` starts with sidebar open (screenshots); a fraction such as `0.5` holds halfway through dragging to inspect card corners and shadows.
 
 ## iPhone Duo (2026-10-30)

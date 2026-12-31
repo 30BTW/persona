@@ -549,8 +549,8 @@ private struct DrawerPageMotion: ViewModifier {
 #if os(iOS)
 /// The drag that opens and closes the sidebar. A UIKit pan so it can decide when the finger has moved a little: it takes
 /// the touch when that move is within 45° of horizontal (steeper drags stay the list's), only to the right while closed,
-/// and never on something that scrolls sideways itself (a wide code block or table that is not at its left edge) —
-/// those scroll first. The direction comes from where the touch went down (`Recognizer.start`): the pan's own
+/// and never on something that scrolls sideways itself (a wide code block or table that is not at its left edge, the open
+/// sidebar's Agents filters) — those scroll first. The direction comes from where the touch went down (`Recognizer.start`): the pan's own
 /// translation is still zero when it asks, and its velocity then is a guess from the last two samples (a 30° drag
 /// read as almost straight down, so a slanted swipe did nothing).
 struct DrawerPan: UIGestureRecognizerRepresentable {
@@ -605,12 +605,8 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
             #endif
             if drawer.isOpen {
                 mode = .drawer
-                // A full-screen history row owns both revealing and closing its native swipe action.
-                // Other drawers only yield the leftward reveal, as before.
-                if (dx < 0 || drawer.history), abs(dx) > abs(dy), Self.onSwipeRow(at: start, in: view) {
-                    return refused("a row's swipe")
-                }
-                return AssistantDrawer.takes(dx: dx, dy: dy, isOpen: true) ? true : refused("direction")
+                if let why = openRefusal(from: start, dx: dx, dy: dy, in: view) { return refused(why) }
+                return true
             }
             // Within 45° of horizontal: steeper is the page's own scrolling.
             guard abs(dx) > abs(dy) else { return refused("direction") }
@@ -644,6 +640,21 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
             guard dx > 0, pager.map({ $0.page == 0 }) ?? true else { return refused("direction") }
             mode = .drawer
             return Self.sidewaysScroller(at: start, in: view, towardsRight: false) ? refused("sideways scroller") : true
+        }
+
+        /// Why the open drawer leaves a drag of `dx`, `dy` from `start` alone; nil where the drag is the drawer's.
+        func openRefusal(from start: CGPoint, dx: CGFloat, dy: CGFloat, in view: UIView) -> String? {
+            guard AssistantDrawer.takes(dx: dx, dy: dy, isOpen: true) else { return "direction" }
+            // A full-screen history row owns both revealing and closing its native swipe action.
+            // Other drawers only yield the leftward reveal, as before.
+            if dx < 0 || drawer.history, Self.onSwipeRow(at: start, in: view) { return "a row's swipe" }
+            // What scrolls sideways in the sidebar (the Agents filters) goes first while it has room that way (#50349).
+            // Only in the sidebar: the page beside it is a card to tap or drag back, whatever it shows.
+            if let sidebar = drawer.sidebarView, view.hitTest(start, with: nil)?.isDescendant(of: sidebar) == true,
+               Self.sidewaysScroller(at: start, in: view, towardsRight: dx < 0) {
+                return "sideways scroller"
+            }
+            return nil
         }
 
         /// Whether a drag `dx` points toward an existing neighbor on the page strip.

@@ -1716,6 +1716,7 @@ Use an invalidation revision as the task key and handle the flag after completio
   defaultMinListRowHeight 0. **A standalone `Divider()` row draws vertically**; wrap in `VStack`.
 - Left-drag closes an open drawer, but row swipes must win. `DrawerPan` makes `UICollectionView` pan wait through `shouldBeRequiredToFailBy`,
   then `gestureRecognizerShouldBegin` yields if the touched cell has `SwipeRowMark` (empty UIView marker).
+  Every scroll view's pan waits on that answer, so each branch of it must ask `sidewaysScroller`: the open drawer's did not, and the Agents filters in it never scrolled (#50349).
 - A group of icon / text / count `HStack` children with only outer `.accessibilityLabel` gives every child that label, repeating it
   (idle row read "Expand N idle agents" three times on iOS / Mac, #405, 2026-11-02). First combine with `.accessibilityElement(children: .ignore)`,
   then label; wrapping in `Button` remains tappable.

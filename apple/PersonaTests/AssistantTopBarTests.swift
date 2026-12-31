@@ -575,6 +575,49 @@ struct AssistantTopBarTests {
         #expect(!DrawerPan.Coordinator.sidewaysScroller(at: CGPoint(x: 200, y: 500), in: root, towardsRight: true))
     }
 
+    /// The open sidebar's own strip (the Agents filters) scrolls while it has room the way the finger pulls it (#50349).
+    /// At an end, where it fits, and on the page card beside the sidebar the drag stays the drawer's.
+    @Test @MainActor func theOpenDrawerLetsItsFiltersScrollFirst() {
+        let root = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let sidebar = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 800))
+        let filters = UIScrollView(frame: CGRect(x: 20, y: 100, width: 240, height: 44))
+        filters.contentSize = CGSize(width: 400, height: 44)
+        filters.addSubview(UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 44)))
+        let row = UICollectionViewCell(frame: CGRect(x: 0, y: 200, width: 320, height: 60))
+        row.contentView.addSubview(SwipeRowMark.Marker())
+        let wide = UIScrollView(frame: CGRect(x: 320, y: 0, width: 400, height: 800)) // the page's, with no layer over it
+        wide.contentSize = CGSize(width: 1200, height: 800)
+        for v in [filters, row] { sidebar.addSubview(v) }
+        for v in [sidebar, wide] { root.addSubview(v) }
+        let drawer = AssistantDrawer()
+        drawer.sidebarView = sidebar
+        drawer.progress = 1
+        let pan = DrawerPan.Coordinator(drawer: drawer)
+        func refusal(_ x: CGFloat, _ y: CGFloat, dx: CGFloat, dy: CGFloat = 4) -> String? {
+            pan.openRefusal(from: CGPoint(x: x, y: y), dx: dx, dy: dy, in: root)
+        }
+
+        // At its start: on to the left, nothing to the right.
+        #expect(refusal(100, 120, dx: -20) == "sideways scroller")
+        #expect(refusal(100, 120, dx: 20) == nil)
+        filters.contentOffset.x = 80
+        #expect(refusal(100, 120, dx: -20) == "sideways scroller")
+        #expect(refusal(100, 120, dx: 20) == "sideways scroller")
+        filters.contentOffset.x = 160 // its end: a drag to the left closes the sidebar
+        #expect(refusal(100, 120, dx: -20) == nil)
+        #expect(refusal(100, 120, dx: 20) == "sideways scroller")
+        filters.contentOffset.x = 0
+        filters.contentSize.width = 240 // every filter fits
+        #expect(refusal(100, 120, dx: -20) == nil)
+
+        #expect(DrawerPan.Coordinator.sidewaysScroller(at: CGPoint(x: 360, y: 120), in: root, towardsRight: true))
+        #expect(refusal(360, 120, dx: -20) == nil, "the page's own scroller kept the drag that closes the sidebar")
+        #expect(refusal(100, 230, dx: -20) == "a row's swipe")
+        #expect(refusal(100, 230, dx: 20) == nil)
+        #expect(refusal(100, 500, dx: -20) == nil)
+        #expect(refusal(100, 120, dx: -20, dy: 30) == "direction")
+    }
+
     /// On an iPad the chat's scroll views run on under the sidebar, inset by it on their left: a table wider than what
     /// shows of it scrolls, though not wider than its bounds (#5737).
     @Test @MainActor func aSidewaysScrollerInsetUnderTheSidebar() {

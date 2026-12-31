@@ -2,7 +2,7 @@ import XCTest
 
 /// The Persona tab's sidebar drag (docs/apple/ios.md「Persona top bar and sidebar」): it opens from wherever a finger starts a drag to the
 /// right — the middle of the chat at a slant, on a message bubble, right after the list stopped scrolling — while a
-/// code block wider than the phone still scrolls sideways under the finger.
+/// code block wider than the phone, and the open sidebar's Agents filters, still scroll sideways under the finger.
 /// Against scripts/mock/mock_hub.py started with MOCK_DRAWER=1 (PERSONA_MOCK_HUB): the main conversation ends with a wide
 /// code block; ASK4 is a long conversation.
 final class DrawerSwipeTests: XCTestCase {
@@ -18,12 +18,12 @@ final class DrawerSwipeTests: XCTestCase {
         self.hub = hub
     }
 
-    @MainActor private func launch(_ open: String) -> XCUIApplication {
+    @MainActor private func launch(_ open: String, ready: String = "shell-assistant", _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
-        app.launchArguments = ["-pairURL", pair, "-tab", "assistant", "-openAssistant", open, "-showDrawerProbe", "YES", "-probes", "YES"]
+        app.launchArguments = ["-pairURL", pair, "-tab", "assistant", "-openAssistant", open, "-showDrawerProbe", "YES", "-probes", "YES"] + extra
         app.launchPinned()
-        XCTAssertTrue(app.buttons["shell-assistant"].waitForExistence(timeout: 15), "the Persona tab did not open")
+        XCTAssertTrue(app.buttons[ready].firstMatch.waitForExistence(timeout: 15), "the Persona tab did not open")
         return app
     }
 
@@ -95,7 +95,8 @@ final class DrawerSwipeTests: XCTestCase {
     }
 
     /// A drag on a code block wider than the phone scrolls the code, in both directions, and leaves the sidebar alone;
-    /// once the code is back at its left edge, a drag to the right on it opens the sidebar.
+    /// once the code is back at its left edge, a drag to the right on it opens the sidebar. Under the open sidebar's page
+    /// card the same code no longer scrolls: a drag to the left there closes the sidebar.
     @MainActor func testCodeBlockScrollsSideways() throws {
         let app = launch(main)
         let code = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "exiftool")).firstMatch
@@ -114,6 +115,37 @@ final class DrawerSwipeTests: XCTestCase {
         XCTAssertEqual(code.frame.minX, x0, accuracy: 2, "the code is not back at its left edge")
         if !sidebar(app).exists { drag(app, from: CGPoint(x: w * 0.3, y: y), dx: 200, dy: 0) }
         XCTAssertTrue(isOpen(app), "a drag to the right on code at its left edge did not open the sidebar")
+        drag(app, from: CGPoint(x: w * 0.92, y: y), dx: -w * 0.7, dy: 0)
+        waitClosed(app, "a drag to the left on the page card, over the code, did not close the sidebar")
+        XCTAssertEqual(code.frame.minX, x0, accuracy: 2, "the drag on the page card scrolled the code under it")
+    }
+
+    /// The Sidebar layout's drawer holds the Agents list: its filters, wider than the drawer, scroll under the finger both
+    /// ways and leave the drawer open; at their end a drag to the left closes it (#50349).
+    @MainActor func testFiltersInTheOpenSidebarScrollSideways() throws {
+        let app = launch(main, ready: "assistant-sidebar-button",
+                         ["-app.navigation", "sidebar", "-sidebar.fold.places", "YES", "-sidebar.fold.chats", "YES"])
+        app.buttons["assistant-sidebar-button"].firstMatch.tap()
+        let strip = app.scrollViews["agents.filters.scroll"].firstMatch
+        let first = app.buttons["agents.filter.all"].firstMatch, last = app.buttons["agents.filter.working"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10) && last.exists, "no filters in the sidebar:\n\(app.debugDescription)")
+        sleep(1) // the drawer's settle
+        XCTAssertGreaterThan(last.frame.maxX, strip.frame.maxX, "the filters fit: nothing to scroll")
+        let x0 = first.frame.minX, y = first.frame.midY
+        let w = app.windows.firstMatch.frame.width
+        drag(app, from: CGPoint(x: w * 0.55, y: y), dx: -w * 0.45, dy: 0)
+        XCTAssertTrue(isOpen(app), "a drag to the left on the filters closed the sidebar")
+        let x1 = first.frame.minX
+        XCTAssertLessThan(x1, x0 - 30, "a drag to the left did not scroll the filters")
+        drag(app, from: CGPoint(x: w * 0.2, y: y), dx: w * 0.4, dy: 0)
+        XCTAssertTrue(isOpen(app), "a drag to the right on scrolled filters closed the sidebar")
+        XCTAssertGreaterThan(first.frame.minX, x1 + 30, "a drag to the right did not scroll the filters back")
+        // On to their end, and past it.
+        for _ in 0..<4 where sidebar(app).exists {
+            drag(app, from: CGPoint(x: w * 0.6, y: y), dx: -w * 0.55, dy: 0)
+            sleep(1)
+        }
+        waitClosed(app, "a drag to the left on the filters at their end did not close the sidebar")
     }
 
     /// Settings from the drawer opens over it (a task, docs/design/sidebar-navigation.md, #6599); closing Settings comes back to
