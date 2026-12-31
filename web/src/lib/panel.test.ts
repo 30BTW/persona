@@ -110,6 +110,20 @@ describe("side panel navigation stack", () => {
     expect(getPanelHistory()).toEqual([taskA]);
   });
 
+  it("does not carry a stopped in-panel event into a later programmatic open", () => {
+    openPanel(taskA);
+    insideBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openPanel(zipFile);
+    });
+    insideBtn.click();
+    expect(getPanelHistory()).toEqual([taskA]);
+
+    // Still in the same turn, but outside the click's dispatch.
+    openPanel(taskB);
+    expect(getPanelHistory()).toEqual([]);
+  });
+
   it("pushes previous panel when triggered from a portaled menu marked [data-side-panel]", () => {
     openPanel(agentA);
     const portal = document.createElement("div");

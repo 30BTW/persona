@@ -1,5 +1,12 @@
 # Lessons: web UI and interactions
 
+## Check side panel navigation with real input (#51276)
+
+Chromium can run a microtask between a window capture listener and React's delegated click handler. Clearing the
+panel trigger there lost Back for both pointer and Enter activation. A scripted `element.click()` kept the JavaScript
+stack busy through both listeners and hid the bug. Check the event's dispatch phase and exercise the actual button
+with Playwright. Also check a stopped event followed by an unrelated open before the next microtask.
+
 ## Hold sidebar scroll across transit routes and async redirects (#50068)
 
 - Sidebar links to tasks and to-dos navigate through `/todos`, which `TodosSplitGateBody` replaces with `/tasks/...` or

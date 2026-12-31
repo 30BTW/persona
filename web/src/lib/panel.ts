@@ -177,36 +177,28 @@ let opener: Element | null = null;
 const listeners = new Set<() => void>();
 
 let tracking = false;
-let trigger: EventTarget | null = null;
+let trigger: WeakRef<Event> | null = null;
 
-function inSidePanel(n: EventTarget | Node | null | undefined): boolean {
+function triggeredInSidePanel(): boolean {
+  // A real click can run microtasks between window capture and React's handler. Dispatch ends at NONE,
+  // even when propagation stops before reaching window again.
+  const event = trigger?.deref();
+  if (!event || event.eventPhase === Event.NONE) return false;
+  const n = event.target;
   if (!(n instanceof Node)) return false;
   return Boolean((n instanceof Element ? n : n.parentElement)?.closest(PANEL_SEL));
 }
 
 function onCapture(e: Event) {
-  const t = e.target;
-  trigger = t;
-  queueMicrotask(() => {
-    if (trigger === t) trigger = null;
-  });
-}
-
-function onBubble(e: Event) {
-  if (trigger === e.target) trigger = null;
+  trigger = new WeakRef(e); // Do not retain a detached panel through the last event's target.
 }
 
 function setTracking(on: boolean) {
   if (typeof window === "undefined" || on === tracking) return;
   tracking = on;
   for (const ev of TRIGGER_EVENTS) {
-    if (on) {
-      window.addEventListener(ev, onCapture, true);
-      window.addEventListener(ev, onBubble);
-    } else {
-      window.removeEventListener(ev, onCapture, true);
-      window.removeEventListener(ev, onBubble);
-    }
+    if (on) window.addEventListener(ev, onCapture, true);
+    else window.removeEventListener(ev, onCapture, true);
   }
   if (!on) trigger = null;
 }
@@ -315,7 +307,7 @@ export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
   } else {
     // Auto-push only during an active user interaction event inside the side panel; programmatic and outside opens
     // always clear history regardless of whether the requested panel shares the current target key.
-    const shouldPush = options?.push ?? (Boolean(current) && trigger !== null && inSidePanel(trigger));
+    const shouldPush = options?.push ?? (Boolean(current) && triggeredInSidePanel());
     if (!shouldPush || !current) {
       history = [];
     } else {
