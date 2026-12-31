@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -16,15 +17,15 @@ import (
 // startup-pinned legacy control-directory decisions once per node, matching
 // DataDirs so path guards never hit the filesystem or re-validate on hot paths.
 type WorkRoots struct {
-	once            sync.Once
-	raw             string
-	rawSet          bool
-	dir             string
-	dirs            []string
-	stateAndWork    []string
-	err             error
-	legacyTW        bool
-	legacyRepos     bool
+	once         sync.Once
+	raw          string
+	rawSet       bool
+	dir          string
+	dirs         []string
+	stateAndWork []string
+	err          error
+	legacyTW     bool
+	legacyRepos  bool
 }
 
 func (r *WorkRoots) init(home, stateDir string) {
@@ -168,11 +169,12 @@ func (r *WorkRoots) HasProtectedWorkDescendant(foldedPath, rel string, hasRel bo
 	return false
 }
 
-// StateAndWorkDirs returns the cached slice of state directories plus the
-// configured work root (or raw absolute candidate when validation failed).
+// StateAndWorkDirs returns the cached slice (capacity-clipped so callers
+// cannot overwrite the shared backing array via append) of state directories
+// plus the configured work root (or raw absolute candidate when validation failed).
 func (r *WorkRoots) StateAndWorkDirs(home, stateDir string) []string {
 	r.init(home, stateDir)
-	return r.stateAndWork
+	return slices.Clip(r.stateAndWork)
 }
 
 // WorkSecret reports whether rel (relative to a configured work root) enters

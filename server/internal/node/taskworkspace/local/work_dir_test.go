@@ -28,9 +28,9 @@ type workDirTestHost struct {
 	scope     func(string) bool
 }
 
-func (h workDirTestHost) RealPath(p string) (string, error)     { return filepath.EvalSymlinks(p) }
-func (h workDirTestHost) VisiblePath(p string) string           { return p }
-func (h workDirTestHost) OffLimits(p string) error              { return h.OffLimitsResolved(p) }
+func (h workDirTestHost) RealPath(p string) (string, error) { return filepath.EvalSymlinks(p) }
+func (h workDirTestHost) VisiblePath(p string) string       { return p }
+func (h workDirTestHost) OffLimits(p string) error          { return h.OffLimitsResolved(p) }
 func (h workDirTestHost) OffLimitsResolved(p string) error {
 	if h.offLimits != nil {
 		return h.offLimits(p)
