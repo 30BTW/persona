@@ -11,7 +11,7 @@ import (
 )
 
 func TestReviewUnshare(t *testing.T) {
-	for _, mode := range []string{"before", "after", "stable", "rename", "slugChanged"} {
+	for _, mode := range []string{"before", "stable", "rename", "slugChanged"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newHost(t)
 			if _, err := h.e.ApplyUser(kb.KindProject, "beta", kb.UserUpdate{Update: kb.Update{Summary: "Browser gate"}}); err != nil {
@@ -36,7 +36,7 @@ func TestReviewUnshare(t *testing.T) {
 			flags := 0
 			enabled := func(context.Context) bool {
 				flags++
-				if (flags == 2 && mode == "before") || (flags == 3 && mode == "after") {
+				if flags == 2 && mode == "before" {
 					v := h.e.Store.MutationVersion()
 					put([]string{kb.RememberTag})
 					now, ok := h.e.Store.Item(kb.KindDoc, retainedRememberID)
@@ -54,7 +54,7 @@ func TestReviewUnshare(t *testing.T) {
 				}
 				return true
 			}
-			search := NewWithSync(h, reader, WithWorkerCrossProjectSearch(enabled)).WorkerSearch(&platformtest.MemStore{}, func(context.Context) (string, string) { return "task", "" }, t.Logf)
+			search := NewWithSync(h, reader, WithWorkerCrossProjectSearch(enabled)).WorkerSearch(func(context.Context) (string, string) { return "task", "" }, t.Logf)
 			rows, status, _ := search(t.Context(), "browser gate")
 			t.Logf("flags=%d rows=%d status=%s", flags, len(rows), status)
 			if (len(rows) > 0) != (mode == "stable" || mode == "rename") {

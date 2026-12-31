@@ -79,7 +79,6 @@ func (c *Component) searchRecall(ctx context.Context, e *kb.Engine, query, kind 
 	}
 	query = memoryapp.TurnEntityQuery(query)
 	query = strings.TrimSpace(query)
-	// Screen the original text: a quoted reply can carry credentials.
 	if !memoryQueryAllowed(query) {
 		return nil
 	}
@@ -137,7 +136,7 @@ func (c *Component) searchRecall(ctx context.Context, e *kb.Engine, query, kind 
 	for _, entry := range merged.Entries() {
 		picked := entry.Assistant("")
 		ref := entry.SourceRef()
-		if !entry.Searchable() || (c.todoCheck && !memoryapp.TodoWhenAllows(picked.When, todoState)) || privateFactText(picked.Text) || picked.OriginSpace != space && !(space == "" && picked.OriginSpace == "main") || !searchSourceMatches(ref, kind, space, messages) {
+		if !entry.Searchable() || (c.todoCheck && !memoryapp.TodoWhenAllows(picked.When, todoState)) || picked.OriginSpace != space && !(space == "" && picked.OriginSpace == "main") || !searchSourceMatches(ref, kind, space, messages) {
 			continue
 		}
 		if !entry.AllSources(func(src string) bool {

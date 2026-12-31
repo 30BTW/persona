@@ -156,9 +156,7 @@ func (c *Component) remember(ctx context.Context, e *kb.Engine, raw json.RawMess
 	}
 	if visibility == ext.MemoryShared || global || visibility == "" && project != "" && (!exists || kb.SharedRemember(old)) {
 		grant, ok := c.memorySource.(interface{ WorkerMemoryWritable() bool })
-		// Apply the same normalized scan to explicit and implicit grants in every scope.
-		safe := !rememberMarkup.MatchString(a.Text) && !rememberMarkup.MatchString(a.Title) && !credentialText(a.Text) && !credentialText(a.Title) && !privateFactText(a.Text+" "+a.Title)
-		share := safe && ok && grant.WorkerMemoryWritable() && kbrel.CallerFromContext(ctx) != nil && ctx.Value(memoryPersonalKey{}) == true && WriteInspectOf(ctx) != nil && len(cats) == 0 &&
+		share := !rememberMarkup.MatchString(a.Text+"\n"+a.Title) && ok && grant.WorkerMemoryWritable() && kbrel.CallerFromContext(ctx) != nil && ctx.Value(memoryPersonalKey{}) == true && WriteInspectOf(ctx) != nil && len(cats) == 0 &&
 			(project == "" || workerProject(e, project)) && (!exists || len(old.SensitiveCategories) == 0 && !kb.DocSensitive(kb.SensitivityOfItem(old)))
 		if share {
 			tags = []string{kb.RememberTag, kb.WorkerShareTag}

@@ -504,6 +504,15 @@ type sceneConfiguredRecallExtensions struct {
 
 func (*sceneConfiguredRecallExtensions) MemorySceneConfigured() bool { return true }
 
+func (*sceneConfiguredRecallExtensions) PrimaryMemoryConfigured() bool { return true }
+
+func (e *sceneConfiguredRecallExtensions) PrimaryMemorySceneReads(ctx context.Context, b extmgr.MemoryReadBounds, p wire.MemoryEntriesParams, personal bool) []extmgr.MemorySourceRead {
+	if !personal || p.CallerScene != wire.MemoryCallerSceneOwnerMain || len(p.Layers) != 0 {
+		return nil
+	}
+	return e.MemorySceneReads(ctx, b, p)
+}
+
 func (e *sceneConfiguredRecallExtensions) MemorySceneReads(ctx context.Context, b extmgr.MemoryReadBounds, p wire.MemoryEntriesParams) []extmgr.MemorySourceRead {
 	if e.sceneErr != nil {
 		return []extmgr.MemorySourceRead{{Extension: e.extID, Err: e.sceneErr}}
@@ -515,6 +524,10 @@ func TestUnifiedRecallSceneConfiguredTodoTriStateIntegration(t *testing.T) {
 	ctx := t.Context()
 	t.Setenv(memrecall.EnvMemoryRecall, "1")
 	entries, items := todoRecallFixtureEntries()
+	entries = append(entries,
+		wire.MemoryEntry{ID: "workflow", Text: "Review the release checklist", Domain: "work", Status: "active", Layer: "domain_principle", SourceRef: "external:workflow.md"},
+		wire.MemoryEntry{ID: "closed-fact", Text: "Closed rollout detail", Domain: "work", Status: "active", Layer: "fact", SourceRef: "external:workflow.md", When: entries[1].When},
+	)
 
 	newSceneSvc := func(t *testing.T, sceneErr error) (*assistant.Service, *sceneConfiguredRecallExtensions) {
 		t.Helper()
@@ -549,7 +562,8 @@ func TestUnifiedRecallSceneConfiguredTodoTriStateIntegration(t *testing.T) {
 		}
 		svc := assistant.New(assistant.Options{
 			ID:      "assistant",
-			Hub:     &recallTestHub{},
+			Hub:     &recallTestHub{kb: &assistantwire.KBSettings{}},
+			KB:      &knowledge.Options{Dir: t.TempDir()},
 			Devices: recallTestDevices{FakeDevices: &platformtest.FakeDevices{}},
 			Store:   func() assistant.Store { return st },
 			Modules: []modapi.Module{},
@@ -568,21 +582,21 @@ func TestUnifiedRecallSceneConfiguredTodoTriStateIntegration(t *testing.T) {
 				SessionID: "qa-main",
 				Query:     q,
 			}).Text
+			if ext.snapshotSceneCalls() != turn+1 || len(ext.snapshotCalls()) != 0 {
+				t.Fatalf("turn %d: scene reads = %d, separate recalls = %d", turn, ext.snapshotSceneCalls(), len(ext.snapshotCalls()))
+			}
 			if turn == 0 {
-				for _, want := range []string{"qa-open-todo-memory", "qa-plain-memory"} {
+				for _, want := range []string{"qa-open-todo-memory", "qa-plain-memory", "Review the release checklist"} {
 					if !strings.Contains(got, want) {
 						t.Fatalf("turn %d scene-configured recall dropped allowed memory %q:\n%s", turn, want, got)
 					}
 				}
 			}
-			for _, blocked := range []string{"qa-closed-todo-memory", "qa-missing-todo-memory", "qa-malformed-todo-memory"} {
+			for _, blocked := range []string{"qa-closed-todo-memory", "qa-missing-todo-memory", "qa-malformed-todo-memory", "Closed rollout detail"} {
 				if strings.Contains(got, blocked) {
 					t.Fatalf("turn %d scene-configured recall leaked blocked memory %q:\n%s", turn, blocked, got)
 				}
 			}
-		}
-		if ext.snapshotSceneCalls() < 2 {
-			t.Fatalf("sceneCalls = %d, want at least 2", ext.snapshotSceneCalls())
 		}
 	})
 
@@ -670,7 +684,8 @@ func TestUnifiedRecallSceneConfiguredTodoTriStateIntegration(t *testing.T) {
 		}
 		svc := assistant.New(assistant.Options{
 			ID:      "assistant",
-			Hub:     &recallTestHub{},
+			Hub:     &recallTestHub{kb: &assistantwire.KBSettings{}},
+			KB:      &knowledge.Options{Dir: t.TempDir()},
 			Devices: recallTestDevices{FakeDevices: &platformtest.FakeDevices{}},
 			Store:   func() assistant.Store { return st },
 			Modules: []modapi.Module{},

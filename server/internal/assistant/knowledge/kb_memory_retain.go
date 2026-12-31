@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
-	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
@@ -372,7 +371,7 @@ func (c *Component) retainSummaryMaterial(ctx context.Context, e *kb.Engine, con
 			if pending != nil && pending.SharedWithWorkers {
 				return nil, nil
 			}
-			if e.ArchiveHidden(kind, id) || kb.PrivateProfileLine(material.Content) || outboundtext.PrivacySignal(material.Content) || outboundtext.PrivacySignal(material.Context) {
+			if e.ArchiveHidden(kind, id) {
 				c.retainStatus(position, "unavailable")
 				return nil, c.supersedeSummary(ctx, consumer, event, ref)
 			}
@@ -413,16 +412,7 @@ func (c *Component) retainSummaryMaterial(ctx context.Context, e *kb.Engine, con
 		c.retainStatus(position, "unavailable")
 		return nil, c.supersedeSummary(ctx, consumer, event, ref)
 	}
-	if kind == kb.KindProject || kind == kb.KindPerson {
-		if kb.PrivateProfileLine(material.Content) || outboundtext.PrivacySignal(material.Content) {
-			c.retainStatus(position, "sensitive")
-			rev := string(ref.SourceRevision)
-			if kind == kb.KindProject && !strings.HasPrefix(rev, "log-") && !strings.HasPrefix(rev, "decision-") {
-				c.host.Logf("kb: project=%s reason=summary_privacy_check", slug)
-			}
-			return nil, c.supersedeSummary(ctx, consumer, event, ref)
-		}
-	}
+
 	if kind == kb.KindProject {
 		material.Project = slug
 		grant, ok := c.memoryRetainer.(interface{ WorkerMemoryWritable() bool })

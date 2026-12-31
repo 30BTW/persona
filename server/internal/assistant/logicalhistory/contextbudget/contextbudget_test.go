@@ -77,7 +77,7 @@ func TestStuckReadGoesWithTheLastContext(t *testing.T) {
 				close(release)
 			}
 		}()
-		for i, want := range []time.Duration{3300 * time.Millisecond, 0, 0} {
+		for i, want := range []time.Duration{4 * time.Second, 0, 0} {
 			res, took := ask(t, &b, "mac", "s1", stuck(release, ready("- Tasks: second")))
 			if took != want {
 				t.Fatalf("message %d waited %s, want exactly %s", i, took, want)
@@ -310,7 +310,7 @@ func TestSlowRecallIsNotReplacedByTheLastAnswer(t *testing.T) {
 		for _, answer := range []string{"first", "second"} {
 			res, _ := ask(t, &b, "mac", "s1", func(ctx context.Context) (any, bool, error) {
 				contextbudget.Authorized(ctx)
-				<-time.After(memoryapp.MainReadTimeout + 800*time.Millisecond)
+				<-time.After(memoryapp.MainReadTimeout + 1200*time.Millisecond)
 				return assistantwire.ContextResult{Text: snapshotAt(time.Now().UTC(), answer)}, true, nil
 			})
 			if !strings.Contains(res.Text, answer) {
@@ -321,10 +321,10 @@ func TestSlowRecallIsNotReplacedByTheLastAnswer(t *testing.T) {
 }
 
 func TestStandInPreservesBackgroundAndRefreshesStandingAcrossCompaction(t *testing.T) {
-	// Case 1: Post-compaction first full snapshot read takes 4.3s (> waitAlone=4s and > waitStandIn=3.3s):
+	// Case 1: Post-compaction first full snapshot read takes 5s (> waitAlone=4.7s and > waitStandIn=4s):
 	// Book.last is NOT cleared on compaction, so stand-in returns the full background (rules/tasks)
 	// together with all 16 standing rules rather than dropping to empty.
-	t.Run("post-compaction 4.3s read keeps full background and all 16 standing rules", func(t *testing.T) {
+	t.Run("post-compaction 5s read keeps full background and all 16 standing rules", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var b contextbudget.Book
 			sixteen := make([]string, 16)
@@ -355,12 +355,12 @@ func TestStandInPreservesBackgroundAndRefreshesStandingAcrossCompaction(t *testi
 				t.Fatalf("recovery_only = %v, %v", handled, err)
 			}
 
-			// Post-compaction first full snapshot takes 4.3s (> 3.3s waitStandIn and > 4s waitAlone).
+			// Post-compaction first full snapshot takes 5s (> 4s waitStandIn and > 4.7s waitAlone).
 			postParams := json.RawMessage(`{"session_id":"s1","recovery_id":"compact-43s","prepare_recovery":true}`)
 			slowDone := make(chan struct{})
 			out, handled, err := b.Answer(t.Context(), "mac", postParams, t.Logf, func(ctx context.Context) (any, bool, error) {
 				contextbudget.AuthorizedWithStanding(ctx, liveStanding)
-				<-time.After(4300 * time.Millisecond)
+				<-time.After(5 * time.Second)
 				close(slowDone)
 				sec := liveStanding(ctx)
 				return assistantwire.ContextResult{Text: snapshotAt(time.Now().UTC(), baseBG+"\n"+sec)}, true, nil
@@ -370,12 +370,12 @@ func TestStandInPreservesBackgroundAndRefreshesStandingAcrossCompaction(t *testi
 				t.Fatalf("post-compaction answer = %T, %v, %v", out, handled, err)
 			}
 			if !strings.Contains(res.Text, "active sprint tasks") || !strings.Contains(res.Text, "team working rules") {
-				t.Fatalf("post-compaction 4.3s stand-in lost background:\n%s", res.Text)
+				t.Fatalf("post-compaction 5s stand-in lost background:\n%s", res.Text)
 			}
 			for i := range sixteen {
 				want := fmt.Sprintf("standing requirement #%02d", i+1)
 				if !strings.Contains(res.Text, want) {
-					t.Fatalf("post-compaction 4.3s stand-in missing %q:\n%s", want, res.Text)
+					t.Fatalf("post-compaction 5s stand-in missing %q:\n%s", want, res.Text)
 				}
 			}
 			<-slowDone

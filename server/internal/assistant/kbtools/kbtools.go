@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
-	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -393,10 +392,6 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			slug := a.ID
 			if p := e.FindProject(a.ID); p != nil {
 				slug = p.Slug
-			}
-			text := e.Store.Summary(kb.KindProject, slug)
-			if text != "" && (kb.PrivateProfileLine(text) || outboundtext.PrivacySignal(text)) {
-				return "", errors.New("summary not shared: privacy scan blocked the current summary")
 			}
 			id, err := e.ApplyUserWithRetain(a.Kind, a.ID, a.UserUpdate)
 			if err != nil {

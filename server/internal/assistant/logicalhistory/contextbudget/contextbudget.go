@@ -29,9 +29,9 @@ import (
 const (
 	// waitStandIn and waitAlone are how long a message waits: less when the conversation's last answer can stand in.
 	// The first read after a manager start has none, and waits for its connectors (3 seconds each, at most).
-	// It covers automatic recall's whole budget (memoryapp.MainReadTimeout) and the sections read before it.
-	waitStandIn = 3300 * time.Millisecond
-	waitAlone   = 4 * time.Second
+	// Allow 1.3 s for earlier sections plus the full 2.7 s automatic recall budget.
+	waitStandIn = 4 * time.Second
+	waitAlone   = waitStandIn + 700*time.Millisecond
 	// readFor is how long a read goes on after its message left without it.
 	readFor = 10 * time.Second
 	// standInFor is how old an answer may be and still stand in.

@@ -486,6 +486,7 @@ func TestContextRecallByMessageSource(t *testing.T) {
 			reads      int
 		}{
 			{"supervision", proto.SourceSupervision, 0},
+			{"scheduled", proto.SourceScheduledTask, 0},
 			{"notice", proto.SourceNotice, 0},
 			{"user", "", 1},
 			{"interjection", "", 1},

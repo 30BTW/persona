@@ -78,25 +78,6 @@ func TestKBUpdateRepublishSummaryRejectsCompanionFields(t *testing.T) {
 	}
 }
 
-func TestKBUpdateRepublishSummaryBlocksPrivacyText(t *testing.T) {
-	h := republishToolHost(t)
-	dir := filepath.Join(h.e.Store.Dir, kb.KindProject, "atlas")
-	if err := os.WriteFile(filepath.Join(dir, "summary.md"),
-		[]byte("Contact 13800138000 for the ticket.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx := kbrel.WithCaller(t.Context(), kbrel.Caller{Known: true})
-	_, err := New(h).Tool(ctx, "kb_update",
-		[]byte(`{"kind":"projects","id":"atlas","republish_summary":true}`))
-	if err == nil || !strings.Contains(err.Error(), "privacy") {
-		t.Fatalf("privacy err=%v", err)
-	}
-	_, head, _ := h.e.Store.SourceEventHead()
-	if head != 0 {
-		t.Fatalf("blocked summary published: head=%d", head)
-	}
-}
-
 func TestKBUpdateRepublishSummaryReportsEmptyAndDisabled(t *testing.T) {
 	t.Run("empty", func(t *testing.T) {
 		h := republishToolHost(t)

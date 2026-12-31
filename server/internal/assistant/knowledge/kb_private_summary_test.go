@@ -31,14 +31,14 @@ func TestPrivateSummaryConsumer(t *testing.T) {
 	if _, err := e.PutExtensionRecording(kb.RecordingWrite{ID: id, StartedAt: now.Add(-time.Hour), Title: "Research", Minutes: &recordingwire.RecordingWriteMinutes{Markdown: "Release review"}}, "notes", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Store.PutItem(&kb.Item{Kind: kb.KindDoc, ID: "restricted", Content: "My personal phone is +1 (202) 555-0142."}); err != nil {
+	if err := e.Store.PutItem(&kb.Item{Kind: kb.KindDoc, ID: "contact", Content: "My personal phone is +1 (202) 555-0142."}); err != nil {
 		t.Fatal(err)
 	}
 	events, err := e.Store.SourceEventReceipts(0, 8)
 	if err != nil || len(events) != 6 {
 		t.Fatal(events, err)
 	}
-	for i, source := range []kbwire.SourceID{"topic:atlas", "doc:atlas", "meeting:atlas", "event:atlas", "recording:" + id, "doc:restricted"} {
+	for i, source := range []kbwire.SourceID{"topic:atlas", "doc:atlas", "meeting:atlas", "event:atlas", "recording:" + id, "doc:contact"} {
 		ev := events[i]
 		ref := ev.SourceRefs[0]
 		if ref.SourceID != source {
@@ -58,12 +58,6 @@ func TestPrivateSummaryConsumer(t *testing.T) {
 		}
 		p.allow = nil
 		m := resolve()
-		if i == 5 {
-			if m != nil {
-				t.Fatal("private content escaped")
-			}
-			continue
-		}
 		if m == nil || m.SharedWithWorkers || m.Project != "" || m.Content == "" || m.Ref.SourceID != source {
 			t.Fatal(source, m)
 		}
@@ -112,7 +106,7 @@ func TestPrivateSummaryWithdrawals(t *testing.T) {
 	if m, err := resolve(1); err != nil || m == nil || m.Content != it.Content {
 		t.Fatal(m, err)
 	}
-	it.Content = "My personal phone is +1 (202) 555-0142."
+	it.Content = ""
 	if err := s.PutItem(it); err != nil {
 		t.Fatal(err)
 	}
@@ -127,21 +121,14 @@ func TestPrivateSummaryWithdrawals(t *testing.T) {
 	if len(p.received) != 2 || p.received[0].EventID != p.received[1].EventID {
 		t.Fatal("withdrawal retry changed identity")
 	}
-	it.Content = ""
-	if err := s.PutItem(it); err != nil {
-		t.Fatal(err)
-	}
-	if m, err := resolve(3); m != nil || err != nil || len(p.received) != 3 || p.received[2].Position != 3 {
-		t.Fatal(m, err, p.received)
-	}
 	it.Content = "New facts"
 	if err := s.PutItem(it); err != nil {
 		t.Fatal(err)
 	}
-	if m, err := resolve(2); m != nil || err != nil || len(p.received) != 3 {
+	if m, err := resolve(2); m != nil || err != nil {
 		t.Fatal("old blocked revision interfered with replacement", m, err)
 	}
-	if m, err := resolve(4); m == nil || err != nil || m.Content != it.Content {
+	if m, err := resolve(3); m == nil || err != nil || m.Content != it.Content {
 		t.Fatal(m, err)
 	}
 }

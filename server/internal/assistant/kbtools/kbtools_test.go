@@ -38,7 +38,7 @@ type fakeHost struct {
 	asked []string
 }
 
-func newHost(t *testing.T) *fakeHost {
+func newHost(t testing.TB) *fakeHost {
 	t.Helper()
 	st, err := kb.NewStore(t.TempDir())
 	if err != nil {

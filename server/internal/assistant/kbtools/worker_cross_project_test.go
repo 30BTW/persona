@@ -10,7 +10,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -51,7 +50,7 @@ func TestWorkerAsksAboutAnotherProject(t *testing.T) {
 		return []wire.MemoryEntriesResult{{Tagged: true, AllSharedProjects: true, Entries: hits}}
 	})
 	c := NewWithSync(h, reader, WithWorkerCrossProjectSearch(func(context.Context) bool { return true }))
-	search := c.WorkerSearch(&platformtest.MemStore{}, func(context.Context) (string, string) { return "task", "atlas" }, t.Logf)
+	search := c.WorkerSearch(func(context.Context) (string, string) { return "task", "atlas" }, t.Logf)
 	raw, err := json.Marshal(map[string]string{"query": question, "scope": "memory"})
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +66,7 @@ func TestWorkerAsksAboutAnotherProject(t *testing.T) {
 		t.Fatalf("calls=%d elapsed=%s result=%+v", calls, elapsed, result)
 	}
 	t.Logf("calls=%d elapsed=%s results=%q", calls, elapsed, []string{out.Results[0].Text, out.Results[1].Text, out.Results[2].Text})
-	for i, want := range []string{"[project:atlas] Atlas uses PR 101 for the browser gate.", "[project:beta] Beta uses PR 202 for the browser gate.", "[project:gamma] Gamma uses PR 303 for the browser gate."} {
+	for i, want := range []string{"[project:beta] Beta uses PR 202 for the browser gate.", "[project:gamma] Gamma uses PR 303 for the browser gate.", "[project:atlas] Atlas uses PR 101 for the browser gate."} {
 		if out.Results[i].Text != want {
 			t.Fatalf("result %d: %q", i, out.Results[i].Text)
 		}
@@ -99,13 +98,13 @@ func TestWorkerCrossProjectSearch(t *testing.T) {
 	})
 	c := NewWithSync(h, reader, WithWorkerCrossProjectSearch(h.WorkerCrossProjectSearch))
 	var audit string
-	search := c.WorkerSearch(&platformtest.MemStore{}, func(context.Context) (string, string) { return "task", "atlas" }, func(f string, args ...any) { audit = fmt.Sprintf(f, args...) })
+	search := c.WorkerSearch(func(context.Context) (string, string) { return "task", "atlas" }, func(f string, args ...any) { audit = fmt.Sprintf(f, args...) })
 	start := time.Now()
 	rows, status, _ := search(t.Context(), "Which browser gate applies?")
 	if len(rows) != 3 || status != "ok" || calls != 1 || time.Since(start) >= semanticSearchTimeout {
 		t.Fatalf("hits=%d status=%s calls=%d %s", len(rows), status, calls, audit)
 	}
-	for i, slug := range []string{"atlas", "gamma", "beta"} {
+	for i, slug := range []string{"gamma", "atlas", "beta"} {
 		if !strings.Contains(rows[i].Text, "project:"+slug) {
 			t.Fatal(rows)
 		}
@@ -156,7 +155,7 @@ func TestWorkerCrossProjectBoundaries(t *testing.T) {
 		name, slug string
 		allow      bool
 	}{
-		{"shared", "beta", true}, {"personal", "beta", false}, {"local-only", "local", false}, {"sensitive-project", "restricted", false}, {"sensitive-category", "beta", false}, {"archived", "archived", false}, {"unshared", "beta", false}, {"unknown", "missing", false}, {"unknown-ref", "beta", false}, {"no-evidence", "no-evidence", false}, {"revoked-decision", "retired", false}, {"mixed", "beta", false}, {"both-shared", "beta", true}, {"outward", "beta", false}, {"credential", "beta", false}, {"privacy", "beta", false}, {"location", "beta", false}, {"subject", "beta", false}, {"revoke-before-delivery", "beta", false}, {"disable-before-delivery", "beta", false},
+		{"shared", "beta", true}, {"personal", "beta", false}, {"local-only", "local", false}, {"sensitive-project", "restricted", false}, {"sensitive-category", "beta", false}, {"archived", "archived", false}, {"unshared", "beta", false}, {"unknown", "missing", false}, {"unknown-ref", "beta", false}, {"no-evidence", "no-evidence", false}, {"revoked-decision", "retired", false}, {"mixed", "beta", false}, {"both-shared", "beta", true}, {"outward", "beta", false}, {"location", "beta", false}, {"subject", "beta", false}, {"revoke-before-delivery", "beta", false}, {"disable-before-delivery", "beta", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hit := projectHit(tc.slug)
@@ -177,10 +176,6 @@ func TestWorkerCrossProjectBoundaries(t *testing.T) {
 				hit.SourceRefs = []string{"project:beta", "project:local"}
 			case "both-shared", "revoke-before-delivery":
 				hit.SourceRefs = []string{"project:beta", "project:gamma"}
-			case "credential":
-				hit.Text = "webhook secret"
-			case "privacy":
-				hit.Text = "medical diagnosis"
 			case "location":
 				hit.Where = projectHit("atlas").Where
 			case "subject":
@@ -209,16 +204,13 @@ func TestWorkerCrossProjectBoundaries(t *testing.T) {
 				return "task", "atlas"
 			}
 			var trace string
-			search := NewWithSync(h, reader, WithWorkerCrossProjectSearch(h.WorkerCrossProjectSearch)).WorkerSearch(&platformtest.MemStore{}, auth, func(f string, args ...any) { trace = fmt.Sprintf(f, args...) })
+			search := NewWithSync(h, reader, WithWorkerCrossProjectSearch(h.WorkerCrossProjectSearch)).WorkerSearch(auth, func(f string, args ...any) { trace = fmt.Sprintf(f, args...) })
 			rows, _, _ := search(t.Context(), "browser gate")
 			if (len(rows) > 0) != tc.allow || h.outward && calls != 0 || !h.outward && calls != 1 {
 				t.Fatalf("rows=%v calls=%d %s", rows, calls, trace)
 			}
 			if tc.name == "both-shared" && !strings.Contains(rows[0].Text, "project:beta, project:gamma") {
 				t.Fatal(rows)
-			}
-			if tc.name == "revoke-before-delivery" && !strings.Contains(trace, "verified=1") {
-				t.Fatal(trace)
 			}
 		})
 	}

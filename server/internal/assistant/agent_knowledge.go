@@ -45,7 +45,7 @@ func (s *Service) workerMemoryEnabled(ctx context.Context) bool {
 }
 
 func (s *Service) agentMemorySearch(machine, session string) knowledge.MemorySearch {
-	return kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithWorkerCrossProjectSearch(func(ctx context.Context) bool { return settings.BoolOn(s.settings(ctx).AgentMemoryCrossProject) })).WorkerSearch(s.store(), func(ctx context.Context) (string, string) {
+	return kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithWorkerCrossProjectSearch(func(ctx context.Context) bool { return settings.BoolOn(s.settings(ctx).AgentMemoryCrossProject) })).WorkerSearch(func(ctx context.Context) (string, string) {
 		cfg := s.settings(ctx)
 		if !settings.BoolOn(cfg.AgentMemorySearch) || !s.agentKnowledgeDestination(ctx, machine) || !s.canReadPersonalMemory(ctx, machine, session) {
 			return "", ""

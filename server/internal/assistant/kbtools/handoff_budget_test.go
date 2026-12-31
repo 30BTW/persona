@@ -11,11 +11,11 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// The engine's slow tail on a loaded machine must fit both budgets.
+// The engine's slow tail on a loaded machine must fit every read budget.
 func TestRecallBudgetsCoverSlowEngine(t *testing.T) {
-	const slowest = 1400 * time.Millisecond
-	if memoryapp.HandoffReadTimeout <= slowest || memoryapp.MainReadTimeout-mainFactFinish <= slowest {
-		t.Fatalf("handoff %s, main %s less %s", memoryapp.HandoffReadTimeout, memoryapp.MainReadTimeout, mainFactFinish)
+	const slowest = 2500 * time.Millisecond
+	if memoryapp.SearchTimeout <= slowest || memoryapp.HandoffReadTimeout <= slowest || memoryapp.MainReadTimeout-mainFactFinish <= slowest {
+		t.Fatalf("search %s, handoff %s, main %s less %s", memoryapp.SearchTimeout, memoryapp.HandoffReadTimeout, memoryapp.MainReadTimeout, mainFactFinish)
 	}
 }
 
@@ -54,7 +54,7 @@ func newHandoffDocReader(t *testing.T, delay time.Duration) (*Component, string)
 }
 
 func TestPrepareHandoffWaitsForTheRelaxedBudget(t *testing.T) {
-	c, _ := newHandoffDocReader(t, 250*time.Millisecond)
+	c, _ := newHandoffDocReader(t, 2500*time.Millisecond)
 	start := time.Now()
 	rows, _ := c.PrepareHandoff(t.Context(), "delivery", "", "en", func(context.Context) bool { return true })
 	if elapsed := time.Since(start); elapsed > memoryapp.HandoffReadTimeout+200*time.Millisecond {

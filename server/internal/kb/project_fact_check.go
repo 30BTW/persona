@@ -109,6 +109,49 @@ func (s *Store) ProjectFactCheck(slug string) func(string) (time.Time, bool) {
 	}
 }
 
+// RetiredDecisions tells whether a fact repeats a decision that was withdrawn
+// from slug: its wording, or a fact drawn from it. The engine gives such a fact
+// the decision's time plus a few milliseconds of order, so a fact without a time
+// is judged by its wording alone. Decisions accepted together share a time; the
+// wording of one still in force clears it. A replaced decision is history rather
+// than a withdrawal. An unreadable ledger withdraws everything.
+func (s *Store) RetiredDecisions(slug string) func(text string, at time.Time) bool {
+	s.mu.Lock()
+	rows, _, err := s.readProjectMemoryLocked(slug, true)
+	s.mu.Unlock()
+	if err != nil {
+		return func(string, time.Time) bool { return true }
+	}
+	normalize := func(text string) string { return strings.ToLower(strings.Join(strings.Fields(text), " ")) }
+	gone := map[string]bool{}
+	for _, r := range rows {
+		if r.Type == ProjectMemoryRetired {
+			gone[r.SupersedesID] = true
+		}
+	}
+	return func(text string, at time.Time) bool {
+		text = normalize(text)
+		drawn, kept := false, false
+		for _, r := range rows {
+			if r.Type != ProjectMemoryDecision || strings.TrimSpace(r.Decision) == "" {
+				continue
+			}
+			stated := strings.Contains(text, normalize(r.Decision))
+			if !gone[r.ID] {
+				kept = kept || stated
+				continue
+			}
+			if stated {
+				return true
+			}
+			recorded, err := time.Parse(time.RFC3339Nano, r.RecordedAt)
+			after := at.Sub(recorded)
+			drawn = drawn || err == nil && after >= -time.Millisecond && after < time.Second
+		}
+		return drawn && !kept
+	}
+}
+
 // Settlement copies an agent report into a new accepted row. Only that exact
 // transition preserves the claim. Equal choices alone can hide a changed
 // question or rationale, and a later restoration cannot erase a retirement.

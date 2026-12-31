@@ -309,7 +309,7 @@ func TestMainFactsCarryEveryEntryOnce(t *testing.T) {
 	for i, text := range []string{strings.Repeat("x", 4000), "warehouse delivery today", "warehouse delivery today", "warehouse delivery later", "warehouse delivery tomorrow", "warehouse delivery next week"} {
 		entries = append(entries, Entry{record: wire.MemoryEntry{ID: strconv.Itoa(i), Status: "active", Layer: "fact", Text: text}}.AtSource("source", true, true))
 	}
-	if !entries[1].AutoFact() || entries[1].AtSource("source", true, false).AutoFact() {
+	if !entries[1].AutoFact(false) || entries[1].AtSource("source", true, false).AutoFact(false) {
 		t.Fatal("query evidence")
 	}
 	d := memrecall.NewTurnDedup()
@@ -332,7 +332,7 @@ func TestAutoFactPolicy(t *testing.T) {
 	} {
 		e := fact
 		change(&e)
-		if e.AutoFact() {
+		if e.AutoFact(false) {
 			t.Fatal("ineligible automatic fact")
 		}
 	}
@@ -341,16 +341,42 @@ func TestAutoFactPolicy(t *testing.T) {
 func TestOwnerProjectAutoFact(t *testing.T) {
 	place := proto.AssistantEntryPlace{Kind: proto.AssistantEntryPlaceProject, ID: "atlas"}
 	e := Entry{sceneMatched: true, record: wire.MemoryEntry{Layer: "fact", Status: "active"}, where: &proto.AssistantEntryWhere{Mode: proto.AssistantEntryApplicabilityLimited, Places: []proto.AssistantEntryPlace{place}}}
-	if !e.AutoFact() || e.WorkerFact("beta") || e.WorkerFact("") {
+	if !e.AutoFact(false) || e.WorkerFact("beta") || e.WorkerFact("") {
 		t.Fatal("owner or worker grant")
 	}
 	e.record.OriginSpace = "guest-a"
-	if e.AutoFact() {
+	if e.AutoFact(false) {
 		t.Fatal("foreign space")
 	}
 	e.record.OriginSpace = ""
 	e.where.Excluded = []proto.AssistantEntryPlace{place}
-	if e.AutoFact() || e.WorkerFact("atlas") {
+	if e.AutoFact(false) || e.WorkerFact("atlas") {
 		t.Fatal("excluded project")
+	}
+}
+
+func TestMainWorkflowScope(t *testing.T) {
+	workflow := Entry{sceneMatched: true, record: wire.MemoryEntry{Status: "active", Domain: "work"}}
+	if !workflow.StandaloneWorkflow() || !workflow.AutoFact(true) || workflow.AutoFact(false) || workflow.WorkerFact("atlas") {
+		t.Fatal("only a main turn can select an unscoped workflow")
+	}
+	for _, scope := range []func(*Entry){
+		func(e *Entry) { e.record.SourceRef = "project:atlas" },
+		func(e *Entry) { e.record.SourceRefs = []string{"project:atlas"} },
+		func(e *Entry) { e.record.Observation = true },
+		func(e *Entry) { e.record.Subjects = []string{"project:atlas"} },
+		func(e *Entry) { e.where = &proto.AssistantEntryWhere{} },
+		func(e *Entry) { e.record.Layer = "fact" },
+	} {
+		e := workflow
+		scope(&e)
+		if e.StandaloneWorkflow() {
+			t.Fatal("scoped or attributed entry bypassed source checks")
+		}
+	}
+	workflow.record.Layer = "fact"
+	workflow.when = &proto.AssistantEntryWhen{}
+	if !workflow.AutoFact(true) || workflow.AutoFact(false) || workflow.WorkerFact("atlas") {
+		t.Fatal("conditional fact escaped the main turn")
 	}
 }

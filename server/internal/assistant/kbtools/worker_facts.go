@@ -2,9 +2,6 @@ package kbtools
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,38 +15,18 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type quotaStore interface {
-	UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
-}
-
-// Reserve before contacting the provider. Concurrent sessions, retries and
-// restarts share one durable task budget, including unsuccessful attempts.
-func reserveWorkerSearch(ctx context.Context, store any, task string) bool {
-	st, ok := store.(quotaStore)
-	if !ok || task == "" {
-		return false
-	}
-	_, err := st.UpdateSetting(ctx, "assistant.worker_memory_queries."+task, func(raw json.RawMessage) (json.RawMessage, error) {
-		var used int
-		if len(raw) > 0 && (json.Unmarshal(raw, &used) != nil || used < 1 || used >= 20) {
-			return nil, errors.New("worker memory budget unavailable")
-		}
-		return json.Marshal(used + 1)
-	})
-	return err == nil
-}
-
 // WorkerSearch receives the task and project only from the authenticated fleet
-// session. Recheck after the provider call in case the task closed or moved.
-func (c *Component) WorkerSearch(store any, authorize func(context.Context) (string, string), logf func(string, ...any)) knowledge.MemorySearch {
+// session. It checks who may see each result once, after the engine answers,
+// and keeps the engine's order.
+func (c *Component) WorkerSearch(authorize func(context.Context) (string, string), logf func(string, ...any)) knowledge.MemorySearch {
 	return func(ctx context.Context, query string) ([]assistantwire.KBAgentMatch, string, bool) {
 		if !memoryQueryAllowed(query) || c.host.OutwardReader(ctx) {
 			return nil, "", false
 		}
 		start := time.Now()
-		crossProject := c.crossProjectSearch(ctx)
+		scope := workerScope{all: c.crossProjectSearch(ctx)}
 		timeout := semanticSearchTimeout
-		if crossProject {
+		if scope.all {
 			timeout = memoryapp.SharedSearchTimeout
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -58,68 +35,52 @@ func (c *Component) WorkerSearch(store any, authorize func(context.Context) (str
 		if task == "" || ctx.Err() != nil {
 			return nil, "", false
 		}
+		scope.project = project
 		e, err := c.host.Knowledge(ctx)
-		if err != nil || e == nil || e.Store == nil || project != "" && !workerProject(e, project) || !reserveWorkerSearch(ctx, store, task) {
+		if err != nil || e == nil || e.Store == nil || project != "" && !workerProject(e, project) {
 			return nil, "", false
 		}
 		var ids []proto.AssistantEntryID
 		var counts workerRecallCounts
 		defer func() {
-			logf("worker memory at=%s task=%q ids=%q elapsed=%s merged=%d screened=%d project_denied=%d verified=%d",
+			logf("worker memory at=%s task=%q ids=%q elapsed=%s merged=%d project_denied=%d verified=%d",
 				start.UTC().Format(time.RFC3339Nano), task, ids, time.Since(start),
-				counts.merged, counts.screened, counts.projectDenied, counts.verified)
+				counts.merged, counts.projectDenied, counts.verified)
 		}()
-		source, versioned := c.memorySource.(interface{ MemorySourcesGeneration() uint64 })
-		var generation uint64
-		if versioned {
-			generation = source.MemorySourcesGeneration()
-		}
-		scope := workerScope{project: project, all: crossProject}
-		entries, ok := scope.read(ctx, c, e, strings.TrimSpace(query), &counts)
+		entries, ok := c.readSharedFacts(ctx, strings.TrimSpace(query), scope)
 		if !ok {
 			return nil, "unavailable", false
 		}
+		id, p := authorize(ctx)
+		allowed := id == task && p == project && !c.host.OutwardReader(ctx) && (!scope.all || c.crossProjectSearch(ctx))
 		if ctx.Err() != nil {
 			return nil, "unavailable", false
 		}
-		if id, p := authorize(ctx); id != task || p != project || p != "" && !workerProject(e, p) || ctx.Err() != nil {
-			if crossProject && ctx.Err() != nil {
-				return nil, "unavailable", false
-			}
+		if !allowed || project != "" && !workerProject(e, project) {
 			return nil, "", false
 		}
-		if c.host.OutwardReader(ctx) || versioned && source.MemorySourcesGeneration() != generation {
-			return nil, "", false
+		facts := scope.visible(e, entries, &counts)
+		if len(facts) == 0 {
+			return nil, "empty", false
 		}
-		if scope.all && !c.crossProjectSearch(ctx) {
-			return nil, "", false
+		note := i18n.T(c.host.Lang(ctx), "assistant-settings_tool.agent_memory_notice")
+		rows := make([]assistantwire.KBAgentMatch, 0, len(facts))
+		for _, fact := range facts {
+			text := memoryapp.FactLine(fact.Assistant("").Text)
+			if len(fact.projects) > 0 {
+				text = "[project:" + strings.Join(fact.projects, ", project:") + "] " + text
+			} else if scope.all {
+				// Say so, or the worker could take a general note for its own project's.
+				text = "[no project] " + text
+			}
+			row := assistantwire.KBAgentMatch{Kind: "memory", ID: proto.AssistantEntryID(fact.ID()), Text: text, Note: note}
+			if at := fact.SourceTime(); !at.IsZero() {
+				row.UpdatedAt = &at
+			}
+			ids = append(ids, row.ID)
+			rows = append(rows, row)
 		}
-		// Delivery rechecks current local grants. Ignore writes during recall,
-		// then retry only the local checks once if their snapshot changed.
-		for attempt := 0; attempt < 2; attempt++ {
-			var mutation uint64
-			if crossProject {
-				mutation = e.Store.MutationVersion()
-			}
-			rows, status, limited := scope.deliver(ctx, c, e, entries)
-			if crossProject {
-				if ctx.Err() != nil {
-					return nil, "unavailable", false
-				}
-				if c.host.OutwardReader(ctx) || !c.crossProjectSearch(ctx) ||
-					versioned && source.MemorySourcesGeneration() != generation {
-					return nil, "", false
-				}
-				if e.Store.MutationVersion() != mutation {
-					continue
-				}
-			}
-			for _, row := range rows {
-				ids = append(ids, row.ID)
-			}
-			return rows, status, limited
-		}
-		return nil, "unavailable", false
+		return rows, "ok", false
 	}
 }
 
@@ -136,28 +97,6 @@ func workerProject(e *kb.Engine, slug string) bool {
 // search paths apply.
 func WorkerProjectAllowed(e *kb.Engine, slug string) bool { return workerProject(e, slug) }
 
-// Require an explicit grant for the current document. Older shared coordinates may predate revision digests.
-func workerSource(e *kb.Engine, ref, project string) bool {
-	if kind, id, ok := kb.SummarySourceEntity(ref); ok {
-		return kind == kb.KindProject && id == project && workerProject(e, id) && !e.ArchiveHidden(kind, id) && e.Store.HasProjectEvidence(id)
-	}
-	// Imported Markdown has no host document. The negotiated worker read
-	// enforces its live visibility and purge state in the provider ledger.
-	if name, ok := strings.CutPrefix(ref, "external:"); ok {
-		return safeOpaqueSegment(name) && strings.HasSuffix(name, ".md") && !strings.Contains(name, ":") && !e.ArchiveHidden(kb.KindDoc, name)
-	}
-	doc := workerDocument(e, ref)
-	if doc == nil {
-		return false
-	}
-	for _, slug := range doc.Projects {
-		if slug != project || !workerProject(e, slug) {
-			return false
-		}
-	}
-	return true
-}
-
 func workerDocument(e *kb.Engine, ref string) *kb.Item {
 	kind, id, ok := retainedSourceEntity(ref)
 	if !ok || kind != kb.KindDoc || !strings.HasPrefix(ref, "shared:") || kb.SafeID(id) != id || e.ArchiveHidden(kind, id) {
@@ -170,8 +109,7 @@ func workerDocument(e *kb.Engine, ref string) *kb.Item {
 	return doc
 }
 
-// A batch may contain many results for one project. Rebuild this snapshot
-// for every delivery attempt, including retries after a prepared handoff.
+// A batch may contain many results for one project.
 type projectChecks map[string]func(string) (time.Time, bool)
 
 func (checks projectChecks) verify(e *kb.Engine, ref, text string) (time.Time, bool) {
@@ -185,125 +123,26 @@ func (checks projectChecks) verify(e *kb.Engine, ref, text string) (time.Time, b
 	return checks[id](text)
 }
 
-func (checks projectChecks) worker(e *kb.Engine, entry memoryapp.Entry, project string, counts *workerRecallCounts) (memoryapp.Entry, bool) {
-	text := entry.Assistant("").Text
-	ok := entry.AllSources(func(ref string) bool {
-		if !workerSource(e, ref, project) {
-			return false
-		}
-		stamp, valid := checks.verify(e, ref, text)
-		if !valid && counts != nil {
-			counts.projectDenied++
-		}
-		entry = entry.AtObservation(stamp)
-		return valid
-	})
-	return entry, ok
-}
-
 // Only aggregate counts reach the journal. Never log queries or rejected text.
 type workerRecallCounts struct {
-	merged, screened, projectDenied, verified int
+	merged, projectDenied, verified int
 }
 
-// Search and handoff use the same authenticated project and live source checks.
-func (c *Component) sharedFacts(ctx context.Context, e *kb.Engine, query, project string) ([]memoryapp.Entry, bool) {
-	return c.readSharedFacts(ctx, e, query, project, &workerRecallCounts{})
-}
-
-func (c *Component) readSharedFacts(ctx context.Context, e *kb.Engine, query, project string, counts *workerRecallCounts) ([]memoryapp.Entry, bool) {
-	scope := workerScope{project: project}
-	return scope.read(ctx, c, e, query, counts)
-}
-
-func (scope *workerScope) read(ctx context.Context, c *Component, e *kb.Engine, query string, counts *workerRecallCounts) ([]memoryapp.Entry, bool) {
-	project := scope.project
+// readSharedFacts returns the engine's shared candidates in its own order.
+// Search and handoff then apply the same workerScope to them.
+func (c *Component) readSharedFacts(ctx context.Context, query string, scope workerScope) ([]memoryapp.Entry, bool) {
 	reader, ok := c.memorySource.(memorySearchReader)
 	if !ok || !reader.PrimaryMemoryConfigured() {
 		return nil, false
 	}
-	params := wire.MemoryEntriesParams{Query: query, Layers: []string{"fact"}}
-	if scope.all {
-		params.AllSharedProjects = true
-	} else if project != "" {
-		params.Projects = []string{project}
+	params := wire.MemoryEntriesParams{Query: query, Layers: []string{"fact"}, AllSharedProjects: scope.all}
+	if !scope.all && scope.project != "" {
+		params.Projects = []string{scope.project}
 	}
 	// The handoff opening read owns a deadline without a named scope:
 	// its caller deadline is exempt from both shared and scope failure counts.
-	reads := primaryFactReads(ctx, reader, params, false, extwire.MemoryTimeoutScopeUnspecified, project)
-	merged, ok := mergePrimaryRecall(ctx, reads, true)
-	if !ok {
-		return nil, false
-	}
-	if scope.all && (len(reads) != 1 || len(reads[0].Pages) == 0 || !reads[0].Pages[0].AllSharedProjects) {
-		// Legacy peer: apply the original task-only rules on both passes.
-		scope.all = false
-		if project != "" {
-			params.Projects = []string{project}
-		}
-	}
-	scene := memoryapp.NewScene("", "", params.Projects, "").ForTask()
-	checks := projectChecks{}
-	var allowed []memoryapp.Entry
-	counts.merged = len(merged.Entries())
-	for _, entry := range merged.Entries() {
-		if ctx.Err() != nil {
-			return nil, false
-		}
-		if !scope.all && (!scene.Includes(entry) || !entry.WorkerFact(project)) {
-			continue
-		}
-		text := entry.Assistant("").Text
-		if !credentialText(text) && !privateFactText(text) && !kb.AutomatedStatus(text) {
-			counts.screened++
-			if checked, _, ok := scope.check(checks, e, entry, counts); ok {
-				allowed = append(allowed, checked)
-			}
-		}
-	}
-	counts.verified = len(allowed)
-	return allowed, ctx.Err() == nil
-}
-
-func (c *Component) workerFacts(ctx context.Context, e *kb.Engine, entries []memoryapp.Entry, project string) ([]assistantwire.KBAgentMatch, string, bool) {
-	return (workerScope{project: project}).deliver(ctx, c, e, entries)
-}
-
-func (scope workerScope) deliver(ctx context.Context, c *Component, e *kb.Engine, entries []memoryapp.Entry) ([]assistantwire.KBAgentMatch, string, bool) {
-	var local []assistantwire.KBAgentMatch
-	note := i18n.T(c.host.Lang(ctx), "assistant-settings_tool.agent_memory_notice")
-	var rows []assistantwire.KBAgentMatch
-	checks := projectChecks{}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil, "unavailable", false
-		}
-		text := memoryapp.FactLine(entry.Assistant("").Text)
-
-		_, projects, ok := scope.check(checks, e, entry, nil)
-		if !ok {
-			continue
-		}
-		if len(projects) > 0 {
-			text = "[project:" + strings.Join(projects, ", project:") + "] " + text
-		} else if scope.all {
-			// Say so, or the worker could take a general note for its own project's.
-			text = "[no project] " + text
-		}
-		row := assistantwire.KBAgentMatch{Kind: "memory", ID: proto.AssistantEntryID(entry.ID()), Text: text, Note: note}
-		if slices.Contains(projects, scope.project) {
-			local = append(local, row)
-		} else {
-			rows = append(rows, row)
-		}
-	}
-	if len(local) > 0 {
-		rows = append(local, rows...)
-	}
-	if len(rows) == 0 {
-		return nil, "empty", false
-	}
-	return rows, "ok", false
+	merged, ok := mergePrimaryRecall(ctx, primaryFactReads(ctx, reader, params, false, extwire.MemoryTimeoutScopeUnspecified, scope.project), true)
+	return merged.Entries(), ok && ctx.Err() == nil
 }
 
 // HandoffFacts runs before a worker session exists. The dispatch host owns
@@ -324,8 +163,6 @@ func (c *Component) prepareHandoff(ctx context.Context, query, project, lang str
 	trace.outcome = "todo_denied"
 	ctx, cancel := context.WithTimeout(ctx, memoryapp.HandoffReadTimeout)
 	defer cancel()
-	// Screen the original text before stripping quoted replies; quotes may
-	// contain credentials, while only the user's new text is searched.
 	if !memoryQueryAllowed(query) || c.host.OutwardReader(ctx) || !authorize(ctx) {
 		if !memoryQueryAllowed(query) {
 			trace.outcome = "query_denied"
@@ -349,7 +186,8 @@ func (c *Component) prepareHandoff(ctx context.Context, query, project, lang str
 	if versioned {
 		generation = source.MemorySourcesGeneration()
 	}
-	facts, ok := c.readSharedFacts(ctx, e, query, project, &trace.counts)
+	scope := workerScope{project: project}
+	entries, ok := c.readSharedFacts(ctx, query, scope)
 	if !ok || !authorize(ctx) || project != "" && !workerProject(e, project) || ctx.Err() != nil {
 		switch {
 		case ctx.Err() == context.DeadlineExceeded:
@@ -364,6 +202,7 @@ func (c *Component) prepareHandoff(ctx context.Context, query, project, lang str
 		return nil, nil
 	}
 	trace.outcome = "prepared"
+	facts := memoryEntries(scope.visible(e, entries, &trace.counts))
 	rows := memoryapp.SharedOpening(facts, lang)
 	trace.selected = len(rows)
 	if len(rows) == 0 {
@@ -384,12 +223,7 @@ func (c *Component) prepareHandoff(ctx context.Context, query, project, lang str
 		if send.Err() != nil || c.host.OutwardReader(send) || !authorize(send) || project != "" && !workerProject(e, project) {
 			return false
 		}
-		checks := projectChecks{}
-		for _, fact := range selectedFacts {
-			if _, ok := checks.worker(e, fact, project, nil); !ok {
-				return false
-			}
-		}
-		return send.Err() == nil && (!versioned || source.MemorySourcesGeneration() == generation)
+		visible := scope.visible(e, selectedFacts, &workerRecallCounts{})
+		return send.Err() == nil && len(visible) == len(selectedFacts) && (!versioned || source.MemorySourcesGeneration() == generation)
 	}
 }

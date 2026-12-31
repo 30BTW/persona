@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -334,6 +335,16 @@ func newBackfillFixture(t *testing.T, nonMainLegacy bool) *backfillFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := kbStore.PutChat(&kb.Chat{
+		ID:                 kb.ChatID("lark", "ops"),
+		Source:             "lark",
+		SourceID:           "ops",
+		Name:               "Orchard",
+		Kind:               "group",
+		CommunicationStyle: "Keep updates short",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	spaceKindCfg, err := json.Marshal(assistantwire.TrackKindConfig{
 		Schema:            assistantwire.TrackKindSchema,
@@ -361,6 +372,7 @@ func newBackfillFixture(t *testing.T, nonMainLegacy bool) *backfillFixture {
 			{Slug: "qa-ops", Kind: "space", Title: "QA Ops", Template: "space"},
 		},
 		spaces: map[string]string{
+			"qa-main":  "",
 			"qa-ops-1": "qa-ops",
 		},
 	}
@@ -430,6 +442,21 @@ func newBackfillFixture(t *testing.T, nonMainLegacy bool) *backfillFixture {
 	}
 	ext.resetCalls()
 	return &backfillFixture{svc: svc, ext: ext}
+}
+
+func TestMainTurnKeepsLocalContactAndChatStyles(t *testing.T) {
+	f := newBackfillFixture(t, false)
+	r := &kbtoolstest.TurnReader{}
+	r.Configured = true
+	f.svc.SetExtensions(r)
+	got := f.svc.Context(t.Context(), assistant.ContextParams{
+		MachineID: "qa-machine",
+		SessionID: "qa-main",
+		Query:     "Update Morgan Avery and Orchard",
+	}).Text
+	if !strings.Contains(got, "Lead with status then blockers") || !strings.Contains(got, "Keep updates short") || r.Primary != 1 {
+		t.Fatalf("primary reads = %d, context = %q", r.Primary, got)
+	}
 }
 
 func startSyntheticTaskSession(t *testing.T, svc *assistant.Service, space, prompt string) string {

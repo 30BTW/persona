@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -394,8 +393,11 @@ func (p *retiringSummaryWriter) SupersedeMemorySummary(_ context.Context, _ kbwi
 
 func TestRetainWithdrawsBlockedAndDeletedSummaries(t *testing.T) {
 	c, e, store, _ := newSourceEventHarness(t)
-	var writes int
-	p := &retiringSummaryWriter{retainTestProvider: &retainTestProvider{configured: true, consumer: "writer", write: func(_ kbwire.DurableEvent, _ kbwire.RetainMaterial) error { writes++; return nil }}}
+	var writes []kbwire.RetainMaterial
+	p := &retiringSummaryWriter{retainTestProvider: &retainTestProvider{configured: true, consumer: "writer", write: func(_ kbwire.DurableEvent, m kbwire.RetainMaterial) error {
+		writes = append(writes, m)
+		return nil
+	}}}
 	c.BindExtensions(p)
 	putRetainSummary(t, e, "removed", "Before deletion", nil)
 	putRetainSummary(t, e, "classified", "Before classification", nil)
@@ -404,8 +406,8 @@ func TestRetainWithdrawsBlockedAndDeletedSummaries(t *testing.T) {
 	}
 	e.WritePersonSummary("editor")
 	consume := func() (int, error) { return consumeRetainTest(t, c, e, store, p.consumer, time.Now()) }
-	if n, err := consume(); n != 3 || err != nil || writes != 3 {
-		t.Fatal(n, err, writes)
+	if n, err := consume(); n != 3 || err != nil || len(writes) != 3 {
+		t.Fatal(n, err, len(writes))
 	}
 	if _, err := e.DeleteProject("removed", time.Now()); err != nil {
 		t.Fatal(err)
@@ -413,72 +415,19 @@ func TestRetainWithdrawsBlockedAndDeletedSummaries(t *testing.T) {
 	if _, err := e.ApplyUser(kb.KindProject, "classified", kb.UserUpdate{SensitiveCategories: []string{"health"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Store.PutSummary(kb.KindPerson, "editor", "[用户原话] Private view"); err != nil {
+	const updated = "[用户原话] Private view" // i18n-ignore: profile marker
+	if err := e.Store.PutSummary(kb.KindPerson, "editor", updated); err != nil {
 		t.Fatal(err)
-	} // i18n-ignore: profile marker
+	}
 	p.fail = true
 	if n, err := consume(); n != 0 || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(n, err)
 	}
 	p.fail = false
-	if n, err := consume(); n != 3 || err != nil || writes != 3 || !slices.Equal(p.retired, []kbwire.SourceID{"project:removed", "project:classified", "person:editor"}) {
-		t.Fatal(n, err, writes, p.retired)
+	if n, err := consume(); n != 3 || err != nil || len(writes) != 4 || !slices.Equal(p.retired, []kbwire.SourceID{"project:removed", "project:classified"}) {
+		t.Fatal(n, err, len(writes), p.retired)
 	}
-}
-
-func TestDiskSummaryPrivacyBlockAndRetry(t *testing.T) {
-	h := newFakeHub()
-	var logs []string
-	h.setLogf(func(format string, args ...any) {
-		logs = append(logs, fmt.Sprintf(format, args...))
-	})
-	c := &Component{host: h, memoryRetainer: &retainTestProvider{}}
-	st, err := kb.NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.RecordSourceEvents = func() bool { return true }
-	e := &kb.Engine{Store: st}
-	if err := st.PutProject(&kb.Project{Slug: "bridge", Name: "Private title", Status: "active"}); err != nil {
-		t.Fatal(err)
-	}
-	path := st.Path(kb.KindProject, "bridge", "summary.md")
-	edit := func(body string, age time.Duration) *kbwire.RetainMaterial {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		stamp := time.Now().Add(-age)
-		if err := os.Chtimes(path, stamp, stamp); err != nil {
-			t.Fatal(err)
-		}
-		e.ReconcileProjectSummaries(t.Context())
-		events, err := st.SourceEventReceipts(0, 10)
-		if err != nil || len(events) == 0 {
-			t.Fatalf("read summary receipts: count=%d err=%v", len(events), err)
-		}
-		event := events[len(events)-1]
-		m, err := c.retainSummaryMaterial(t.Context(), e, "writer", event.SourceRefs[0], nil, event)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	if edit("Build contact +1 (202) 555-0142.", 2*time.Minute) != nil {
-		t.Fatal("privacy check allowed restricted content")
-	}
-	e.ReconcileProjectSummaries(t.Context())
-	sourceEventHead(t, e, 1)
-	const clean = "Build ready for review."
-	if m := edit(clean, time.Minute); m == nil || m.Content != clean {
-		t.Fatal("clean revision was not available for delivery")
-	}
-	sourceEventHead(t, e, 2)
-	want := []string{
-		"kb: retain position=1 status=sensitive",
-		"kb: project=bridge reason=summary_privacy_check",
-	}
-	if !slices.Equal(logs, want) {
-		t.Fatal("expected the retain outcome and a project privacy diagnostic without content")
+	if got := writes[3]; got.Ref.SourceID != "person:editor" || got.Content != updated+"\n" {
+		t.Fatalf("unexpected summary write: %s %q", got.Ref.SourceID, got.Content)
 	}
 }

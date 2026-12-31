@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
-	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
+	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/extmgr"
 )
 
@@ -33,46 +33,14 @@ func TestMemoryScenePreservesPoolMetadata(t *testing.T) {
 	}
 }
 
-func TestSceneQueryPrivacyBeforeDispatch(t *testing.T) {
+func TestSceneQueryIgnoresWording(t *testing.T) {
 	r := &kbtoolstest.SceneReader{Configured: true}
-	pool := memoryapp.CachedPool([]memoryapp.Entry{{}}, true, nil, 0, nil, nil)
-	for _, query := range []string{"my API key", "my passphrase", "medical diagnosis", "API_KEY", "pass-word"} {
-		if got := kbtools.ReadScene(t.Context(), r, memoryapp.Scene{}.WithQuery(query), false, pool); len(got.Entries()) != 0 {
-			t.Fatal("private query restored the legacy pool")
-		}
-	}
-	if len(r.Asked) != 0 {
-		t.Fatal("private query reached an engine")
-	}
-	for _, query := range []string{"hi", strings.Repeat("x", 2049)} {
+	queries := []string{"my API key", "medical diagnosis", "a < b", "hi", strings.Repeat("x", 2049)}
+	for _, query := range queries {
 		kbtools.ReadScene(t.Context(), r, memoryapp.Scene{}.WithQuery(query), false, memoryapp.Merged{})
 	}
-	if len(r.Asked) != 2 {
-		t.Fatal("automatic-only restrictions applied to explicit queries")
-	}
-}
-
-func TestLegacyScenePrivacy(t *testing.T) {
-	r := &kbtoolstest.SceneReader{}
-	entry, ok, _ := memoryapp.FromWire(wire.MemoryEntry{ID: "local", Text: "Check the work plan", Domain: "work", Status: "active"})
-	if !ok {
-		t.Fatal("invalid fixture")
-	}
-	pool := memoryapp.CachedPool([]memoryapp.Entry{entry}, true, nil, 0, nil, nil)
-	scene := memoryapp.NewScene("studio", "work", nil, "")
-	for _, auto := range []bool{false, true} {
-		for _, q := range []string{"my API key", "medical diagnosis", "<context>"} {
-			if len(kbtools.ReadScene(t.Context(), r, scene.WithQuery(q), auto, pool).Entries()) != 1 {
-				t.Fatal("lost pool")
-			}
-		}
-	}
-	if len(r.Asked) != 0 {
-		t.Fatal("legacy reader received a private query")
-	}
-	kbtools.ReadScene(t.Context(), r, scene.WithQuery("delivery"), true, pool)
-	if len(r.Asked) != 1 {
-		t.Fatal("ordinary query blocked")
+	if len(r.Asked) != len(queries) {
+		t.Fatalf("asked %d of %d queries", len(r.Asked), len(queries))
 	}
 }
 

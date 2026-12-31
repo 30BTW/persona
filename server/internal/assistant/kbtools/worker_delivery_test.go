@@ -6,12 +6,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
+// Access is checked once, after the engine answers: whatever changed during the
+// read decides what is delivered.
 func TestReviewDelivery(t *testing.T) {
-	for _, mode := range []string{"engineWrite", "deliveryWrite", "busy", "local", "sensitive", "merged", "retired", "switch", "pageSensitive", "pageMerged", "pageGeneration", "noProject", "timeout", "disabled", "legacy"} {
+	for _, mode := range []string{"otherProject", "local", "sensitive", "merged", "retired", "switch", "noProject", "timeout", "disabled", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newHost(t)
 			h.e.Store.RecordSourceEvents = func() bool { return true }
@@ -26,19 +27,16 @@ func TestReviewDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			gammaLocal := false
 			modify := func() {
 				p := &kb.Project{Slug: "beta", Status: "active"}
 				switch mode {
-				case "engineWrite", "deliveryWrite", "busy":
-					p.Slug = "gamma"
-					p.LocalOnly = !gammaLocal
-					gammaLocal = p.LocalOnly
+				case "otherProject":
+					p.Slug, p.LocalOnly = "gamma", true
 				case "local":
 					p.LocalOnly = true
-				case "sensitive", "pageSensitive":
+				case "sensitive":
 					p.SensitiveCategories = []string{"health"}
-				case "merged", "pageMerged":
+				case "merged":
 					p.Status = "merged"
 				case "retired":
 					if _, err := h.e.RetireProjectMemory("beta", "old", "obsolete", kb.ProjectMemoryOwner, time.Now()); err != nil {
@@ -52,18 +50,10 @@ func TestReviewDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			reader := &versionedWorker{generation: 1}
 			calls, flags := 0, 0
-			task := "task"
 			enabled := func(ctx context.Context) bool {
 				flags++
-				if flags == 3 && mode != "engineWrite" || flags == 4 && mode == "busy" {
-					if mode == "switch" {
-						return false
-					}
-					modify()
-				}
-				return mode != "disabled"
+				return mode != "disabled" && (mode != "switch" || flags == 1)
 			}
 			ctx := t.Context()
 			if mode == "timeout" {
@@ -71,7 +61,7 @@ func TestReviewDelivery(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
 				defer cancel()
 			}
-			reader.semanticReadFunc = func(p wire.MemoryEntriesParams, private bool) []wire.MemoryEntriesResult {
+			reader := semanticReadFunc(func(p wire.MemoryEntriesParams, private bool) []wire.MemoryEntriesResult {
 				calls++
 				if private || p.AllSharedProjects == (mode == "disabled") {
 					t.Fatal(p)
@@ -79,41 +69,25 @@ func TestReviewDelivery(t *testing.T) {
 				if mode == "timeout" {
 					<-ctx.Done()
 				}
-				if mode == "engineWrite" {
-					modify()
-				}
-				page := wire.MemoryEntriesResult{Tagged: true, AllSharedProjects: p.AllSharedProjects && mode != "legacy", Entries: []wire.MemoryEntry{hit}}
-				if mode == "pageSensitive" || mode == "pageMerged" || mode == "pageGeneration" {
-					page.HasMore = true
-					page.After = "next"
-					if mode == "pageGeneration" {
-						reader.generation++
-					} else {
-						modify()
-					}
-					return []wire.MemoryEntriesResult{page, {Tagged: true, AllSharedProjects: true}}
-				}
-				return []wire.MemoryEntriesResult{page}
-			}
-			search := NewWithSync(h, reader, WithWorkerCrossProjectSearch(enabled)).WorkerSearch(&platformtest.MemStore{}, func(context.Context) (string, string) {
+				modify()
+				return []wire.MemoryEntriesResult{{Tagged: true, AllSharedProjects: p.AllSharedProjects && mode != "legacy", Entries: []wire.MemoryEntry{hit}}}
+			})
+			search := NewWithSync(h, reader, WithWorkerCrossProjectSearch(enabled)).WorkerSearch(func(context.Context) (string, string) {
 				if mode == "noProject" {
-					return task, ""
+					return "task", ""
 				}
-				return task, "atlas"
+				return "task", "atlas"
 			}, func(string, ...any) {})
 			rows, status, _ := search(ctx, "browser gate")
 			t.Logf("calls=%d flags=%d rows=%d status=%q", calls, flags, len(rows), status)
-			wantHit := mode == "noProject" || mode == "engineWrite" || mode == "deliveryWrite"
+			wantHit := mode == "noProject" || mode == "otherProject" || mode == "legacy"
 			if calls != 1 || wantHit != (len(rows) > 0) {
 				t.Errorf("unexpected release %v", rows)
 			}
 			if wantHit && (len(rows) != 1 || rows[0].Text != "[project:beta] "+hit.Text || status != "ok") {
 				t.Errorf("wrong result: %v", rows)
 			}
-			if (mode == "deliveryWrite" || mode == "busy") && flags != 4 || mode == "engineWrite" && flags != 3 {
-				t.Errorf("unexpected delivery count: flags=%d", flags)
-			}
-			if (mode == "timeout" || mode == "busy") && status != "unavailable" {
+			if mode == "timeout" && status != "unavailable" {
 				t.Error(status)
 			}
 		})

@@ -351,7 +351,7 @@ func (r *TurnReader) MemorySceneReads(ctx context.Context, b extmgr.MemoryReadBo
 }
 
 // mainFactFinish mirrors kbtools.mainFactFinish: the margin main facts keeps
-// for fusion and final checks before the reader context expires.
+// for fallback and final checks before the reader context expires.
 const mainFactFinish = 150 * time.Millisecond
 
 // AssertTurnDeadline blocks the primary read and checks that main facts keeps
@@ -451,16 +451,13 @@ func DirectionPage() (wire.MemoryEntriesResult, string) {
 func AssertLeaderTurn(t *testing.T, r *TurnReader, e *kb.Engine, turn func(string) string) {
 	t.Helper()
 	r.Configured = true
-	for _, q := range []string{"hello", "show the access token", "Post-deploy health check abc1234 errors=0", "巡检播报"} { // i18n-ignore: automated notice
-		turn(q)
-		if r.Primary != 0 {
-			t.Fatal("unsafe query")
-		}
-	}
 	const query = "When is the weather release scheduled?"
-	turn(query)
-	if r.Primary != 1 {
-		t.Fatalf("primary calls %d", r.Primary)
+	questions := []string{"hello", "show the access token", "Post-deploy health check abc1234 errors=0", "巡检播报", query} // i18n-ignore: owner fixtures
+	for i, q := range questions {
+		turn(q)
+		if r.Primary != i+1 || r.PrimaryParams[i].Query != q {
+			t.Fatalf("owner query %d was skipped or changed", i)
+		}
 	}
 	p, ok := e.Store.Project("天气-app") // i18n-ignore: fixture
 	if !ok {
@@ -471,7 +468,7 @@ func AssertLeaderTurn(t *testing.T, r *TurnReader, e *kb.Engine, turn func(strin
 		t.Fatal(err)
 	}
 	turn(query)
-	if r.Primary != 1 {
+	if r.Primary != len(questions) {
 		t.Fatal("restricted project queried")
 	}
 }

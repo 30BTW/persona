@@ -19,7 +19,6 @@ const (
 	injectSystemMessage = "system_message"
 	injectQueryFiltered = "query_filtered"
 	injectCallerDenied  = "caller_denied"
-	injectScreenDenied  = "info_screen_denied"
 	injectKnowledgeDown = "knowledge_unavailable"
 	injectProjectHidden = "project_hidden"
 
@@ -30,9 +29,8 @@ const (
 	injectSourceIncomplete  = "source_incomplete"
 	injectSourceEmpty       = "source_empty"
 
-	// Post-read filtering and the shared mutation fence.
+	// Post-read filtering.
 	injectCandidatesFiltered = "candidates_filtered"
-	injectKBChanged          = "kb_changed_during_read"
 	injectEmpty              = "empty"
 
 	injectDelivered = "delivered"
@@ -63,8 +61,7 @@ type injectTrace struct {
 
 	mu       sync.Mutex
 	reason   string
-	recent   string    // optional history outcome, independent of the final reason
-	branches time.Time // zero until both reads start
+	branches time.Time // zero until recall starts
 	local    injectBranch
 	semantic injectBranch
 	state    string // how the provider read ended
@@ -96,7 +93,7 @@ func (tr *injectTrace) queries(asked, searched int) {
 func (tr *injectTrace) branchesStarted() { tr.update(func() { tr.branches = time.Now() }) }
 
 func (tr *injectTrace) localDone(rows int) {
-	tr.update(func() { tr.local = injectBranch{true, time.Since(tr.branches), rows} })
+	tr.update(func() { tr.local = injectBranch{true, time.Since(tr.branches) - tr.semantic.took, rows} })
 }
 
 func (tr *injectTrace) semanticDone(state string, rows int) {
@@ -215,7 +212,7 @@ func NoteEmpty(ctx context.Context, reason string, entries []memoryapp.Entry) []
 // AutoInjectQuery keeps machine-generated turns out of both entity and main
 // fact retrieval. Older nodes omit the kind and keep their existing behavior.
 func AutoInjectQuery(query, kind string, logf func(string, ...any)) string {
-	if query != "" && (kind == proto.SourceSupervision || kind == proto.SourceNotice) {
+	if query != "" && kind != "" && kind != proto.SourceConversation && kind != proto.SourceExtension {
 		emitAutoInject(logf, injectSystemMessage, 0)
 		return ""
 	}
@@ -260,20 +257,16 @@ func (tr *injectTrace) finish(logf func(string, ...any), entries int) {
 	} else if reason == "" {
 		reason = injectEmpty
 	}
-	recent := ""
-	if tr.recent != "" {
-		recent = " recent=" + tr.recent
-	}
 	if tr.branches.IsZero() {
-		logf("memory auto_inject entries=%d reason=%s elapsed_ms=%d%s", entries, reason, elapsed.Milliseconds(), recent)
+		logf("memory auto_inject entries=%d reason=%s elapsed_ms=%d", entries, reason, elapsed.Milliseconds())
 		return
 	}
-	reads := max(tr.local.took, tr.semantic.took)
+	reads := tr.local.took + tr.semantic.took
 	prep := tr.branches.Sub(tr.start)
-	logf("memory auto_inject entries=%d reason=%s elapsed_ms=%d budget_ms=%d prep_ms=%d local_ms=%d semantic_ms=%d finish_ms=%d semantic=%s local_rows=%d semantic_rows=%d query_bytes=%d searched_bytes=%d%s",
+	logf("memory auto_inject entries=%d reason=%s elapsed_ms=%d budget_ms=%d prep_ms=%d local_ms=%d semantic_ms=%d finish_ms=%d semantic=%s local_rows=%d semantic_rows=%d query_bytes=%d searched_bytes=%d",
 		entries, reason, elapsed.Milliseconds(), tr.budget.Milliseconds(), prep.Milliseconds(),
 		tr.local.ms(), tr.semantic.ms(), (elapsed - prep - reads).Milliseconds(), cmp.Or(tr.state, semanticUnavailable),
-		tr.local.rows, tr.semantic.rows, tr.asked, tr.searched, recent)
+		tr.local.rows, tr.semantic.rows, tr.asked, tr.searched)
 }
 
 // ms is -1 for a read that never finished or was not started.

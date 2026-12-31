@@ -162,9 +162,12 @@ func (in scopeEntry) entry(t rapid.TB) memoryapp.Entry {
 func (f scopeFixture) check(t rapid.TB, s scopeState, in scopeEntry) ([]string, bool) {
 	t.Helper()
 	f.apply(t, s)
-	_, projects, ok := (workerScope{project: "atlas", all: true}).check(projectChecks{}, f.e, in.entry(t), nil)
-	slices.Sort(projects)
-	return projects, ok
+	facts := (workerScope{project: "atlas", all: true}).visible(f.e, []memoryapp.Entry{in.entry(t)}, &workerRecallCounts{})
+	if len(facts) == 0 {
+		return nil, false
+	}
+	slices.Sort(facts[0].projects)
+	return facts[0].projects, true
 }
 
 func drawScopeState(t *rapid.T, label string) scopeState {

@@ -101,7 +101,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 					if anchor := s.anchorContext(ctx, track); anchor != "" {
 						text = appendSnapshotSection(text, anchor)
 					}
-					text = s.conversationMemory(ctx, ctx, p, text, dedup, s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID))
+					text = s.conversationMemory(ctx, p, text, dedup, s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID))
 					text = appendSnapshotSection(text, s.topics().Section(ctx, p.MachineID, p.SessionID, track))
 				}
 			}
@@ -713,7 +713,7 @@ func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) 
 	ctx = memoryapp.WithTurn(ctx, space, p.Query)
 	text := taskapp.ConversationContext(answerLanguage(s.hello(ctx).Locale), task.ID, task.Title, task.Notes, task.DoneAt != nil || task.CancelledAt != nil)
 	dedup := memrecall.NewTurnDedup()
-	text = s.conversationMemory(ctx, ctx, p, text, dedup, s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID))
+	text = s.conversationMemory(ctx, p, text, dedup, s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID))
 	s.beginRecallTurn(ctx, p, dedup)
 	return s.contextResult(ctx, p, text, "", true), true
 }
@@ -725,28 +725,32 @@ func (s *Service) longContext(ctx context.Context, p ContextParams, snapshot str
 	personal := s.canReadPersonalMemory(ctx, machine, session)
 	ordinary := !s.isMain(ctx, session) && !s.supervisionRoleOf(ctx, session).IsLeader() && s.ordinarySideEligible(ctx, session)
 	dynamic := personal && foreground && p.Query != "" && (memoryapp.SceneConfigured(s.memoryExtension) || kbtools.NarrowLocalKBEnabled()) && (s.isMain(ctx, session) || s.supervisionRoleOf(ctx, session).IsLeader() || ordinary)
-	readCtx := ctx
-	if dynamic {
-		var cancel context.CancelFunc
-		readCtx, cancel = context.WithTimeout(ctx, memoryapp.MainReadTimeout)
-		defer cancel()
-	}
 	add := func(section string) { snapshot = appendSnapshotSection(snapshot, section) }
 	if direct {
 		add(s.rulebooks().DirectSection(ctx, memoryapp.SceneConfigured(s.memoryExtension), machine, session, dedup, s.ownersPersonal, func(context.Context, string, string) bool { return personal }, normalizeMemoryLine))
 		add(s.leaderDecisionsSection(ctx, machine, session))
 	} else {
-		if dynamic && !s.isMain(ctx, session) && (ordinary || s.assembleForConversation(ctx, session, memoryapp.RoleRecall).Scene.CallerScene() == wire.MemoryCallerSceneOwnerLeader) {
-			snapshot = s.withStandingMemoryWith(ctx, machine, session, snapshot, dedup, personal) // MainFacts owns per-question read and preflight.
+		if dynamic {
+			// MainFacts owns the per-question read.
+			snapshot = s.withStandingMemoryWith(ctx, machine, session, snapshot, dedup, personal)
+			if s.isMain(ctx, session) {
+				f := s.assembleForConversation(ctx, session, memoryapp.RoleRecall)
+				styles, _ := f.Scene.Dynamic(nil, f.MemoryLang, memoryMainEntityMax, dedup, normalizeMemoryLine, nil, func() []string {
+					return s.mainKBEntityStyleLines(ctx, machine, session, strings.ToLower(memoryapp.TurnEntityQuery(p.Query)), f.MemoryLang)
+				})
+				add(styles)
+			}
 		} else {
-			snapshot = s.conversationMemory(ctx, readCtx, p, snapshot, dedup, personal)
+			snapshot = s.conversationMemory(ctx, p, snapshot, dedup, personal)
 		}
 		snapshot = s.withLeaderMemoryWith(ctx, machine, session, snapshot, dedup)
 		if foreground {
 			add(s.topics().Section(ctx, machine, session, ""))
 		}
 	}
-	if dynamic && !kbtools.AutoInjectExhausted(readCtx, s.logf) {
+	if dynamic && !kbtools.AutoInjectExhausted(ctx, s.logf) {
+		readCtx, cancel := context.WithTimeout(ctx, memoryapp.MainReadTimeout)
+		defer cancel()
 		section, injected := s.mainFactsSection(readCtx, p, snapshot, dedup)
 		add(section)
 		if len(injectedOut) > 0 && injectedOut[0] != nil {
@@ -779,7 +783,7 @@ func (s *Service) mainFactsSection(ctx context.Context, p ContextParams, snapsho
 			return s.rulebooks().MainWorkingText(read, p.MachineID, p.SessionID, s.canReadPersonalMemory)
 		})
 	}
-	facts := kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithLogger(s.logf)).MainFacts(personal, p.Query, infoTagOf(s).MainQueryScreen(f.Topic, !s.noInfoTag), kbtools.RecentMainTurns(s.recentTurns, p.MachineID, p.SessionID))
+	facts := kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithLogger(s.logf)).MainFacts(personal, p.Query)
 	if len(facts) == 0 || pendingClear && (!infoTagOf(s).ConfirmedClear(ctx, p.SessionID) || s.sessionSpacePolicyBlocked(ctx, p.MachineID, p.SessionID)) {
 		return kbtools.DropAutoInject(ctx, kbtools.InjectAccessChanged) // an empty read keeps its own reason
 	}
@@ -801,7 +805,7 @@ func (s *Service) mainFactsSection(ctx context.Context, p ContextParams, snapsho
 	return section, injected
 }
 
-func (s *Service) conversationMemory(ctx, readCtx context.Context, p ContextParams, text string, dedup *memrecall.TurnDedup, personal bool) string {
+func (s *Service) conversationMemory(ctx context.Context, p ContextParams, text string, dedup *memrecall.TurnDedup, personal bool) string {
 	text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup, personal)
-	return appendSnapshotSection(text, s.entityMemorySectionWith(readCtx, p.MachineID, p.SessionID, p.Query, dedup, personal))
+	return appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup, personal))
 }

@@ -41,7 +41,7 @@ func TestWorkerProjectKnowledgeGuidance(t *testing.T) {
 			before, _, ok := strings.Cut(got, notes)
 			if !ok || !strings.Contains(before, "supervisor") || !strings.Contains(before, `kb_agent_search {"query":"Why was rollout paused?"}`) ||
 				strings.Contains(before, "kb_agent_read") || strings.Contains(before, "agent-notes.md") || strings.Contains(before, "by meaning") ||
-				!strings.Contains(before, "256 bytes") || !strings.Contains(before, "20") || !strings.Contains(before, "scope") {
+				!strings.Contains(before, "(256 bytes max)") || !strings.Contains(before, "scope") {
 				t.Errorf("missing guidance before original notes: %s", got)
 			}
 			// Index mode must never advertise kb_agent_read when no published note path was verified.

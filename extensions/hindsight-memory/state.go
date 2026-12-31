@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -366,7 +367,10 @@ func readLedgerFile(path string, maxBytes int64) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, errNotRegular
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	var buf bytes.Buffer
+	buf.Grow(int(info.Size()) + bytes.MinRead)
+	_, err = buf.ReadFrom(io.LimitReader(f, maxBytes+1))
+	raw := buf.Bytes()
 	if err != nil || int64(len(raw)) > maxBytes {
 		return nil, errNotRegular
 	}
@@ -374,6 +378,17 @@ func readLedgerFile(path string, maxBytes int64) ([]byte, error) {
 }
 
 func (b *bank) loadState() (bankState, error) {
+	return b.readState(nil)
+}
+
+// Only recall can reuse an immutable decode. Writers always get fresh maps.
+// Read the file on both sides of the RPC, even when its size is unchanged.
+type recallLedger struct {
+	raw   []byte
+	state bankState
+}
+
+func (b *bank) readState(cache *heldRecalls) (bankState, error) {
 	state := bankState{Documents: map[string]documentRecord{}, Models: map[string]modelRecord{}, Receipts: map[string]savedReceipt{}}
 	if err := checkBankDir(filepath.Dir(b.file)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -385,11 +400,22 @@ func (b *bank) loadState() (bankState, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
-	if err != nil || json.Unmarshal(raw, &state) != nil || state.Documents == nil || state.Models == nil || state.Receipts == nil {
+	if err != nil {
+		return bankState{}, stateError()
+	}
+	if cache != nil {
+		if prior := cache.ledger.Load(); prior != nil && bytes.Equal(prior.raw, raw) {
+			return prior.state, nil
+		}
+	}
+	if json.Unmarshal(raw, &state) != nil || state.Documents == nil || state.Models == nil || state.Receipts == nil {
 		return bankState{}, stateError()
 	}
 	state.retirePrivateSummaries()
 	state.retireEpochs()
+	if cache != nil {
+		cache.ledger.Store(&recallLedger{raw, state})
+	}
 	return state, nil
 }
 

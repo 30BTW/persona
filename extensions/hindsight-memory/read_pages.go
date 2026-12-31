@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -25,8 +26,9 @@ const (
 // The cursor fingerprint then rejects any different request or result. A nil
 // heldRecalls holds nothing.
 type heldRecalls struct {
-	mu   sync.Mutex
-	held map[string]heldRecall
+	ledger atomic.Pointer[recallLedger]
+	mu     sync.Mutex
+	held   map[string]heldRecall
 }
 
 type heldRecall struct {

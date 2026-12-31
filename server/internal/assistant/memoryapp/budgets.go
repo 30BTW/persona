@@ -7,17 +7,15 @@ const (
 	HandoffFactMax = 1536
 	SpaceEntityMax = 2560
 	MainEntityMax  = 1536
-	SearchTimeout  = 1500 * time.Millisecond
+	// Allow a 2.5 s engine read plus 150 ms for delivery checks and 50 ms for setup.
+	MainReadTimeout    = 2700 * time.Millisecond
+	SearchTimeout      = MainReadTimeout
+	HandoffReadTimeout = MainReadTimeout
 	// SharedSearchTimeout bounds an active worker search across shared projects.
 	// The worker waits for its own question, and those recalls exceed SearchTimeout.
 	SharedSearchTimeout = 3000 * time.Millisecond
 	InboxBytes          = 1024
 	RecallBytes         = 3072
-	// Both budgets are ceilings above the semantic engine's slow tail on a busy
-	// machine (about 1.4 s). A read that finishes earlier returns at once, and
-	// a caller deadline does not trip the shared source breaker.
-	MainReadTimeout    = 2000 * time.Millisecond
-	HandoffReadTimeout = 2000 * time.Millisecond
-	FactCount          = 3
-	FactCandidates     = 2 * FactCount
+	FactCount           = 3
+	FactCandidates      = 2 * FactCount
 )

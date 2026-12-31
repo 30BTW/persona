@@ -688,7 +688,7 @@ func TestLongContextOffAndSharedDeadline(t *testing.T) {
 	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: t.TempDir()})
 	t.Cleanup(s.knowledge.End)
 	kbtoolstest.AssertTurnDeadline(t, r, ctx, func() string { return turn(ctx, "qa-main", false) })
-	// A shorter parent deadline wins over the two-second read cap.
+	// A shorter parent deadline wins over the automatic read cap.
 	parent, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()
 	kbtoolstest.AssertTurnDeadline(t, r, parent, func() string { return turn(parent, "qa-main", false) })
@@ -721,7 +721,7 @@ func TestLeaderPendingClassificationRecall(t *testing.T) {
 		{"sensitive history loopback", "", query, []string{infoNoneTagged, categoryFinance}, true, true},
 		{"private space", "qa-space", query, []string{infoNoneTagged}, false, false},
 		{"sensitive query", "", "orchard irrigation medical diagnosis", []string{infoNoneTagged}, false, false},
-		{"credential", "", "orchard irrigation access token", []string{infoNoneTagged}, false, false},
+		{"credential terminology", "", "orchard irrigation access token", []string{infoNoneTagged}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()

@@ -195,7 +195,7 @@ func SelectEntities(entries []Entry, f Assembly, info func(proto.AssistantEntry)
 	}
 	var out []Entry
 	for _, e := range entries {
-		if !f.scene.Includes(e) {
+		if !f.scene.Includes(e) || f.memoryMain && !f.memoryCheck && e.when != nil {
 			continue
 		}
 		ae := e.Assistant(f.memoryLang)

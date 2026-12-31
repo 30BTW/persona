@@ -33,7 +33,7 @@
       "bank_prefix": {"type": "string", "title": "Bank 前缀", "description": "最多 24 个小写字母、数字或连字符。", "default": "persona"},
       "document_only_observations": {"type": "boolean", "default": false, "title": "仅在单篇文档内归纳", "description": "开启后，新写入按文档分别归纳，召回时隐藏跨文档归纳。已有记录和访问权限保持不变。"},
       "recall_rerank_prune": {"type": "boolean", "default": true, "title": "过滤无关记忆", "description": "默认开启。配置了决策模型时，由模型剔除对当前问题没有帮助的记忆。"},
-      "recall_min_score": {"type": "number", "minimum": 0, "title": "最低召回分数（可选）", "description": "仅保留最终分数达到此值的记忆。不同模型的分数范围不同，留空不设下限。"},
+      "recall_min_score": {"type": "number", "default": 0.25, "minimum": 0, "title": "最低相关分", "description": "按排序模型分数过滤，0 到 1，官方建议 0.25，0 为关闭。"},
       "timeout_seconds": {"type": "integer", "title": "操作超时（秒）", "description": "异步操作的单次等待上限，超时保留待处理回执。", "default": 120, "minimum": 1, "maximum": 600}
     }
   },

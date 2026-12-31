@@ -23,7 +23,7 @@ func (r *scopeRecordingReader) PrimaryMemorySceneReads(_ context.Context, b extm
 func TestMainFactsPassesMainTimeoutScope(t *testing.T) {
 	r := &scopeRecordingReader{}
 	c := NewWithSync(newHost(t), r)
-	c.MainFacts(WithMemoryPersonal(t.Context(), true), "warehouse delivery", nil)
+	c.MainFacts(WithMemoryPersonal(t.Context(), true), "warehouse delivery")
 	if len(r.scopes) == 0 || r.scopes[0] != extwire.MemoryTimeoutScopeMain {
 		t.Fatalf("MainFacts scopes=%v, want %q", r.scopes, extwire.MemoryTimeoutScopeMain)
 	}

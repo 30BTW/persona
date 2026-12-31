@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -68,8 +67,11 @@ func normalizeConfig(c config, key string) (config, error) {
 		prune := true
 		c.RecallRerankPrune = &prune
 	}
-	if c.RecallMinScore != nil && (math.IsNaN(*c.RecallMinScore) || math.IsInf(*c.RecallMinScore, 0) || *c.RecallMinScore < 0) {
-		return c, invalid("Minimum recall score must be a finite nonnegative number.")
+	if c.RecallMinScore == nil || *c.RecallMinScore > 1 { // above 1: saved for min_scores.final
+		c.RecallMinScore = new(0.25) // Hindsight's documented suggestion for unrelated results
+	}
+	if !(*c.RecallMinScore >= 0 && *c.RecallMinScore <= 1) {
+		return c, invalid("Minimum relevance score must be between 0 and 1.")
 	}
 	if c.TimeoutSeconds == 0 {
 		c.TimeoutSeconds = 120

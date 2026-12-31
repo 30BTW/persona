@@ -105,7 +105,7 @@ func TestPartitionedEditWithdrawsProjectRecall(t *testing.T) {
 	if _, err := New(h).Tool(ctx, "kb_update", []byte(`{"kind":"projects","id":"orchard","summary":"Local notes."}`)); err != nil {
 		t.Fatal(err)
 	}
-	if workerProject(h.e, "orchard") || workerSource(h.e, "project:orchard", "orchard") {
+	if _, ok := (workerScope{project: "orchard"}).source(h.e, "project:orchard"); ok || workerProject(h.e, "orchard") {
 		t.Error("partitioned project still eligible for worker recall")
 	}
 	if searchEntityVisible(h.e, kb.KindProject, "orchard") {

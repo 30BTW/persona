@@ -85,12 +85,7 @@ func (s *Service) entityMemorySectionWith(ctx context.Context, machine, session,
 	if !legacyOpen && len(recall.Lines()) == 0 {
 		return ""
 	}
-	section, delivered := f.Scene.DynamicWithRecall(recall, nil, f.MemoryLang, limit, dedup, normalizeMemoryLine, func(e memoryExtensionEntry) string {
-		if !f.MemoryCheck {
-			return ""
-		}
-		return e.Provenance(f.MemoryPlace, f.MemoryMain, f.MemoryLang)
-	}, func() []string {
+	section, delivered := f.Scene.DynamicWithRecall(recall, nil, f.MemoryLang, limit, dedup, normalizeMemoryLine, nil, func() []string {
 		if !legacyOpen {
 			return nil
 		}

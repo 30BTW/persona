@@ -1218,7 +1218,7 @@ func TestCLIWorkerKnowledgeRefusal(t *testing.T) {
 	}
 	for _, name := range []string{"kb_get", "kb_search", "kb_list", "kb_update", "kb_graph", "kb_relations"} {
 		got := refusal(name)
-		for _, part := range []string{old, `kb_agent_search '{"query":"Why was rollout paused?"}'`, "256 bytes", "20", "by meaning", "when enabled", "paths", "kb_agent_read", "retry", "supervisor"} {
+		for _, part := range []string{old, `kb_agent_search '{"query":"Why was rollout paused?"}'`, "(256 bytes max)", "by meaning", "when enabled", "paths", "kb_agent_read", "retry", "supervisor"} {
 			if strings.Contains(got, "agent-notes.md") || !strings.Contains(got, part) {
 				t.Errorf("%s: unexpected path or missing %q in %q", name, part, got)
 				break
