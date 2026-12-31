@@ -720,3 +720,171 @@ func TestDefaultSingleBotZeroConfigUnchanged(t *testing.T) {
 		t.Fatalf("default leave failed: %+v", final)
 	}
 }
+
+func TestFinalizedMeetingPersistsSentRoleSummaryBody(t *testing.T) {
+	tf := newBusTestFeishu(t, false, 0)
+	fakeHub, hubStarts, _ := newCountingHub(t, func(int) string { return "Should not be generated." })
+	st := newHardeningStore(t)
+	mgr := NewManager(st, hub.New(fakeHub.URL, "hub-tok"), nil)
+	mgr.pollInterval = time.Hour
+	mgr.summaryPollEvery = 5 * time.Millisecond
+	mgr.egressGlobalInterval = 0
+	bot := newHardeningBot("role-summary-persist-bot")
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+	rec, token := joinBusMeeting(t, mgr, bot, tf, "321000016")
+	mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+		EventID: "persist_sum_line", MeetingID: rec.MeetingID, SpeakerName: "Alice", SpeakerOpenID: "ou_alice",
+		Text: "decision to persist", Source: "push",
+	})
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "minutes", DisplayName: "Minutes"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error { return nil })); err != nil {
+		t.Fatal(err)
+	}
+	const body = "authoritative role summary body"
+	summaryJob, err := mgr.SubmitEgress(EgressRequest{
+		Token: token, RoleID: "minutes", Kind: EgressKindSummary, Text: body, IdempotencyKey: "persist-summary",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEgressState(t, mgr, summaryJob.JobID, "sent")
+	if err := mgr.Leave(context.Background(), bot.ID, rec.MeetingID); err != nil {
+		t.Fatal(err)
+	}
+	waitBotSessionIdle(t, mgr, bot.ID)
+	if hubStarts.Load() != 0 {
+		t.Fatalf("final summary generated after role summary already sent: %d", hubStarts.Load())
+	}
+	final, ok := st.FindMeeting(bot.ID, rec.ID)
+	if !ok || final.Status != "ended" || final.Summary != body {
+		t.Fatalf("final meeting summary = %q status=%q ok=%v, want %q", final.Summary, final.Status, ok, body)
+	}
+	listed := st.ListMeetings(bot.ID)
+	found := false
+	for _, mr := range listed {
+		if mr.ID == rec.ID {
+			found = true
+			if mr.Summary != body {
+				t.Fatalf("ListMeetings summary = %q, want %q", mr.Summary, body)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("ListMeetings missing finalized record %s", rec.ID)
+	}
+	if got := tf.contents(); len(got) != 1 || got[0] != "[Minutes] "+body {
+		t.Fatalf("unexpected outbound: %v", got)
+	}
+}
+
+func TestEgressArbiterWakeInterruptsRoleThrottleForHigherPriority(t *testing.T) {
+	tf := newBusTestFeishu(t, false, 0)
+	st := newHardeningStore(t)
+	mgr := NewManager(st, nil, nil)
+	mgr.pollInterval = time.Hour
+	mgr.egressGlobalInterval = 0
+	bot := newHardeningBot("throttle-wake-bot")
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+	rec, token := joinBusMeeting(t, mgr, bot, tf, "321000017")
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "low", DisplayName: "Low", Priority: 1, MinInterval: 5 * time.Second}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error { return nil })); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "high", DisplayName: "High", Priority: 3}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error { return nil })); err != nil {
+		t.Fatal(err)
+	}
+	first, err := mgr.SubmitEgress(EgressRequest{Token: token, RoleID: "low", Text: "low first", IdempotencyKey: "low-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEgressState(t, mgr, first.JobID, "sent")
+	second, err := mgr.SubmitEgress(EgressRequest{Token: token, RoleID: "low", Text: "low second", IdempotencyKey: "low-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Let the run loop enter the 5s per-role throttle timer for the queued low job.
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	high, err := mgr.SubmitEgress(EgressRequest{Token: token, RoleID: "high", Text: "high urgent", IdempotencyKey: "high-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEgressState(t, mgr, high.JobID, "sent")
+	elapsed := time.Since(start)
+	if elapsed >= 200*time.Millisecond {
+		t.Fatalf("higher-priority egress waited %s behind role throttle, want <200ms", elapsed.Round(time.Millisecond))
+	}
+	if err := mgr.Leave(context.Background(), bot.ID, rec.MeetingID); err != nil {
+		t.Fatal(err)
+	}
+	waitBotSessionIdle(t, mgr, bot.ID)
+	waitEgressState(t, mgr, second.JobID, "canceled")
+	if got := tf.contents(); len(got) != 2 || got[0] != "[Low] low first" || got[1] != "[High] high urgent" {
+		t.Fatalf("unexpected outbound: %v", got)
+	}
+}
+
+func TestEmptyParticipantLifecyclePublishesToSubscribedRoles(t *testing.T) {
+	tf := newBusTestFeishu(t, false, 0)
+	st := newHardeningStore(t)
+	mgr := NewManager(st, nil, nil)
+	mgr.pollInterval = time.Hour
+	mgr.egressGlobalInterval = 0
+	bot := newHardeningBot("participant-empty-bot")
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+	rec, token := joinBusMeeting(t, mgr, bot, tf, "321000018")
+	participantCh := make(chan MeetingBusEvent, 8)
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "participant-watch", EventTypes: []string{"participant"}}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+		participantCh <- ev
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	allCh := make(chan MeetingBusEvent, 16)
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "all-watch"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+		allCh <- ev
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	lifecycle := []string{"participant_left", "member_joined", "attendee_left"}
+	for _, kind := range lifecycle {
+		mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+			EventID: "empty_part_" + kind, MeetingID: rec.MeetingID, ActivityType: kind,
+			SpeakerName: "Alice", SpeakerOpenID: "ou_alice", Text: "", Source: "push",
+		})
+		select {
+		case ev := <-participantCh:
+			if ev.Type != BusEventParticipant || ev.ActivityType != kind || ev.Text != "" {
+				t.Fatalf("participant event = %+v, want type=participant kind=%q", ev, kind)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("participant subscription missed empty-text %s event", kind)
+		}
+	}
+	// Empty non-participant activity and bot-authored participant events must
+	// remain filtered out of the bus.
+	mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+		EventID: "empty_content", MeetingID: rec.MeetingID, ActivityType: "transcript_received",
+		SpeakerName: "Alice", SpeakerOpenID: "ou_alice", Text: "   ", Source: "push",
+	})
+	mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+		EventID: "bot_participant_echo", MeetingID: rec.MeetingID, ActivityType: "participant_left",
+		SpeakerName: bot.Name, SpeakerOpenID: "ou_bot", IsBot: true, Text: "", Source: "push",
+	})
+	time.Sleep(50 * time.Millisecond)
+	if len(participantCh) != 0 {
+		t.Fatalf("filtered events reached participant role: %d", len(participantCh))
+	}
+	if len(allCh) != len(lifecycle) {
+		t.Fatalf("wildcard role received %d events, want %d", len(allCh), len(lifecycle))
+	}
+	stats, err := mgr.MeetingBusStats(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Published != uint64(len(lifecycle)) {
+		t.Fatalf("Published = %d, want %d", stats.Published, len(lifecycle))
+	}
+	if cur, ok := st.FindMeeting(bot.ID, rec.ID); !ok || cur.LinesCount != 0 {
+		t.Fatalf("empty lifecycle events polluted transcript: %+v ok=%v", cur, ok)
+	}
+}

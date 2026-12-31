@@ -2727,6 +2727,36 @@ func (m *Manager) handlePollSuccess(sess *activeSession, nextPageToken string) {
 	}
 }
 
+// isParticipantLifecycleActivity reports whether an activity event describes a
+// participant/member join, leave, or presence change rather than content.
+func isParticipantLifecycleActivity(ev feishu.MeetingActivityEvent) bool {
+	if ev.IsEnded || ev.IsChat {
+		return false
+	}
+	return isParticipantActivity(ev.ActivityType)
+}
+
+// publishEmptyParticipantActivity forwards an empty-text participant lifecycle
+// event to role subscribers without turning it into transcript content or a
+// live-activity signal. Self-authored events remain suppressed.
+func (m *Manager) publishEmptyParticipantActivity(sess *activeSession, ev feishu.MeetingActivityEvent) {
+	if sess == nil {
+		return
+	}
+	sess.mu.Lock()
+	if sess.finalized || sess.detached {
+		sess.mu.Unlock()
+		return
+	}
+	if sess.isSelfEchoLocked(ev, "", m.now()) {
+		sess.egressEchoSuppressed.Add(1)
+		sess.mu.Unlock()
+		return
+	}
+	sess.mu.Unlock()
+	m.publishBusActivity(sess, ev, nil)
+}
+
 // ingestActivity handles one normalized meeting activity event from either real-time
 // push or fallback polling. Returns true only when the caller already confirmed the
 // meeting ended; end signals are routed through EndingConfirming, never canceled here.
@@ -2763,6 +2793,9 @@ func (m *Manager) ingestActivity(sess *activeSession, ev feishu.MeetingActivityE
 
 	rawText := strings.TrimSpace(ev.Text)
 	if rawText == "" {
+		if isParticipantLifecycleActivity(ev) {
+			m.publishEmptyParticipantActivity(sess, ev)
+		}
 		return false
 	}
 	now := m.now()
@@ -3417,6 +3450,9 @@ func (m *Manager) finalizeWithReason(sess *activeSession, reason string) {
 		// A role summary already sent pre-terminal owns the single slot; an
 		// unsent queued summary was canceled by beginTerminal above and frees it.
 		if sess.arbiter != nil && !sess.arbiter.claimAuthoritativeSummary() {
+			if roleSummary := sess.arbiter.sentAuthoritativeSummaryText(); roleSummary != "" {
+				rec.Summary = roleSummary
+			}
 			m.logf("feishu-bots [%s]: meeting %s final summary skipped (summary already sent or claimed)", sess.bot.ID, rec.MeetingID)
 		} else {
 			sum, err := m.generateAndDeliverSummary(rec, sess.bot, sess.client, lines, participants, botOpenID)

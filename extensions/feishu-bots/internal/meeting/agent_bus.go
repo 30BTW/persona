@@ -621,7 +621,7 @@ type egressArbiter struct {
 	sess *activeSession
 
 	mu             sync.Mutex
-	cond           *sync.Cond
+	wake           chan struct{}
 	ctx            context.Context
 	cancel         context.CancelFunc
 	started        bool
@@ -638,6 +638,7 @@ type egressArbiter struct {
 
 	summaryClaimed     bool
 	summarySent        bool
+	summarySentText    string
 	summaryInFlight    *egressJob
 	summaryWaitTimeout time.Duration
 
@@ -664,9 +665,9 @@ func newEgressArbiter(mgr *Manager, sess *activeSession) *egressArbiter {
 		cancel:         cancel,
 		seen:           map[string]*seenEgressRecord{},
 		lastRoleSendAt: map[string]time.Time{},
+		wake:           make(chan struct{}, 1),
 		runDone:        make(chan struct{}),
 	}
-	a.cond = sync.NewCond(&a.mu)
 	a.globalInterval = defaultEgressGlobalEvery
 	if mgr != nil && mgr.egressGlobalInterval >= 0 {
 		a.globalInterval = mgr.egressGlobalInterval
@@ -679,6 +680,19 @@ func newEgressArbiter(mgr *Manager, sess *activeSession) *egressArbiter {
 		a.summaryWaitTimeout = mgr.egressSummaryWait
 	}
 	return a
+}
+
+// wakeLocked signals the single arbiter run loop without blocking. The
+// buffered channel lets submit/state changes interrupt an idle wait or a
+// per-role throttle timer so higher-priority work is reconsidered at once.
+func (a *egressArbiter) wakeLocked() {
+	if a == nil || a.wake == nil {
+		return
+	}
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (a *egressArbiter) signalRunDone() {
@@ -813,7 +827,7 @@ func (a *egressArbiter) submit(req EgressRequest, sess *activeSession) (EgressRe
 		a.mgr.registerEgressJob(job)
 	}
 	a.startLocked()
-	a.cond.Broadcast()
+	a.wakeLocked()
 	receipt := job.snapshot()
 	a.mu.Unlock()
 	return receipt, nil
@@ -907,7 +921,13 @@ func (a *egressArbiter) run() {
 				return
 			}
 			if len(a.queue) == 0 {
-				a.cond.Wait()
+				a.mu.Unlock()
+				select {
+				case <-a.wake:
+				case <-a.ctx.Done():
+					return
+				}
+				a.mu.Lock()
 				continue
 			}
 			wait := a.nextWaitLocked(a.now())
@@ -918,6 +938,13 @@ func (a *egressArbiter) run() {
 			timer := time.NewTimer(wait)
 			select {
 			case <-timer.C:
+			case <-a.wake:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 			case <-a.ctx.Done():
 				timer.Stop()
 				return
@@ -1018,6 +1045,9 @@ func (a *egressArbiter) completeJob(job *egressJob, state string, err error) {
 		a.lastRoleSendAt[job.req.RoleID] = now
 		if job.isSummary {
 			a.summarySent = true
+			if text := strings.TrimSpace(job.rawText); text != "" {
+				a.summarySentText = text
+			}
 			a.summarySentCnt.Add(1)
 		}
 	case "canceled":
@@ -1041,7 +1071,7 @@ func (a *egressArbiter) completeJob(job *egressJob, state string, err error) {
 		job.receipt.Err = job.err.Error()
 	}
 	job.closeDone()
-	a.cond.Broadcast()
+	a.wakeLocked()
 	a.mu.Unlock()
 }
 
@@ -1077,7 +1107,7 @@ func (a *egressArbiter) beginTerminal(reason string) {
 		timeout = defaultEgressSummaryWait
 	}
 	a.cancel()
-	a.cond.Broadcast()
+	a.wakeLocked()
 	a.mu.Unlock()
 
 	if waitSummary != nil {
@@ -1110,6 +1140,17 @@ func (a *egressArbiter) claimAuthoritativeSummary() bool {
 	return true
 }
 
+// sentAuthoritativeSummaryText returns the raw body of the role summary that
+// already owns the meeting's single authoritative summary slot, if any.
+func (a *egressArbiter) sentAuthoritativeSummaryText() string {
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.summarySentText
+}
+
 func (a *egressArbiter) close() {
 	if a == nil {
 		return
@@ -1138,7 +1179,7 @@ func (a *egressArbiter) close() {
 	a.seen = map[string]*seenEgressRecord{}
 	started := a.started
 	a.cancel()
-	a.cond.Broadcast()
+	a.wakeLocked()
 	a.mu.Unlock()
 	if !started {
 		a.signalRunDone()
@@ -1397,10 +1438,27 @@ func (m *Manager) MeetingBusStats(token LeaseToken) (MeetingBusStats, error) {
 	return stats, nil
 }
 
+func isParticipantActivity(activityType string) bool {
+	lower := strings.ToLower(strings.TrimSpace(activityType))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"participant", "member", "attendee", "guest",
+		"join", "joined", "joining", "leave", "leaves", "leaving", "left",
+		"exit", "exited",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func busEventTypeForActivity(ev feishu.MeetingActivityEvent) string {
 	kind := strings.ToLower(strings.TrimSpace(ev.ActivityType))
 	if ev.IsSubActivity || feishu.IsSubActivityType(ev.ActivityType) {
-		if strings.Contains(kind, "participant") || strings.Contains(kind, "member") || strings.Contains(kind, "attendee") || strings.Contains(kind, "join") {
+		if isParticipantActivity(kind) {
 			return BusEventParticipant
 		}
 		return BusEventShare
@@ -1413,7 +1471,7 @@ func busEventTypeForActivity(ev feishu.MeetingActivityEvent) string {
 		return BusEventCaption
 	case strings.Contains(kind, "transcript"):
 		return BusEventTranscript
-	case strings.Contains(kind, "participant"), strings.Contains(kind, "member"), strings.Contains(kind, "attendee"):
+	case isParticipantActivity(kind):
 		return BusEventParticipant
 	case strings.Contains(kind, "share"), strings.Contains(kind, "presenter"):
 		return BusEventShare

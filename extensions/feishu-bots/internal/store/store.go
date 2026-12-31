@@ -919,6 +919,18 @@ func cloneBotConfig(b BotConfig) BotConfig {
 	if b.Meeting.WakeKeywords != nil {
 		cp.Meeting.WakeKeywords = append([]string(nil), b.Meeting.WakeKeywords...)
 	}
+	if b.Meeting.Roles != nil {
+		cp.Meeting.Roles = make([]MeetingRoleConfig, len(b.Meeting.Roles))
+		copy(cp.Meeting.Roles, b.Meeting.Roles)
+		for i := range cp.Meeting.Roles {
+			if b.Meeting.Roles[i].EventTypes != nil {
+				cp.Meeting.Roles[i].EventTypes = append([]string(nil), b.Meeting.Roles[i].EventTypes...)
+			}
+			if b.Meeting.Roles[i].WakeKeywords != nil {
+				cp.Meeting.Roles[i].WakeKeywords = append([]string(nil), b.Meeting.Roles[i].WakeKeywords...)
+			}
+		}
+	}
 	return cp
 }
 
