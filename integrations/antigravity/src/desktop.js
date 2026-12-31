@@ -1,3 +1,4 @@
+import { afterUnsent, answerTaken, cardAfter, commandAsked, heldByTurn, neverSent } from "./desktop-answers.js"
 import { desktopErrorReader, desktopInputTail } from "./desktop-errors.js"
 import { conversationPreset, DESKTOP_MODES, modeOf, presetFor, presetOf, readPresetDefaults, TURBO } from "./desktop-permissions.js"
 import{createHash,randomBytes}from"node:crypto";import{constants,existsSync,readFileSync,statSync}from"node:fs";import{open,readdir}from"node:fs/promises";import{createConnection}from"node:net";import{request}from"node:http";import{homedir}from"node:os";import{basename,join,resolve}from"node:path";import{pathToFileURL}from"node:url";import{setTimeout as delay}from"node:timers/promises";import{createRuntime,interactionId,page,RpcError,snippet,summaryOf}from"../../runtime-sdk/index.js";import{cleanUserText,completedReply,hydrateExternalSizesAsync,lookupCachedItem,mapElicitationAnswer,mapPermissionToolCall,protectBrainDir,readTranscriptAsync,stepsMaxSeq,stepsToItemsAsync,transcriptVersion,verifiedTranscriptVersion,workspacePathOf}from"./map.js";import{EFFORT_SUFFIX,mapModels}from"./models.js";import{desktopDiskMs,historyMs,scanBrainIds}from"./history.js";import{createSummaryStateStore,summaryStamp,isAgentIntroducedHead,resolveEffectiveContextWindow}from"./summary-db.js";const prefix="desktop-agy-",uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,RUNTIME_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/,LAUNCHER_RE=/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/,ENUM_MODEL_RE=/^MODEL_[A-Z0-9_]+$/,EFFORTS=["low","medium","high","xhigh","max"],AUTO_ALIASES=[{id:"pro",name:"Antigravity Pro (Auto)"},{id:"flash",name:"Antigravity Flash (Auto)"},{id:"flash_lite",name:"Antigravity Flash Lite (Auto)"}],RETRY_CODES=new Set(["ECONNREFUSED","ECONNRESET","EPIPE"]),SKIP_HUB_ERR=new Set(["ENOENT","ELOOP","EISDIR","EACCES","EPERM","EOPNOTSUPP","ENXIO"]),label="Antigravity Desktop",PROBE_TAG="persona-probe",PROD_UI_VERBOSITY="CLIENT_TRAJECTORY_VERBOSITY_PROD_UI",DEBUG_UI_VERBOSITY="CLIENT_TRAJECTORY_VERBOSITY_DEBUG_UI",MAX_LISTED_TRANSCRIPTS=256,EMPTY_LISTED={toSeq:0,lastText:"",usage:{},turnError:void 0,hints:{cwd:"",parentId:"",prompt:""},lastReplyDone:!1,waitingSteps:[],firstWaitingIndex:-1,maxStepIndex:-1,stepCount:0,subHead:!1},isTooLargeError=err=>/too large|message larger than max/i.test(err?.message||""),isSideQuestionError=err=>/CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION|trajectory is not a conversation/i.test(err?.message||""),trim=v=>typeof v=="string"?v.trim():"",validModelId=v=>{const id=trim(v);return!id||id[0]==="<"&&id.endsWith(">")||ENUM_MODEL_RE.test(id)?"":id},setBounded=(map,key,value,limit)=>{for(map.delete(key),map.set(key,value);map.size>limit;)map.delete(map.keys().next().value)};async function findHub(dir,signal){const def=join(homedir(),".gemini","antigravity"),dirs=dir===undefined?[def,join(homedir(),".gemini","antigravity-ide")]:[dir];let live,mtime=-1;for(const base of dirs){signal?.throwIfAborted();const folder=join(base,"daemon");let files;try{files=await readdir(folder)}catch(error){if(error.code==="ENOENT")continue;throw error}for(const file of files.filter(name=>/^hub_\d+\.json$/.test(name))){signal?.throwIfAborted();const handle=await open(join(folder,file),constants.O_RDONLY|(constants.O_NOFOLLOW||0)|(constants.O_NONBLOCK||0)).catch(error=>{if(!SKIP_HUB_ERR.has(error?.code))throw error});if(!handle)continue;let d,stat;try{stat=await handle.stat();if(!stat.isFile()||typeof process.getuid==="function"&&(stat.uid!==process.getuid()||stat.mode&63)||stat.size>16384)continue;d=JSON.parse(await handle.readFile("utf8"))}catch{continue}finally{await handle.close()}if(!d||typeof d!=="object"||Array.isArray(d)||!Number.isSafeInteger(d.pid)||d.pid<=0||!Number.isInteger(d.httpPort)||d.httpPort<1||d.httpPort>65535||file!==`hub_${d.httpPort}.json`||typeof d.csrfToken!=="string"||!d.csrfToken)continue;try{process.kill(d.pid,0)}catch(error){if(error.code==="ESRCH")continue;if(error.code!=="EPERM")throw error}const alive=await new Promise(resolve=>{const socket=createConnection({host:"127.0.0.1",port:d.httpPort,signal}),done=ok=>{socket.destroy(),resolve(ok)};socket.setTimeout(300),socket.once("connect",()=>done(!0)),socket.once("error",()=>done(!1)),socket.once("timeout",()=>done(!1))});if(alive&&(!live||stat.mtimeMs>mtime||stat.mtimeMs===mtime&&d.httpPort>live.httpPort))live={...d,dir:base},mtime=stat.mtimeMs}}return live}function imageItems(images){return Array.isArray(images)?images.map(image=>{const mimeType=trim(image.mime||image.mimeType||image.mime_type||image.media_type)||"image/png";return{media:{mimeType,...image.data?{inlineData:image.data}:{uri:pathToFileURL(resolve(image.path)).href}}}}):[]}function postJson(hub,path,headers,body,method,timeoutMs=15e3,signal=AbortSignal.timeout(timeoutMs)){return new Promise((resolve,reject)=>{let settled=!1;const done=(fn,v)=>{settled||(settled=!0,fn(v))},req=request({hostname:"127.0.0.1",port:hub.httpPort,method:"POST",agent:!1,path,headers:{"content-type":"application/json",...headers},signal},res=>{const chunks=[];let bytes=0;res.on("error",err=>done(reject,err)),res.on("data",chunk=>{if(settled)return;if(bytes+=chunk.length,bytes>16777216){const err=new Error("Desktop RPC response is too large");done(reject,err),req.destroy(err);return}chunks.push(chunk)}),res.on("end",()=>{if(settled)return;if(!res.complete)return done(reject,new Error(`Antigravity ${method} response truncated`));const text=Buffer.concat(chunks).toString("utf8");if(res.statusCode!==200){let detail="",connectCode="";try{const p=JSON.parse(text),msg=trim(p?.message);msg&&(detail=`: ${msg.slice(0,200)}`);connectCode=trim(p?.code).toLowerCase()}catch{}const err=new Error(`Antigravity ${method} returned HTTP ${res.statusCode}${detail}`);err.httpStatus=res.statusCode;if(connectCode)err.connectCode=connectCode;return done(reject,err)}try{const parsed=text.trim()?JSON.parse(text):{};if(parsed===null||typeof parsed!="object")return done(reject,new Error(`Antigravity ${method} returned non-object JSON`));done(resolve,parsed)}catch(err){done(reject,err)}}),res.on("close",()=>{settled||res.complete||done(reject,new Error(`Antigravity ${method} response truncated`))})});req.on("error",err=>done(reject,err)),req.end(JSON.stringify(body??{}))})}const rpc=(hub,method,body,timeoutMs=15e3,signal)=>postJson(hub,"/exa.language_server_pb.LanguageServerService/"+method,{"x-codeium-csrf-token":hub.csrfToken},body,method,timeoutMs,signal),conversationRpc=(hub,method,body,timeoutMs=25e3,signal)=>postJson(hub,"/product.v1.ConversationService/"+method,{"connect-protocol-version":"1","x-antigravity-csrf-token":hub.csrfToken},body,method,timeoutMs,signal);function extractModelEntries(res){const entries=[];let defaultId="";const rawModels=Array.isArray(res)?res:Array.isArray(res?.models)?res.models:[];for(const item of rawModels){const id=validModelId(item?.id??item?.modelId??item?.model);id&&(entries.push({id,name:trim(item?.displayName)||trim(item?.label)||trim(item?.name)||id}),!defaultId&&(item?.default===!0||item?.isDefault===!0)&&(defaultId=id))}if(!entries.length&&Array.isArray(res?.clientModelConfigs)){const preferred=validModelId(res?.defaultOverrideModelConfig?.modelOrAlias?.alias??res?.defaultOverrideModelConfig?.modelOrAlias?.model);for(const cfg of res.clientModelConfigs){const id=validModelId(cfg?.id??cfg?.modelId??cfg?.modelOrAlias?.alias??cfg?.modelOrAlias?.model);id&&(entries.push({id,name:trim(cfg?.label)||trim(cfg?.name)||id}),!defaultId&&(cfg?.default===!0||cfg?.isDefault===!0||preferred&&id===preferred)&&(defaultId=id))}}return defaultId||(defaultId=validModelId(res?.defaultModel)),{entries,defaultId}}function resolveModel(requestedModel,requestedEffort,catalog,fallbackDefault=""){catalog=Array.isArray(catalog)?catalog:[];const raw=trim(requestedModel),effort=trim(requestedEffort).toLowerCase(),ids=new Set(catalog.map(m=>m.id));let resolved=raw?catalog.find(m=>m.id===raw||m.name.toLowerCase()===raw.toLowerCase())?.id||raw:fallbackDefault||catalog.find(m=>m.default)?.id||"";if(resolved&&EFFORTS.includes(effort)){const[base,existing]=resolved.split(EFFORT_SUFFIX),candidate=`${existing?base:resolved}-${effort}`;(ids.has(candidate)||!ids.size&&existing)&&(resolved=candidate)}return resolved}const CONTEXT_ENV_RE=/^Content of persona-context:\/\/[^\s<>]+:\r?\n<persona-context(?:\s[^>]*)?>(?:(?!<\/persona-context>)[\s\S])*<\/persona-context>$/,CONTEXT_TAG_WRAP_RE=/^<persona-context(?:\s[^>]*)?>(?:(?!<\/persona-context>)[\s\S])*<\/persona-context>$/,wrapContext=(uri,body)=>{const t=body.trim();return CONTEXT_ENV_RE.test(t)?t:`Content of persona-context:///${uri}:
@@ -42,12 +43,20 @@ function desktopCard(step){const spec=step.requestedInteraction??step.requested_
     permissionFields.find(field => field.toLowerCase() === type || step[field]) ?? (step.mcpTool && "mcp")))
   if (!field) return
   const request = spec?.[field] ?? step[field]
-  const path = request?.absolutePathUri, input = path ? { file_path: path } : { ...request?.resource, ...toolInput }
+  // Desktop asks to run a command as a permission on it, and may name the command in any of these places.
+  const generic = step.generic?.args
+  const reported = field === "permission" && request?.resource?.action === "command" && [run?.proposedCommandLine, run?.commandLine, run?.command,
+    args.CommandLine, args.command, generic?.CommandLine, generic?.command, request.resource.target].map(v => v ?? "")
+  const asked = reported ? commandAsked(reported) : "", subject = asked || command
+  const own = asked ? mapPermissionToolCall({ name: "run_command", rawInput: { ...rawInput, CommandLine: asked } }) : { toolName, toolInput }
+  if (asked && request.actionDescription) own.toolInput.description = request.actionDescription
+  const path = request?.absolutePathUri, input = path ? { file_path: path } : { ...request?.resource, ...own.toolInput }
   const card = isReview
     ? { kind: "plan", tool_name: "ExitPlanMode", plan: plan || trim(args.Plan ?? args.plan ?? args.Content ?? step.plan ?? step.content) || step.notifyUser?.notificationContent }
-    : { kind: "permission", tool_name: toolName, tool_input: input, summary: request?.actionDescription || summaryOf(toolName, input),
+    : { kind: "permission", tool_name: own.toolName, tool_input: input, summary: subject || request?.actionDescription || summaryOf(toolName, input),
       ...(field === "runCommand" && (run?.cwd || step.cwd) ? { cwd: run?.cwd || step.cwd } : {}) }
-  const fpPayload = { key: field, isReview, toolNameHint, command: command ?? "", cwd: run?.cwd ?? args.Cwd ?? step.cwd ?? "", path: path ?? "", resource: request?.resource ?? null, actionDescription: request?.actionDescription ?? "", args, plan: isReview ? (trim(args.Plan ?? args.plan ?? args.Content ?? step.plan ?? step.content) || step.notifyUser?.notificationContent || "") : "" }
+  const fpPayload = { key: field, isReview, toolNameHint, command: command ?? "", cwd: run?.cwd ?? args.Cwd ?? step.cwd ?? "", path: path ?? "", resource: request?.resource ?? null, actionDescription: request?.actionDescription ?? "", args, plan: isReview ? (trim(args.Plan ?? args.plan ?? args.Content ?? step.plan ?? step.content) || step.notifyUser?.notificationContent || "") : "",
+    ...(reported ? { reported } : {}) }
   return { card, fpPayload, key: field, answer(reply) {
     const allow = isReview ? reply.approve ?? reply.allow : reply.allow
     if (typeof allow !== "boolean") return
@@ -264,6 +273,12 @@ async function getHub(force = false) {
     catalogLoaded = false
     catalog = []
   }
+  if (hub?.pid && hub.pid !== undeliveredPid) {
+    // Another Desktop process has none of the answers the last one may have had: what it still asks is asked anew.
+    undelivered.clear()
+    for (const asks of waitingAsks.values()) for (const [index, ask] of asks) if (ask.locked) { ask.controller.abort(); asks.delete(index) }
+    undeliveredPid = hub.pid
+  }
   cachedHub = hub
   cachedHubAt = Date.now()
   syncHostPid(cachedHub)
@@ -325,12 +340,22 @@ function clearWaiting(cascadeId) {
 }
 function clearAllWaiting() {
   for (const id of new Set([...waitingPending.keys(), ...waitingAsks.keys()])) clearWaiting(id)
+  undelivered.clear()
 }
 
 const isNonIdleTerminalTraj = s => TERMINAL_TRAJ.has(s) && s !== "CASCADE_RUN_STATUS_IDLE"
 const hasWaitingSummaryOf = t => !isNonIdleTerminalTraj(t?.status) && (isWaitingTrajStatus(t?.status) || (isArr(t?.waitingSteps) && t.waitingSteps.some(r => waitingStep(unwrapStep(r)))))
+// What became of the last answer to a request that Desktop did not take, by the request.
+const undelivered = new Map()
+let undeliveredPid
+const forgetUndelivered = (low, over = () => true) => {
+  for (const k of [...undelivered.keys()]) {
+    const [id, traj, index, fp] = k.split("\0")
+    if (id === low && over(traj, Number(index), fp)) undelivered.delete(k)
+  }
+}
 const evKeyOf = (low, trajId, stepIndex, fp) => `${low}\0${trajId}\0${stepIndex}\0${fp}`
-const clearAskEvidence = low => { const pfx = `${low}\0`; for (const k of [...askEvidence.keys()]) if (k.startsWith(pfx)) askEvidence.delete(k) }
+const clearAskEvidence = low => { const pfx = `${low}\0`; forgetUndelivered(low); for (const k of [...askEvidence.keys()]) if (k.startsWith(pfx)) askEvidence.delete(k) }
 function obsSumEvidenceFor(traj, stepIndex, fp) {
   let indexedHit = false, unindexedHit = false, indexedConflict = false
   const rows = isArr(traj?.waitingSteps) ? traj.waitingSteps : null
@@ -438,7 +463,9 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
     }
     const sumContradictsWait = isWaitingTrajStatus(traj?.status) && sumWaitCount === 0
     if (!Array.isArray(rows) || sumContradictsWait || sumHasUnindexed || sumHasBad) {
-      if (!active && !localWait && !prior?.size && !sumContradictsWait && !sumHasUnindexed && !sumHasBad) {
+      const failedAt = []
+      forgetUndelivered(low, (askedBy, index) => { if (askedBy === (traj?.trajectoryId || hubCascadeId)) failedAt.push(index); return false })
+      if (!active && !localWait && !prior?.size && !failedAt.length && !sumContradictsWait && !sumHasUnindexed && !sumHasBad) {
         for (const f of flights) if (f.seq < flight.seq) f.aborted = true
         return localWait
       }
@@ -452,7 +479,7 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       }
       const tailOff = Math.max(0, totalSteps - 16)
       let firstWaitNeed = listed.firstWaitingIndex >= 0 ? listed.firstWaitingIndex : -1
-      for (const idx of prior?.keys() ?? []) firstWaitNeed = firstWaitNeed < 0 ? idx : Math.min(firstWaitNeed, idx)
+      for (const idx of [...prior?.keys() ?? [], ...failedAt]) firstWaitNeed = firstWaitNeed < 0 ? idx : Math.min(firstWaitNeed, idx)
       for (const idx of sumNeedIdx) firstWaitNeed = firstWaitNeed < 0 ? idx : Math.min(firstWaitNeed, idx)
       const collected = new Map(), dup = fetchedDup
       let sawAny = false
@@ -607,6 +634,12 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
     const obsWasIdle = traj?.status === "CASCADE_RUN_STATUS_IDLE"
     const obsSumEvidence = (stepIndex, fp) => obsSumEvidenceFor(traj, stepIndex, fp)
     const mergeEvidence = (evKey, baseEv, sumEv, sawTarget, stepOffHint) => mergeEvidenceFor(evKey, baseEv, sumEv, traj, sawTarget, stepOffHint)
+    // A request that is over takes its failure with it: the next one at its step starts anew.
+    if (undelivered.size) forgetUndelivered(low, (askedBy, index, fp) => {
+      if (askedBy !== trajectoryId || !native || !observed.has(index) && fromFetch) return false
+      const st = observed.get(index), p = waitingStep(st) ? desktopCard(st) : null
+      return !p || promptFingerprint(p) !== fp
+    })
     let invalidatedDuringClose = false
     for (const [index, ask] of asks) {
       const evKey = evKeyOf(low, ask.trajectoryId, index, ask.fp)
@@ -641,6 +674,24 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       if (isClosing(low)) invalidatedDuringClose = true
     }
     if (invalidatedDuringClose) bumpCancelGen(low)
+    const readStep = async (h, stepIndex, startOff) => {
+      const scanAt = async off => {
+        const steps = (await fetchTrajSteps(h, hubCascadeId, off))?.steps
+        if (!isArr(steps)) return
+        const hits = []
+        let maxIx = off - 1
+        for (let i = 0; i < steps.length; i++) {
+          const ix = stepIdxStrict(steps[i], off + i)
+          if (ix === -2) return
+          if (ix > maxIx) maxIx = ix
+          if (ix === stepIndex) hits.push(steps[i])
+        }
+        return { hits, maxIx, more: steps.length > 0, off }
+      }
+      let scan = await scanAt(startOff)
+      if (scan && !scan.hits.length && startOff < stepIndex && scan.maxIx < stepIndex && scan.more) scan = await scanAt(stepIndex)
+      return scan?.hits.length === 1 ? { row: scan.hits[0], off: scan.off } : undefined
+    }
     const confirmAskLive = async (h, stepIndex, fp, ev) => {
       const { fromLocal, stepOff, wasWaiting, wasNonRunning, wasIdle, obsIndexedHit, obsUnindexedHit, withdrawn } = ev
       if (withdrawn || askBlocked()) return false
@@ -652,7 +703,7 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       if (tr && (tr.trajectoryId || te[0]) !== trajectoryId) return false
       if (!fromLocal && !tr) return false
       if (hasBadTrajMeta(tr)) return false
-      const trajDisallowed = t => !!t && ((TERMINAL_TRAJ.has(t.status) && !(wasIdle && t.status === "CASCADE_RUN_STATUS_IDLE")) || (wasWaiting && !isWaitingTrajStatus(t.status)) || (wasNonRunning && isRunningStatus(void 0, t.status)))
+      const trajDisallowed = t => !!t && ((TERMINAL_TRAJ.has(t.status) && !(wasIdle && t.status === "CASCADE_RUN_STATUS_IDLE")) || (wasWaiting && !isWaitingTrajStatus(t.status)) || (wasNonRunning && isRunningStatus(void 0, t.status)) || t.status === "CASCADE_RUN_STATUS_CANCELING")
       if (trajDisallowed(tr)) return false
       const checkSumHit = ws => {
         if (!isArr(ws)) return { ok: true, indexedMatched: false, unindexedMatched: false, nonEmpty: false }
@@ -687,7 +738,7 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
         }
         return true
       }
-      const checkConvLive = async hubArg => {
+      const checkConvLive = async (hubArg, trNow) => {
         if (!convFn) return { ok: true, conv: null }
         let r2
         try { r2 = await convFn(hubArg, "GetConversation", { conversationId: convIdFor(low) }) }
@@ -699,44 +750,26 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
         if (askBlocked()) return { ok: false, conv: null }
         if (r2 !== null) {
           const c2 = r2?.conversation ?? r2
-          if (!convMatchesId(c2, low) || isExcludedConv(c2) || isRunningStatus(c2?.state?.runState, void 0)) return { ok: false, conv: null }
+          if (!convMatchesId(c2, low) || isExcludedConv(c2) || (isRunningStatus(c2?.state?.runState, void 0) && !heldByTurn(c2.state.runState, trNow?.status, wasNonRunning))) return { ok: false, conv: null }
           return { ok: true, conv: c2 }
         }
         return { ok: true, conv: null }
       }
       const sum1 = checkSumHit(tr?.waitingSteps)
       if (!sumAllows(sum1, null, tr)) return false
-      const rc1 = await checkConvLive(h)
+      const rc1 = await checkConvLive(h, tr)
       if (!rc1.ok) return false
-      const findInSteps = (rowsPage, startOff) => {
-        const hits = []
-        let maxIx = startOff - 1
-        for (let i = 0; i < rowsPage.length; i++) {
-          const ix = stepIdxStrict(rowsPage[i], startOff + i)
-          if (ix === -2) return { bad: true, hits, maxIx }
-          if (ix > maxIx) maxIx = ix
-          if (ix === stepIndex) hits.push(rowsPage[i])
-        }
-        return { bad: false, hits, maxIx }
-      }
       const verifyNativeStep = async startOff => {
-        let off = startOff, res = await fetchTrajSteps(h, hubCascadeId, off)
-        if (askBlocked() || !isArr(res?.steps)) return -1
-        let scan = findInSteps(res.steps, off)
-        if (scan.bad) return -1
-        if (!scan.hits.length && off < stepIndex && scan.maxIx < stepIndex && res.steps.length > 0) {
-          off = stepIndex
-          res = await fetchTrajSteps(h, hubCascadeId, off)
-          if (askBlocked() || !isArr(res?.steps)) return -1
-          scan = findInSteps(res.steps, off)
-          if (scan.bad) return -1
-        }
-        if (scan.hits.length !== 1) return -1
-        const s = unwrapStep(scan.hits[0]), p = waitingStep(s) ? desktopCard(s) : null
-        return isValidStep(scan.hits[0]) && p && promptFingerprint(p) === fp ? off : -1
+        const hit = await readStep(h, stepIndex, startOff)
+        if (askBlocked() || !hit) return -1
+        const s = unwrapStep(hit.row), p = waitingStep(s) ? desktopCard(s) : null
+        return isValidStep(hit.row) && p && promptFingerprint(p) === fp ? hit.off : -1
       }
+      // The local transcript may be behind a turn that runs: only Desktop's own step says what it waits for now.
+      const needsNative = t => !fromLocal || isRunningStatus(void 0, t?.status)
       let foundOff = stepOff
-      if (!fromLocal) {
+      const native1 = needsNative(tr)
+      if (native1) {
         foundOff = await verifyNativeStep(stepOff)
         if (foundOff < 0 || askBlocked()) return false
       } else if (!sum1.indexedMatched) {
@@ -744,8 +777,9 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
         const p1 = lm1 && waitingStep(lm1.step) ? desktopCard(lm1.step) : null
         if (askBlocked() || !p1 || promptFingerprint(p1) !== fp) return false
       }
-      const rc2 = await checkConvLive(h)
-      if (!rc2.ok || (rc1.conv && rc2.conv && convMs(rc2.conv) !== convMs(rc1.conv))) return false
+      const convMoved = c => !!(rc1.conv && c && (convMs(c) !== convMs(rc1.conv) || c.state?.runState !== rc1.conv.state?.runState))
+      const rc2 = await checkConvLive(h, tr)
+      if (!rc2.ok || convMoved(rc2.conv)) return false
       const checkTrajFollowup = (prevT, prevSum, trsObj) => {
         const teN = trsObj ? findTraj(trsObj, cascadeId, low) : null, trN = teN?.[1]
         if (trN && (trN.trajectoryId || teN[0]) !== trajectoryId) return null
@@ -760,8 +794,9 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       if (askBlocked()) return false
       const f2 = checkTrajFollowup(tr, sum1, trs2)
       if (!f2) return false
-      if (!fromLocal) {
-        if (await verifyNativeStep(foundOff) < 0) return false
+      if (native1 || needsNative(f2.tr)) {
+        foundOff = await verifyNativeStep(foundOff)
+        if (foundOff < 0) return false
       } else if (!f2.sum.indexedMatched) {
         const l2 = await readListedTranscript(low, true), lm2 = l2.waitingSteps.find(w => w.stepIndex === stepIndex)
         const p2 = lm2 && waitingStep(lm2.step) ? desktopCard(lm2.step) : null
@@ -769,10 +804,12 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       }
       const trs3 = await loadTrajs(h, true)
       if (askBlocked()) return false
-      if (!checkTrajFollowup(f2.tr, f2.sum, trs3)) return false
-      const rc3 = await checkConvLive(h)
-      if (!rc3.ok || (rc1.conv && rc3.conv && convMs(rc3.conv) !== convMs(rc1.conv))) return false
-      return !askBlocked()
+      const f3 = checkTrajFollowup(f2.tr, f2.sum, trs3)
+      if (!f3) return false
+      const rc3 = await checkConvLive(h, f3.tr)
+      if (!rc3.ok || convMoved(rc3.conv)) return false
+      // Where the step was read, and whether that read showed that Desktop pages from the asked offset.
+      return !askBlocked() && { off: foundOff, paged: native1 }
     }
     if (!isClosing(low)) for (const [stepIndex, step] of observed) {
       const existing = asks.get(stepIndex)
@@ -796,9 +833,10 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       if (rec.withdrawn) continue
       const controller = new AbortController(), { signal } = controller
       const session_id = prefix + cascadeId
+      const freshId = () => `${interactionId(runtimeId, session_id, prompt.card.kind, `${profileKey}\0${trajectoryId}:${stepIndex}\0${fp}`)}-${++askAttempt}`
       const id = existing?.retry && (existing.evEpoch || 0) === (rec.epoch || 0) && existing.trajectoryId === trajectoryId && existing.kind === prompt.card.kind && existing.profileGen === startProfile && existing.fp === fp
         ? existing.id
-        : `${interactionId(runtimeId, session_id, prompt.card.kind, `${profileKey}\0${trajectoryId}:${stepIndex}\0${fp}`)}-${++askAttempt}`
+        : freshId()
       const clearAsk = () => {
         if (asks.get(stepIndex)?.controller === controller) {
           asks.delete(stepIndex)
@@ -812,7 +850,26 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
       }
       const entry = { controller, trajectoryId, fromLocal: rec.fromLocal, stepOff: rec.stepOff, id, kind: prompt.card.kind, fp, retry: false, status: "pending", profileGen: startProfile, cancelGen: startCancelGen, blockedByClose: false, wasWaiting: rec.wasWaiting, wasNonRunning: rec.wasNonRunning, wasIdle: rec.wasIdle, obsIndexedHit: rec.obsIndexedHit, obsUnindexedHit: rec.obsUnindexedHit, evEpoch: rec.epoch || 0 }
       asks.set(stepIndex, entry)
-      void rt.ask({ id, session_id, ...prompt.card }, { signal }).then(reply => {
+      const failKey = `${evKey}\0${rec.epoch || 0}`, lastFailure = undelivered.get(failKey)
+      let sent = false
+      const note = (state, why) => {
+        setBounded(undelivered, failKey, state, 512)
+        log?.(`persona: a Desktop card's answer ${why}`)
+      }
+      const unsent = why => {
+        if (!signal.aborted) note(afterUnsent(lastFailure), `was not sent: ${why}`)
+        abortOrDeferAsk()
+      }
+      // Desktop may have the answer. The same ask turns into a card to read, whether or not the step can be read again.
+      const unconfirmed = why => {
+        if (signal.aborted) return abortOrDeferAsk()
+        note("unconfirmed", `could not be confirmed: ${why}`)
+        if (askBlocked()) return abortOrDeferAsk()
+        entry.id = freshId()
+        entry.status = "pending"
+        raise("unconfirmed")
+      }
+      const raise = (state, shown = cardAfter(prompt.card, state)) => (entry.locked = shown.readOnly, void rt.ask({ id: entry.id, session_id, ...shown.card }, { signal }).then(reply => {
         if (signal.aborted || askBlocked()) return abortOrDeferAsk()
         const current = asks.get(stepIndex), mine = current?.controller === controller
         if (reply?.unavailable) {
@@ -823,8 +880,8 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
           if (mine) current.status = "dismissed"
           return
         }
-        if (reply.pending) return
-        const answer = prompt.answer(reply)
+        if (reply.pending || shown.readOnly) return
+        const answer = prompt.answer(shown.restore(reply))
         if (!answer) return
         return withHub(async h => {
           if (signal.aborted || askBlocked() || !hubProfileMatches(h, startBase)) return abortOrDeferAsk()
@@ -842,30 +899,62 @@ async function refreshWaiting(hub, cascadeId, traj, listed, active, hubCascadeId
             }
           }
           const sameEv = (a, b) => a.fromLocal === b.fromLocal && a.obsIndexedHit === b.obsIndexedHit && a.obsUnindexedHit === b.obsUnindexedHit && a.wasWaiting === b.wasWaiting && a.wasNonRunning === b.wasNonRunning && a.wasIdle === b.wasIdle && a.withdrawn === b.withdrawn
-          let verified = false
+          let verified
           for (let pass = 0; pass < 2; pass++) {
             const cur = asks.get(stepIndex)
             if (cur?.controller !== controller) return
             const ev = snapOf(cur)
             if (ev.withdrawn) return abortOrDeferAsk()
             const ok = await confirmAskLive(h, stepIndex, fp, ev)
-            if (!ok || signal.aborted || askBlocked() || !hubProfileMatches(h, startBase)) return abortOrDeferAsk()
+            if (signal.aborted || askBlocked() || !hubProfileMatches(h, startBase)) return abortOrDeferAsk()
+            if (!ok) return unsent("Desktop no longer shows the request as it was asked")
             const cur2 = asks.get(stepIndex)
             if (cur2?.controller !== controller) return
             const ev2 = snapOf(cur2)
             if (ev2.withdrawn) return abortOrDeferAsk()
-            if (sameEv(ev, ev2)) { verified = true; break }
+            if (sameEv(ev, ev2)) { verified = ok; break }
           }
-          if (!verified) return abortOrDeferAsk()
+          if (!verified) return unsent("the request kept changing")
           if (mine) current.status = "answered"
-          return call(h, "HandleCascadeUserInteraction", {
-            cascadeId: hubCascadeId, interaction: { trajectoryId, stepIndex, [prompt.key]: answer },
-          })
-        }, { pinProfile: true })
-      }).catch(error => {
-        abortOrDeferAsk()
-        if (!signal.aborted) log?.(error.message)
-      })
+          sent = true
+          // From here on no other card may take an answer to this request until Desktop's own state settles it.
+          setBounded(undelivered, failKey, "unconfirmed", 512)
+          try {
+            await call(h, "HandleCascadeUserInteraction", {
+              cascadeId: hubCascadeId, interaction: { trajectoryId, stepIndex, [prompt.key]: answer },
+            })
+          } catch (err) {
+            if (neverSent(err)) {
+              sent = false
+              lastFailure ? undelivered.set(failKey, lastFailure) : undelivered.delete(failKey)
+              throw err
+            }
+            log?.(`persona: a Desktop card's answer: ${err.message}`)
+          }
+          return verified
+        }, { pinProfile: true }).then(async at => {
+          if (!sent || signal.aborted) return
+          let reconnect = false
+          const taken = await answerTaken(async () => {
+            try {
+              const h = await getHub(reconnect)
+              if (!h || !hubProfileMatches(h, startBase)) throw new Error("Antigravity Desktop is offline")
+              const hit = await readStep(h, stepIndex, at.off)
+              if (!hit || !isValidStep(hit.row)) throw new Error("the step was not found")
+              // A Desktop that ignores the offset would answer with its first step here, and rows need not carry an index.
+              if (!at.paged && at.off > 0 && stepIdxStrict(hit.row, -1) < 0) throw new Error("the step has no index")
+              const step = unwrapStep(hit.row), p = waitingStep(step) ? desktopCard(step) : null
+              return !!p && promptFingerprint(p) === fp
+            } catch (err) {
+              reconnect = true
+              throw err
+            }
+          }, { ms: interruptTimeoutMs, everyMs: interruptPollMs, signal })
+          if (taken) undelivered.delete(failKey)
+          else unconfirmed(taken === false ? "the step still waits" : "the step could not be read")
+        })
+      }).catch(error => sent ? unconfirmed(error.message) : unsent(error.message)))
+      raise(lastFailure)
     }
     if (asks.size) waitingAsks.set(cascadeId, asks)
     else waitingAsks.delete(cascadeId)
@@ -1489,6 +1578,7 @@ rt = createRuntime({
       }
     }
     for (const id of new Set([...waitingPending.keys(), ...waitingAsks.keys()])) if (!byId.has(id.toLowerCase())) clearWaiting(id)
+    if (undelivered.size) for (const low of excludedIds) forgetUndelivered(low)
     const candidates = []
     for (const [rawId, conv] of byId) {
       const traj = trajs[rawId] ?? trajByLow.get(rawId), meta = sessionMeta.get(rawId) || {}, convState = conv?.state?.runState, sessionId = prefix + rawId
@@ -1535,12 +1625,12 @@ rt = createRuntime({
       if (rowGone(rawId)) return null
       if (conv === null && convs !== null && convFn) {
         const stamp = `${updatedAt || ""}|${traj?.stepCount ?? ""}`, cached = convExcludeCache.get(rawId)
-        if (cached?.stamp === stamp) { if (cached.excluded) return clearWaiting(rawId), null }
+        if (cached?.stamp === stamp) { if (cached.excluded) return clearWaiting(rawId), forgetUndelivered(lowOf(rawId)), null }
         else try {
           const res = await convFn(hub, "GetConversation", { conversationId: convIdFor(rawId) }), c = res?.conversation ?? res, excluded = isExcludedConv(c)
           if (rowGone(rawId)) return null
           if (excluded && c?.annotations?.archived === true) archivedIds.add(rawId)
-          if (setBounded(convExcludeCache, rawId, { stamp, excluded }, 256), excluded) return clearWaiting(rawId), null
+          if (setBounded(convExcludeCache, rawId, { stamp, excluded }, 256), excluded) return clearWaiting(rawId), forgetUndelivered(lowOf(rawId)), null
         } catch (err) { if (!rowGone(rawId) && !RETRY_CODES.has(err?.code)) setBounded(convExcludeCache, rawId, { stamp, excluded: false }, 256) }
       }
       if (rowGone(rawId)) return null

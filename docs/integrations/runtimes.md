@@ -937,6 +937,18 @@ limits concurrent probes to two and never resumes or resends a prompt. An unavai
 the existing session state unchanged. When the CLI streams only a generic execution error with its native warning
 prefix, the companion reports an unclassified failure without replaying the request.
 
+An answer given in Persona to a Desktop card (a permission, a question, a plan) goes to the exact trajectory and step
+that asked, after the companion has read both again. Desktop keeps the whole turn running while a step waits for the
+user, on the trajectory and on the conversation, so "running" alone does not mean that it has moved on. Desktop also
+answers without an error to a call it ignores, and may have taken an answer whose call failed, so the companion sends an
+answer once and then reads the step back. If the step still waits or cannot be read, the card stays as one to read
+(`terminal_only`) that says to check in Desktop. Only an answer that certainly never left (nothing listened, or the checks
+refused it) is asked once more, on a card that says so; after a second one the card is only to read too. Questions with
+the same text cannot be answered apart, so their card is only to read from the start. A permission to run a command
+shows the command. Desktop can name it in several places of the step; where these differ in any way, the card shows all of
+them under a sentence that says so (`integrations/antigravity/src/desktop-answers.ts`). The web
+app shows the reason of these cards on their face, not in Details.
+
 The built-in supervisor yields cleanly whenever an external `antigravity-desktop` companion is already
 connected or connects later (draining pending calls before handing over, with no duplicate processes or
 sessions), and resumes automatically if the manual companion disconnects while Antigravity Desktop is still
@@ -949,8 +961,8 @@ conversations, watches exported transcript items, starts new conversations throu
 and `session.start`), forwards text replies and settled interrupts, and supports native `rename`,
 `archive`, and `unarchive` controls through `ConversationService/UpdateConversation`.
 Desktop-UI-created conversations without an initialized configuration still require an initial turn
-in the desktop app so replies can reuse their model and tool configuration, and approvals stay in
-Antigravity Desktop. The desktop and CLI companions can run together. Override the desktop data
+in the desktop app so replies can reuse their model and tool configuration. The desktop and CLI
+companions can run together. Override the desktop data
 directory with `--desktop-dir` (or `ANTIGRAVITY_APP_DATA_DIR`), the Persona runtime socket with
 `--socket`, or the runtime identity and default model with `--runtime`, `--launcher`, `--display-name`,
 `--instance`, and `--model` (pass `--parent-stdin` when supervised over stdin). The desktop RPC

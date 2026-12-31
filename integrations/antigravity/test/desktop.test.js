@@ -104,7 +104,7 @@ for (const failure of ['ECONNREFUSED', 'HTTP 500']) {
       assert.ok(!decided.has(card.id), 'the node must accept each new card ID')
       return new Promise(resolve => replies.push(reply => { decided.add(card.id); resolve(reply) }))
     }
-    const runtime = createDesktopRuntime({ dir, socketPath: node.path, refreshMs: 0, workingPollMs: 25,
+    const runtime = createDesktopRuntime({ dir, socketPath: node.path, refreshMs: 0, workingPollMs: 25, interruptTimeoutMs: 60, interruptPollMs: 10,
       hubCacheMs: 60000, discover: async () => ({ generation: ++discoveries }),
       call: async (hub, method, params) => {
         if (method === 'GetAllCascadeTrajectories') {
@@ -127,18 +127,21 @@ for (const failure of ['ECONNREFUSED', 'HTTP 500']) {
     await waitUntil('initial card', () => replies.length === 1)
     replies[0]({ allow: true })
     if (failure === 'HTTP 500') {
-      await waitUntil('failed delivery is re-asked', () => replies.length === 2)
+      // Desktop may have taken it: the next card only says so, and nothing is sent again.
+      await waitUntil('the outcome is said on a card to read', () => replies.length === 2)
+      assert.equal(node.asked[1].terminal_only, true)
       assert.notEqual(node.asked[0].id, node.asked[1].id)
       assert.match(node.asked[0].id, /-1$/)
       assert.equal(node.asked[1].id, node.asked[0].id.replace(/-1$/, '-2'))
       replies[1]({ allow: true })
     }
-    await waitUntil('delivery retried', () => deliveries.length === 2)
-    assert.deepEqual(deliveries.map(row => row.generation), failure === 'ECONNREFUSED' ? [1, 2] : [1, 1])
-    assert.deepEqual(deliveries[0].params, deliveries[1].params)
+    await waitUntil('delivered', () => deliveries.length === (failure === 'ECONNREFUSED' ? 2 : 1))
+    assert.deepEqual(deliveries.map(row => row.generation), failure === 'ECONNREFUSED' ? [1, 2] : [1])
+    assert.deepEqual(deliveries[0].params, deliveries.at(-1).params)
     const settled = polls
     await waitUntil('polls after successful delivery', () => polls >= settled + 2)
     assert.equal(node.asked.length, failure === 'ECONNREFUSED' ? 1 : 2)
+    assert.equal(deliveries.length, failure === 'ECONNREFUSED' ? 2 : 1)
   })
 }
 
@@ -3032,7 +3035,7 @@ test('desktop waiting cards retry after transient hub/node unavailability and de
   // Part 1: transient RpcError ('hub_away' then 'state_loading') makes rt.ask resolve to
   // { dismiss: true, unavailable: true }. refreshWaiting must keep the original interaction ID
   // for unavailable retries so a kept resumable card on the hub is rejoined rather than duplicated,
-  // while still minting a fresh ID if post-answer HandleCascadeUserInteraction fails (HTTP 500).
+  // while a failed HandleCascadeUserInteraction (HTTP 500) still leads to a fresh ID, on a card only to read.
   {
     const id = '11111111-2222-4333-8444-555555555555'
     const node = await startFakeNode(t)
@@ -3050,6 +3053,8 @@ test('desktop waiting cards retry after transient hub/node unavailability and de
       socketPath: node.path,
       refreshMs: 0,
       workingPollMs: 25,
+      interruptTimeoutMs: 60,
+      interruptPollMs: 10,
       hubCacheMs: 60000,
       discover: async () => ({}),
       call: async (_hub, method, params) => {
@@ -3079,12 +3084,14 @@ test('desktop waiting cards retry after transient hub/node unavailability and de
     })
     t.after(() => runtime.stop())
     await runtime.start()
-    await waitUntil('card retried after unavailable errors and HTTP 500', () => handled.length === 2, 2000)
+    await waitUntil('card retried after unavailable errors, then to read after HTTP 500', () => node.asked.length === 4, 2000)
     assert.equal(attempts, 4)
     assert.equal(node.asked.length, 4)
     assert.equal(new Set(node.asked.slice(0, 3).map(card => card.id)).size, 1, 'unavailable retries must reuse the original interaction ID to rejoin kept hub cards')
     assert.notEqual(node.asked[3].id, node.asked[2].id, 'post-answer delivery failure must still mint a fresh interaction ID')
-    assert.deepEqual(handled[1], {
+    assert.equal(node.asked[3].terminal_only, true)
+    assert.equal(handled.length, 1, 'an answer Desktop may have taken is never sent again')
+    assert.deepEqual(handled[0], {
       cascadeId: id,
       interaction: {
         trajectoryId: id,

@@ -29,6 +29,11 @@
       "out": "lib/dead-conversations.js",
       "outSha256": "eee6ecd5cbc8f386070e00d25582b4c24c2383fab58a27473a25d90e61ef34e2"
     },
+    "src/desktop-answers.ts": {
+      "srcSha256": "dea1de99f71bae02e9195e26f3dacbece06ba856ee68f88d59a07411499a334f",
+      "out": "lib/desktop-answers.js",
+      "outSha256": "79b0107f641da37fec9d48171214815788edc8dfe89bb97ac17aee7563d0ed61"
+    },
     "src/desktop-errors.ts": {
       "srcSha256": "80d00470ef2bb331326e298ab52557816295ac78f20fa924421288c54b3285e0",
       "out": "lib/desktop-errors.js",
@@ -40,9 +45,9 @@
       "outSha256": "e8531bdc4bb78bbf5db8f4ac2bd9780bb869cb995a4f784e7c6918080b7a6739"
     },
     "src/desktop.js": {
-      "srcSha256": "79c31551061b2fde7cfe9b351b96d8f48ac4e3746cbfd9f43ce0fa3b41ab6639",
+      "srcSha256": "6d48810d210da0bb43e28c00c36e16e2f166e38fa5829d3e6d06ab252426425e",
       "out": "lib/desktop.js",
-      "outSha256": "e4ce5d2246269c33d50769386568e0ed13ae8fd9ad1271b910adfd11035c6362"
+      "outSha256": "a7aa2658f0c79070bd7c521276c69836592cb3e75cfcf22b3b73150806f5cb05"
     },
     "src/errors.ts": {
       "srcSha256": "8df4fd4abccab429d625e7f3aed080850605ec0bfa46444347e65d459be3138f",

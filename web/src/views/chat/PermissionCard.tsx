@@ -571,6 +571,8 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
     ? editDiffs({ id: ix.id, seq: 0, role: "assistant", kind: "tool_use", tool_name: ix.tool_name, tool_input: input })
     : null;
   const reason = permissionReason(ix.agent, ix.reason);
+  // On a card of Antigravity Desktop the reason says that the last answer went wrong: that is said on the card itself.
+  const notice = ix.agent === "antigravity-desktop" ? reason : "";
   const summary = summaryForPermissionBody(ix);
   // Extensions can supply the recipient and message in the hub's summary, while their raw arguments carry IDs.
   const context = !gated && !command && !permissionDetail(ix.tool_name, input) ? summary : undefined;
@@ -581,6 +583,7 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
   const explanationLabel = explanation && t("approval-action.ai_label");
   return (
     <>
+      {notice && <p data-approval-notice="" className="text-meta leading-relaxed whitespace-pre-wrap text-ink-2">{notice}</p>}
       {/* the hub's sentence, a few lines of it: its whole text is in Details, with the rest */}
       {context && <CardText id={`${ix.id}:context`} title={title} text={context} look={look} outward={outward} details={false} data-approval-context="" />}
       {explanation && (
@@ -609,7 +612,7 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
           {/* the complete command, including any trailing line breaks in shell text */}
           {commandText !== undefined && <pre className={COMMAND_WELL} data-gated-command={gated ? "" : undefined} data-approval-command>{commandText}</pre>}
           {diffs && diffs.length > 0 && <div className="flex flex-col gap-2"><DiffBlocks diffs={diffs} wrap /></div>}
-          {reason && <p className="whitespace-pre-wrap text-label text-ink-2">{reason}</p>}
+          {reason && !notice && <p className="whitespace-pre-wrap text-label text-ink-2">{reason}</p>}
           {trusted && <p className="whitespace-pre-wrap text-label text-ink-2" data-gated-trusted-summary={gated ? "" : undefined}>{trusted}</p>}
           {Object.keys(parameters).length > 0 && (
             <div data-approval-parameters>
