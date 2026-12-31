@@ -63,28 +63,25 @@ final class TaskDockAgentTests: XCTestCase {
         XCTAssertTrue(orders.firstMatch.label.contains("工作中"), orders.firstMatch.label)
         try shot(app, "dock-scrolled")
 
-        // A tap opens the agent's page in the task's sheet (through its opened row's Open Task, #25668).
+        // A tap pushes the full-screen Agent page directly onto the Assistant stack (no task detail sheet wrapper),
+        // and Back returns to the originating conversation.
         app.openTrayTask(orders.firstMatch)
         XCTAssertTrue(app.buttons.matching(identifier: "chat.title").firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        sleep(2)
-        try shot(app, "sheet")
-
-        // Full Screen: the sheet goes down and the agent's page is pushed onto the assistant page; back comes to the
-        // conversation with the dock, the sheet does not rise again.
-        let expand = app.buttons["task-detail.fullscreen"]
-        XCTAssertTrue(expand.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(expand.label, "全屏查看")
-        expand.tap()
-        XCTAssertTrue(app.buttons["关闭"].waitForNonExistence(timeout: 5), "the sheet stayed up")
-        XCTAssertFalse(expand.exists, "the full page still has the sheet's 全屏查看")
+        XCTAssertFalse(app.buttons["task-detail.fullscreen"].exists, "tapping an active subtask should open the full Agent page directly")
+        XCTAssertFalse(app.buttons["关闭"].exists, "the task sheet should not wrap an active Agent on iOS")
         sleep(2)
         try shot(app, "fullscreen")
         XCTAssertFalse(progress.isHittable, "the action bar shows through the full page:\n\(app.debugDescription)")
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)) // the system's back swipe
-        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        let back = app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label IN %@", ["返回", "Back"])).firstMatch
+        if back.waitForExistence(timeout: 3) {
+            back.tap()
+        } else {
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)) // the system's back swipe
+            edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        }
         XCTAssertTrue(progress.waitForExistence(timeout: 5) && progress.isHittable, "back did not come to the conversation:\n\(app.debugDescription)")
         sleep(1)
-        XCTAssertFalse(app.buttons["关闭"].exists, "the sheet rose again after back")
+        XCTAssertFalse(app.buttons["关闭"].exists, "no sheet should rise after back")
         try shot(app, "back")
     }
 }

@@ -99,7 +99,9 @@ final class RunningRowsUITests: XCTestCase {
         reveal(open)
         open.tap()
         XCTAssertTrue(app.otherElements["action-tray.running"].waitForNonExistence(timeout: 5), "the tray stayed for the task")
-        XCTAssertTrue(app.buttons["关闭"].waitForExistence(timeout: 10), "Open Task did not open the task:\n\(app.debugDescription)")
+        let back = app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label IN %@", ["返回", "Back"])).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "Open Task did not push the active Agent page:\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons["关闭"].exists, "active subtask should not open inside a task sheet wrapper")
     }
 
     // MARK: -

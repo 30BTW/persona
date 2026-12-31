@@ -362,6 +362,14 @@ final class TasksStore {
         navigation.takeDetail()
     }
 
+    func openTaskDetailDirectly(_ id: String, agent: SessionKey? = nil) {
+        navigation.openTaskDetailDirectly(id, agent: agent)
+    }
+
+    func openAgentDetailDirectly(_ key: SessionKey) {
+        navigation.openAgentDetailDirectly(key)
+    }
+
     // MARK: Loading
 
     func reloadTodos(api: APIClient? = nil) {
@@ -1204,11 +1212,54 @@ final class TasksStore {
     /// What a waiting task waits for (#3274): the first of its agents that waits to be woken, in its own words.
     func waitLine(_ todo: TodoItem) -> String? { sessions(todo).lazy.compactMap(\.waitLine).first }
 
+    /// Active Agent links that can open a task's conversation (mirrors Web's `taskChatAgents`):
+    /// excludes released, dismissed, failed-start, or incomplete bindings.
+    nonisolated static func chatAgents(of todo: TodoItem) -> [TodoItem.Agent] {
+        todo.activeAgents.filter {
+            !$0.isDismissed
+                && ($0.startError ?? "").isEmpty
+                && !$0.machineID.isEmpty
+                && !$0.sessionID.isEmpty
+        }
+    }
+
     /// The task's agent to open first: the one that waits for the user, then the one working, then the latest.
     func leadSession(_ todo: TodoItem) -> Session? {
         sessions(todo).min { a, b in
             a.state.priority != b.state.priority ? a.state.priority < b.state.priority : (a.updatedAt ?? .distantPast) > (b.updatedAt ?? .distantPast)
         }
+    }
+
+    /// Resolves the active Agent `SessionKey` to open directly when tapping a conversation subtask (mirrors Web's
+    /// `taskRoute` / `taskChatAgents`):
+    /// - Returns `nil` when the task awaits personal verification (`reviewState == .userCheck`) so the owner lands on
+    ///   the task detail/verification view.
+    /// - Otherwise prefers the most pressing loaded session whose binding is still an openable chat Agent, falling back
+    ///   to the newest openable binding in `todo.activeAgents` when the session list has not loaded it yet.
+    func directAgentKey(for todo: TodoItem, hubGroup: String? = nil) -> SessionKey? {
+        guard todo.reviewState != .userCheck else { return nil }
+        let eligible = Self.chatAgents(of: todo)
+        guard !eligible.isEmpty else { return nil }
+        let group = hubGroup ?? AppModel.shared.hub?.group ?? ""
+        let lookup = sessionLookup ?? { AppModel.shared.sessionWithLine($0) }
+        let loaded = eligible.compactMap {
+            lookup(SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID))
+        }
+        if let lead = loaded.min(by: { a, b in
+            a.state.priority != b.state.priority
+                ? a.state.priority < b.state.priority
+                : (a.updatedAt ?? .distantPast) > (b.updatedAt ?? .distantPast)
+        }) {
+            return lead.key
+        }
+        let fallback = eligible.max { ($0.linkedAt ?? .distantPast) < ($1.linkedAt ?? .distantPast) } ?? eligible[0]
+        return SessionKey(group: group, machineID: fallback.machineID, sessionID: fallback.sessionID)
+    }
+
+    /// Resolves the direct Agent `SessionKey` for a todo ID, if the todo is loaded and eligible.
+    func directAgentKey(forTaskID id: String, hubGroup: String? = nil) -> SessionKey? {
+        guard let todo = todos[id] else { return nil }
+        return directAgentKey(for: todo, hubGroup: hubGroup)
     }
 
     /// What the task's agents are asking the user, oldest first.
@@ -1735,7 +1786,7 @@ final class TasksStore {
         if todos[id] == nil { reloadTodos() }
         let model = AppModel.shared
         if model.selectedTabNow == .assistant, let todo = todos[id],
-           leadSession(todo) != nil || startFailure(todo) != nil {
+           directAgentKey(for: todo) != nil || startFailure(todo) != nil {
             navigation.openTask(id)
         } else {
             model.linkSheet = .todo(id)

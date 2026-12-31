@@ -578,10 +578,13 @@ struct DispatchHandoffCardBody: View, Equatable {
             return
         }
         let agent: SessionKey? = {
+            if let todo = store.todos[id], todo.reviewState == .userCheck {
+                return nil
+            }
             if let mid = entry.machineID, let sid = entry.sessionID, !mid.isEmpty, !sid.isEmpty {
                 return SessionKey(group: AppModel.shared.hub?.group ?? "", machineID: mid, sessionID: sid)
             }
-            return store.todos[id].flatMap { store.leadSession($0)?.key }
+            return store.todos[id].flatMap { store.directAgentKey(for: $0) }
         }()
         #if os(iOS)
         TaskNavigationRouter.shared.openDispatchedTask(id, agent: agent, pushAgent: true)

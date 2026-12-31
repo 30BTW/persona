@@ -182,8 +182,26 @@ struct AssistantSidebarDirection<Head: View>: View {
         }
     }
 
-    /// Opens a direction to-do in the main canvas at regular width (`onOpenTodo`), or as a modal `.sheet` on compact.
+    /// Opens a direction subtask's active Agent directly when available (and not awaiting personal `user_check`
+    /// verification), falling back to the to-do detail in the main canvas at regular width (`onOpenTodo`) or as a
+    /// modal `.sheet` on compact.
     private func openTask(_ task: DirectionTree.TaskNode, directionID: String?) {
+        let store = TasksStore.shared
+        let todo = store.todos[task.id]
+        if let key = SidebarConversationTaskPresentation.directAgentKey(
+            for: task,
+            todo: todo,
+            hubGroup: model.hub?.group ?? "",
+            sessionFor: { model.session(model.inHub($0.key(group: ""))) },
+            fallbackAgentKey: { store.directAgentKey(for: $0) }
+        ) {
+            if let onOpenTaskAgent {
+                onOpenTaskAgent(key, task.id, task.displayTitle, directionID)
+            } else {
+                onOpenAgent(key)
+            }
+            return
+        }
         if let onOpenTodo {
             onOpenTodo(task.id, directionID)
         } else {
@@ -672,6 +690,27 @@ nonisolated enum SidebarConversationTaskPresentation {
             }
         }
         return candidates[bestIdx]
+    }
+
+    /// Resolves the direct Agent `SessionKey` to open when tapping a sidebar direction task row.
+    /// Returns `nil` when the loaded to-do awaits personal verification (`reviewState == .userCheck`) or when no
+    /// active Agent is available from either the direction tree or the loaded to-do, so the caller falls back to
+    /// `TodoDetailView`.
+    static func directAgentKey(
+        for task: DirectionTree.TaskNode,
+        todo: TodoItem?,
+        hubGroup: String,
+        sessionFor: ((DirectionTree.AgentNode) -> Session?)? = nil,
+        fallbackAgentKey: ((TodoItem) -> SessionKey?)? = nil
+    ) -> SessionKey? {
+        if todo?.reviewState == .userCheck { return nil }
+        if let primary = primaryAgent(task, sessionFor: sessionFor) {
+            return SessionKey(group: hubGroup, machineID: primary.machineID, sessionID: primary.sessionID)
+        }
+        if let todo, let fallback = fallbackAgentKey?(todo) {
+            return fallback
+        }
+        return nil
     }
 }
 

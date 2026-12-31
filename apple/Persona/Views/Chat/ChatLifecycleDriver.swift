@@ -140,7 +140,7 @@ extension ChatView {
             if let id = UserDefaults.standard.string(forKey: "showTaskDetail") {
                 // On the Sidebar layout's path (#13156) after the launch's first assistant switch, which empties that path.
                 if taskDetailByValue { try? await Task.sleep(for: .seconds(2)) }
-                TasksStore.shared.detailTask = id
+                TaskNavigationRouter.shared.openTaskDetailDirectly(id)
             }
             if UserDefaults.standard.bool(forKey: "showTaskBoard") { TasksStore.shared.showBoard = true }
             #endif

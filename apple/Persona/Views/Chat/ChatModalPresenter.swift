@@ -27,9 +27,7 @@ extension ChatView {
         .sheet(isPresented: Binding(get: { style == .assistant && TasksStore.shared.showBoard },
                                     set: { TasksStore.shared.showBoard = $0 }),
                onDismiss: {
-                   let tasks = TasksStore.shared
-                   if let id = tasks.openAfterBoard { tasks.openAfterBoard = nil; tasks.detailTask = id }
-                   if let key = tasks.openAgentAfterBoard { tasks.openAgentAfterBoard = nil; tasks.detailAgent = key }
+                   TaskNavigationRouter.shared.promoteAfterBoardDismissal()
                }) {
             TaskBoardSheet(conversation: key.sessionID, key: key, itemManager: itemManager)
         }

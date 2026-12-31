@@ -28,18 +28,37 @@ final class TaskPageBackTests: XCTestCase {
         try pushed([], name: "header")
     }
 
-    /// A phone's sheet: its header's ✕ alone, no system bar.
-    @MainActor func testOnAPhoneTheSheetHasOneClose() throws {
-        let app = launch([])
-        guard app.windows.firstMatch.frame.width < 700 else { throw XCTSkip("a sheet in compact width only") }
-        openView(app)
-        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "Close"]))
-        XCTAssertTrue(close.firstMatch.waitForExistence(timeout: 10), "no ✕ on the sheet:\n\(app.debugDescription)")
-        XCTAssertEqual(close.count, 1, "one ✕ on the sheet")
-        XCTAssertEqual(backs(app).count, 0, "no system bar's back over the sheet's header")
-        shot(app, "task-sheet-phone")
-        close.firstMatch.tap()
-        XCTAssertTrue(chat(app).waitForExistence(timeout: 10), "✕ did not lead back to the main chat")
+    /// On a phone, tapping an active subtask pushes the full-screen Agent page directly with one Back button leading
+    /// back to the main chat (no task sheet wrapper).
+    @MainActor func testOnAPhoneActiveSubtaskPushesFullAgentWithOneBack() throws {
+        let appearance = ProcessInfo.processInfo.environment["PERSONA_STYLE"] == "dark" ? "dark" : "light"
+        XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
+        let app = launch(["-showActionTray", "running", "-ui.scheme", "system", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"])
+        guard app.windows.firstMatch.frame.width < 700 else { throw XCTSkip("compact phone layout only") }
+        let trayRow = view(app)
+        let briefRow = app.buttons["brief.progress.todo_task_widget"].firstMatch
+        let hasTray = trayRow.waitForExistence(timeout: 15)
+        if !hasTray {
+            XCTAssertTrue(briefRow.waitForExistence(timeout: 15), "no widget fix row in tray or brief:\n\(app.debugDescription)")
+        }
+        sleep(1)
+        shot(app, "before-tap")
+        if hasTray {
+            app.openTrayTask(trayRow)
+        } else {
+            briefRow.tap()
+        }
+        let back = backs(app)
+        XCTAssertTrue(back.firstMatch.waitForExistence(timeout: 10), "no Back button on the pushed Agent page:\n\(app.debugDescription)")
+        XCTAssertEqual(back.count, 1, "one Back button on the pushed Agent page")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label IN %@", ["关闭", "Close"])).count, 0, "no sheet close button on the pushed Agent page")
+        sleep(1)
+        shot(app, "agent-page")
+        back.firstMatch.tap()
+        let returned = hasTray ? chat(app) : briefRow
+        XCTAssertTrue(returned.waitForExistence(timeout: 10), "Back did not lead back to the main chat:\n\(app.debugDescription)")
+        sleep(1)
+        shot(app, "back-to-chat")
     }
 
     // MARK: -

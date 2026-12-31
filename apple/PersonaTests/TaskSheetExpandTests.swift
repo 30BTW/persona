@@ -112,7 +112,10 @@ struct TaskSheetExpandTests {
     }
 
     @Test func takingAnAgentDetailClearsTheRequest() {
-        let tasks = store()
+        let tasks = TasksStore(
+            todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}),
+            navigation: TaskNavigationRouter(pushesDirectAgent: false, resolveDirectAgent: { _ in nil })
+        )
         let key = SessionKey(machineID: "box", sessionID: "agent-4")
         tasks.detailAgent = key
         #expect(tasks.takeDetail() == TaskDetailRoute(agent: key))
@@ -121,9 +124,12 @@ struct TaskSheetExpandTests {
     }
 
     @Test func aTaskDetailWinsOverAnAgentDetail() {
-        let tasks = store()
-        tasks.detailAgent = SessionKey(machineID: "box", sessionID: "agent-5")
-        tasks.detailTask = "todo-2"
+        let tasks = TasksStore(
+            todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}),
+            navigation: TaskNavigationRouter(pushesDirectAgent: false, resolveDirectAgent: { _ in nil })
+        )
+        tasks.openAgentDetailDirectly(SessionKey(machineID: "box", sessionID: "agent-5"))
+        tasks.openTaskDetailDirectly("todo-2")
         #expect(tasks.takeDetail() == TaskDetailRoute(todo: "todo-2"))
         #expect(tasks.detailTask == nil && tasks.detailAgent == nil)
     }
