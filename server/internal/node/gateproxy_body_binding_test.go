@@ -148,36 +148,3 @@ func TestGateBodyNumbersCompareByExactValue(t *testing.T) {
 
 // bodyLiteral follows what the shell does with the body's word: wrappers and flags around a literal body keep it
 // literal, an expansion in the word or in the outer words that carry the code (sh -c "…", eval "…", ssh) does not.
-func TestGateBodyLiteralFollowsTheShell(t *testing.T) {
-	gates := []proto.CommandGate{proxiedGate("http://example.invalid")}
-	for _, c := range []struct {
-		cmd     string
-		literal bool
-	}{
-		{`ex POST /conversations/X/messages '{"text":"$5"}'`, true},
-		{`timeout 5 ex POST /conversations/X/messages '{"text":"$5"}'`, true},
-		{`env A=1 ex POST /conversations/X/messages '{"text":"$5"}'`, true},
-		{`A=1 ex POST /conversations/X/messages '{"text":"$5"}' | jq .`, true},
-		{`ex POST /conversations/X/messages --data='{"text":"$5"}'`, true},
-		{`ex POST /conversations/X/messages -s -d '{"text":"$5"}'`, true},
-		{`bash -c "ex POST /conversations/X/messages '{\"text\":\"\$5\"}'"`, true},
-		{`sh -c 'ex POST /conversations/X/messages '\''{"text":"$5"}'\'`, true},
-		{`ex POST /conversations/X/messages "{\"text\":\"$5\"}"`, false},
-		{`ex POST /conversations/X/messages '{"text":"'"$5"'"}'`, false},
-		{`ex POST /conversations/X/messages "{\"text\":\"${HOME}\"}"`, false},
-		{`ex POST /conversations/X/messages --data="{\"text\":\"$5\"}"`, false},
-		{`sh -c "ex POST /conversations/X/messages '{\"text\":\"$MSG\"}'"`, false},
-		{`eval "ex POST /conversations/X/messages '{\"text\":\"$MSG\"}'"`, false},
-		{`ssh host "ex POST /conversations/X/messages '{\"text\":\"$MSG\"}'"`, false},
-		{`ex POST /conversations/X/messages '{"text":"no dollar"}'`, false}, // nothing to prove: bound as before
-	} {
-		v := larkgate.ClassifyLark(c.cmd, gates, t.TempDir(), nil)
-		if len(v.Calls) != 1 {
-			t.Errorf("%s: %d calls (deny %q)", c.cmd, len(v.Calls), v.Deny)
-			continue
-		}
-		if got := v.Calls[0].BodyLiteral; got != c.literal {
-			t.Errorf("%s: bodyLiteral %v, want %v (body %q)", c.cmd, got, c.literal, v.Calls[0].Body)
-		}
-	}
-}

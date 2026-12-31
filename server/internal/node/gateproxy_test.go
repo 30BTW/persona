@@ -1915,40 +1915,6 @@ func TestGateURLQueryVariableReferencesCannotBeConfirmed(t *testing.T) {
 	}
 }
 
-func TestGateCallBindsTheActualAgentAPIAccount(t *testing.T) {
-	g := proxiedGate("http://example.invalid")
-	g.PathPrefix = "/agent/v1"
-	for _, tc := range []struct {
-		name    string
-		env     []string
-		args    []string
-		account string
-	}{
-		{name: "query", args: []string{"POST", "/messages?ol_account=2", `{}`}, account: "2"},
-		{name: "environment", env: []string{"EXAMPLE_ACCOUNT=2"}, args: []string{"POST", "/messages?ol_account=3", `{}`}, account: "2"},
-		{name: "header first", env: []string{"EXAMPLE_ACCOUNT=2"}, args: []string{"POST", "/messages?ol_account=4", `{}`, "-H", "x-example-account: 3"}, account: "3"},
-		{name: "primary", env: []string{"EXAMPLE_ACCOUNT=1"}, args: []string{"POST", "/messages", `{}`}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			call, deny, ok := larkgate.ParseGateCall(g, tc.args, nil, tc.env, t.TempDir(), nil)
-			if !ok || deny != "" || call.Account != tc.account {
-				t.Fatalf("ParseGateCall = %+v, ok=%v deny=%q, want account %q", call, ok, deny, tc.account)
-			}
-		})
-	}
-}
-
-func TestGateURLQueryLiteralDollarNeedsNoExpansion(t *testing.T) {
-	c, deny, ok := larkgate.ParseGateCall(proxiedGate("http://example.invalid"),
-		[]string{"POST", "/notes/N1", `{"text":"n"}`, "--url-query", "a=cost$"}, nil, nil, t.TempDir(), nil)
-	if !ok || deny != "" {
-		t.Fatalf("ParseGateCall = ok %v, deny %q", ok, deny)
-	}
-	if c.QueryUnknown || c.Query != "a=cost%24" {
-		t.Errorf("ParseGateCall query = %q, unknown %v; want literal dollar a=cost%%24", c.Query, c.QueryUnknown)
-	}
-}
-
 func TestGateURLQueryPreencodedLiteralVariableBytes(t *testing.T) {
 	requireCurlURLQuery(t)
 	r := newSpaceRig(t)

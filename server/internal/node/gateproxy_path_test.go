@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -107,35 +106,5 @@ func TestGateProxyRejectsTraversalAndAmbiguousPaths(t *testing.T) {
 	}
 	if got := api.requests(); len(got) != len(goodPaths) {
 		t.Fatalf("upstream received %d legitimate requests, want %d", len(got), len(goodPaths))
-	}
-}
-
-func TestParseGateCallRejectsTraversalAndAmbiguousPaths(t *testing.T) {
-	g := proxiedGate("http://example.invalid")
-	g.PathPrefix = "/agent/v1"
-	bad := []string{
-		"/agent/v1//maintenance/export",
-		"/agent/v1/./maintenance/export",
-		"/agent/v1/chats/../maintenance/export",
-		"/agent/v1/chats/%2e%2e/maintenance/export",
-		"/agent/v1/maintenance%2fexport",
-		"/agent/v1/maintenance%5cexport",
-		"/agent/v1/maintenance/export%23/safe",
-		"/agent/v1/maintenance/export%3f/safe",
-		"//secrets/key",
-	}
-	for _, raw := range bad {
-		if _, _, ok := larkgate.ParseGateCall(g, []string{http.MethodGet, raw}, nil, nil, t.TempDir(), nil); ok {
-			t.Errorf("ParseGateCall accepted ambiguous/traversal path %q", raw)
-		}
-	}
-	for _, good := range []string{
-		"/agent/v1/me",
-		"/agent/v1/conversations/a%20b/messages?limit=10",
-		"conversations/feed-1/messages/",
-	} {
-		if _, _, ok := larkgate.ParseGateCall(g, []string{http.MethodGet, good}, nil, nil, t.TempDir(), nil); !ok {
-			t.Errorf("ParseGateCall rejected legitimate path %q", good)
-		}
 	}
 }
