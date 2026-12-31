@@ -29,14 +29,7 @@ func (n *Node) mcpCallerCwdIn(pids []int, session string) string {
 	}
 	roots := localext.NewCallerRoots()
 	for _, r := range n.Assistants().PIDRoots() {
-		id := r.Session
-		if id == "" {
-			id = string(r.ID)
-		}
-		if id == "" {
-			id = r.CXKey
-		}
-		roots.Put(r.PID, id, r.Cwd)
+		roots.AddProcess(r)
 	}
 	n.cursor.roots.CollectCallerRoots(n.cursorACPEnabled(), func(pid int, sid, cwd, start string) {
 		if start == "" || procStartMarkOf(pid) == start {

@@ -26,6 +26,7 @@ import (
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -601,13 +602,13 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 		}
 	}
 	// No tier alias on the command line for a gateway provider (#10365): its model for that tier, else its default.
-	var mcpPolicy *recordwire.MCPPolicy
-	if visitor {
-		mcpPolicy = &recordwire.MCPPolicy{Mode: agentMCPPersonaOnly}
-	} else {
-		mcpPolicy = n.agentMCPolicyForStart(id, resume, launcher, cwd)
-		mcpPolicy = n.withResolvedConfigFile(ctx, mcpPolicy, launcher, execution.ConfigDir)
-	}
+	exposure := mcpcatalog.NewAgentExposure(n.dir, n.home, n.logf)
+	previous, recorded := n.state.Get(id)
+	mcpPolicy := exposure.WithClaudeProfile(exposure.ForStart(previous, recorded, resume != "", visitor, launcher, cwd), launcher, execution.ConfigDir,
+		func() (string, bool) {
+			dir, known := n.launcherClaudeDir(ctx, launcher)
+			return n.claudeConfigPathForDir(dir), known && dir != ""
+		})
 	spec := claudeLaunch{Source: execution.Source, Launcher: launcher, ConfigDir: execution.ConfigDir, Settings: settings, Hooks: hooks, Model: modelArg, Effort: effort, Managed: managedRestart,
 		Plugins: n.claudeLoadsPlugins(ctx) && !visitor, Visitor: visitor, TaskInstructionFile: instructionFile, Cwd: cwd, MCPPolicy: mcpPolicy}
 	// A managed Space task runs in a sibling isolation directory: authorize its Space data root and exclude the

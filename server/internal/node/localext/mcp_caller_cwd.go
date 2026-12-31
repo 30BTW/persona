@@ -1,5 +1,11 @@
 package localext
 
+import (
+	"cmp"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+)
+
 // CallerRoot is one process record that may own an MCP caller cwd: its
 // resolved assistant session key and launch directory. Its fields stay private
 // so the library package adds no exported-field record.
@@ -21,15 +27,18 @@ type CallerRoots struct {
 // NewCallerRoots constructs an empty CallerRoots table.
 func NewCallerRoots() CallerRoots { return CallerRoots{byPID: map[int]CallerRoot{}} }
 
-// Put records a local process root for pid when pid > 0 and session is nonempty.
-func (r *CallerRoots) Put(pid int, session, cwd string) {
-	if pid <= 0 || session == "" {
+// AddProcess records a process this node runs. It answers for the conversation it is listed under, else for its own
+// id, else for its Codex connection key while its thread has no id yet; one with none of them, or no pid, attests
+// nothing. Its launch directory is the node's own record of the start.
+func (r *CallerRoots) AddProcess(p agentexec.PIDRoot) {
+	session := cmp.Or(p.Session, string(p.ID), p.CXKey)
+	if p.PID <= 0 || session == "" {
 		return
 	}
 	if r.byPID == nil {
 		r.byPID = map[int]CallerRoot{}
 	}
-	r.byPID[pid] = NewCallerRoot(session, cwd)
+	r.byPID[p.PID] = NewCallerRoot(session, p.Cwd)
 }
 
 // PutIfAbsent records a caller root for pid only if pid is not already present

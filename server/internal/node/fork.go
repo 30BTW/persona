@@ -18,6 +18,7 @@ import (
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate/runtimebind"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -212,6 +213,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		return "", false, refusal("fork_turn_running", "这一轮还没做完，等它停下再分支", nil)
 	}
 	midTurn = asideRunning && !whole
+	exposure := mcpcatalog.NewAgentExposure(n.dir, n.home, n.logf)
 	forkModel := modelswitch.InheritedModel(nil, firstNonEmpty(n.pickedModel(id), st.Model()), "", true, false)
 	forkFP, forkEff := modelswitch.InheritedModelFingerprint(forkModel, st.Model(), st.ModelFingerprint(), agySameModel), modelswitch.InheritedModelEffort(forkModel, st.Model(), st.ModelEffort(), agySameModel)
 	if o.asideOf != "" {
@@ -219,7 +221,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		if n.state != nil {
 			mode, effort := n.currentModes(id, m)
 			from.Model, from.Fingerprint, from.Effort = forkModel, forkFP, forkEff
-			limits := recordwire.ForkLimits{Boundary: n.sessionBoundaryConstraints(id), Policy: n.forkMCPPolicy(recorded, st.MCPPolicy(), st.Launcher(), st.Cwd())}
+			limits := recordwire.ForkLimits{Boundary: n.sessionBoundaryConstraints(id), Policy: exposure.ForFork(st, recorded, st.Launcher(), st.Cwd())}
 			n.state.ForkAside(newID, o.asideOf, from, mode, effort, limits, time.Now().UTC())
 		}
 		n.forkMade(newID, dst)
@@ -236,7 +238,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 			if !assistant && !recorded {
 				startedAt = time.Now().UTC()
 			}
-			limits.Policy = n.forkMCPPolicy(recorded, st.MCPPolicy(), st.Launcher(), st.Cwd())
+			limits.Policy = exposure.ForFork(st, recorded, st.Launcher(), st.Cwd())
 			n.state.ForkLocal(newID, from, assistant, guest, limits, startedAt)
 		} else {
 			launcher, _ := n.resumeLauncher(st, id, sendOpts{})
@@ -246,7 +248,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 			model := modelswitch.InheritedModel(nil, forkModel, m.model, owned, false)
 			from.Model, from.Fingerprint, from.Effort = model, modelswitch.InheritedModelFingerprint(model, st.Model(), st.ModelFingerprint(), agySameModel), modelswitch.InheritedModelEffort(model, st.Model(), st.ModelEffort(), agySameModel)
 			mode, effort := n.currentModes(id, m)
-			limits.Policy = n.forkMCPPolicy(recorded, st.MCPPolicy(), launcher, cwd)
+			limits.Policy = exposure.ForFork(st, recorded, launcher, cwd)
 			n.state.ForkProfile(newID, from, recordwire.ForkProfile{Launcher: launcher, Cwd: cwd, Config: config, Model: model, Mode: mode, Effort: effort}, guest, limits)
 		}
 	}
@@ -352,7 +354,7 @@ func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (str
 		_, owned := n.state.PersonaStart(s.SessionID)
 		inherited := modelswitch.InheritedModel(s.RequestedModel, firstNonEmpty(n.pickedModel(s.SessionID), sourceState.Model()), s.Model, owned, false)
 		launcher, cwd := firstNonEmpty(s.Launcher, sourceState.Launcher()), firstNonEmpty(s.Cwd, sourceState.Cwd())
-		limits := recordwire.ForkLimits{Boundary: n.sessionBoundaryConstraints(s.SessionID), Policy: n.forkMCPPolicy(recorded, sourceState.MCPPolicy(), launcher, cwd)}
+		limits := recordwire.ForkLimits{Boundary: n.sessionBoundaryConstraints(s.SessionID), Policy: mcpcatalog.NewAgentExposure(n.dir, n.home, n.logf).ForFork(sourceState, recorded, launcher, cwd)}
 		n.state.ForkTranscript(newID, launcher, cwd, inherited, sourceState.DispatchReadonly(), limits)
 	}
 	n.forkMade(newID, dst)
@@ -480,7 +482,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 				from.Model, from.Fingerprint, from.Effort = inheritedModel, inheritedFP, inheritedEffort
 				limits := recordwire.ForkLimits{
 					Boundary: n.sessionBoundaryConstraints(source.SessionID),
-					Policy:   n.forkMCPPolicy(recorded, st.MCPPolicy(), launcher, cwd),
+					Policy:   mcpcatalog.NewAgentExposure(n.dir, n.home, n.logf).ForFork(st, recorded, launcher, cwd),
 				}
 				n.state.ForkRuntimeAssistant(out.ID, from, recordwire.RuntimeFork{Launcher: launcher, Cwd: cwd, Model: inheritedModel, Binding: forkBinding,
 					Enforced: sourceEnforce, Sandbox: forkSandbox, Remote: st.RemoteAgent() || h.remoteAgent()}, limits, time.Now().UTC())

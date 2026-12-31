@@ -1,6 +1,10 @@
 package localext
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+)
 
 func TestCallerRootsRuntimeWorkerResolution(t *testing.T) {
 	const (
@@ -10,7 +14,7 @@ func TestCallerRootsRuntimeWorkerResolution(t *testing.T) {
 		liveCwd   = "/home/example/.persona/tracks/qa-live"
 	)
 	roots := NewCallerRoots()
-	roots.Put(100, "parent-chat", localCwd)
+	roots.AddProcess(agentexec.PIDRoot{PID: 100, Session: "parent-chat", Cwd: localCwd})
 
 	// Verified active runtime worker receives its node-trusted directory.
 	roots.AddRuntimeWorker(200, "agy-space", true, true, func() string { return spaceCwd })

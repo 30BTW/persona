@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
@@ -50,7 +51,7 @@ func (n *Node) localAssistantProc(id string) *nodeassistant.Process {
 // it, nil for a process of this node's.
 func (n *Node) openingTools(id string, rt *runtimeConn, offered string) (list string, pinned bool) {
 	st, _ := n.state.Get(id)
-	if st.Guest() != nil || st.Visitor() {
+	if !mcpcatalog.KeepsOpeningList(st) {
 		return "", false
 	}
 	digest := ""
@@ -59,7 +60,7 @@ func (n *Node) openingTools(id string, rt *runtimeConn, offered string) (list st
 	} else if p := n.localAssistantProc(id); p != nil {
 		list, digest, pinned = p.OfferTools(st.Opening(), st.AwaitingFirstMessage(), offered)
 	}
-	if pinned && !st.AwaitingFirstMessage() && st.Opening().LacksTools() {
+	if mcpcatalog.RecordsOpeningList(st, pinned) {
 		n.state.SaveOpeningTools(id, st.Opening().Revision(), list, digest)
 	}
 	return list, pinned

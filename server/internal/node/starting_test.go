@@ -90,7 +90,7 @@ func TestStartAsyncReportsRequestedModelBeforeProcessStarts(t *testing.T) {
 			if !ok || st.Model != tc.requested {
 				t.Fatalf("initial start state = %+v, ok=%v; want Model %q", st, ok, tc.requested)
 			}
-			if st.MCPPolicy == nil || st.MCPPolicy.Mode != agentMCPPersonaOnly {
+			if st.MCPPolicy == nil || st.MCPPolicy.Mode != "persona_only" {
 				t.Fatalf("initial async MCP policy = %+v, want persona_only before startOnce", st.MCPPolicy)
 			}
 			r := n.starts.get(id)

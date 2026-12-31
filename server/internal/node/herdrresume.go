@@ -19,11 +19,11 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
-	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -77,7 +77,9 @@ func (n *Node) claudeCommandLine(spec claudeLaunch, args string, q func(string) 
 	if spec.Visitor {
 		line = line.WithMCP(n.agentMCPConfig(), n.assistantTools(), "")
 	} else {
-		line = line.WithMCP(n.agentMCPConfig(), n.agentAllowedToolsWith(skills), n.agentMCPCommandSuffix(spec, q))
+		recorded, _ := n.state.Get(spec.ID)
+		exposure := mcpcatalog.NewAgentExposure(n.dir, n.home, n.logf)
+		line = line.WithMCP(n.agentMCPConfig(), n.agentAllowedToolsWith(skills), exposure.ClaudeFlags(spec.ID, spec.MCPPolicy, spec.Cwd, spec.ConfigDir, recorded, q))
 	}
 	if spec.Hooks != "" && spec.DispatchReadonly {
 		readonlyHooks = n.readonlyHooksPlugin(spec.Hooks)
@@ -485,7 +487,7 @@ func (n *Node) resolveClaudeResume(ctx context.Context, u herdr.Unreported, spec
 	}
 	spec.Model, spec.Plugins = n.claudeModelArg(st.Launcher, st.Model), n.claudeLoadsPlugins(ctx) && !st.Visitor
 	if spec.Visitor {
-		spec.Mode, spec.PlanThen, spec.MCPPolicy = proto.ModeDefault, "", &recordwire.MCPPolicy{Mode: agentMCPPersonaOnly}
+		spec.Mode, spec.PlanThen, spec.MCPPolicy = proto.ModeDefault, "", mcpcatalog.VisitorPolicy()
 		if spec.Settings, err = n.visitorSettingsFile(spec.ID, st.Cwd, spec.ConfigDir, spec.Settings, spec.Hooks == ""); err != nil {
 			return spec, fmt.Errorf("visitor settings could not be prepared for %s: %w", spec.ID, err)
 		}

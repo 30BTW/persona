@@ -66,6 +66,7 @@ type testNode struct {
 	changed      chan struct{}                                                     // closed at each list the node pushes, then replaced
 	rows         map[string]proto.Session
 	told         map[string][]string // the parameters of the events the node sent, by name
+	requested    map[string][]string // the parameters of what the node asked the manager, by method
 }
 
 // eachMode runs test on a standalone node, which has no capability registry, and on a resident one, which registers a
@@ -108,7 +109,7 @@ func startNodeWithPrep(t *testing.T, drivers *agentexec.Registry, saved map[stri
 	testhome.ClearPersonaHome(t)
 	data := filepath.Join(home, ".persona")
 	n := &testNode{t: t, codexHome: filepath.Join(home, ".codex"), socket: filepath.Join(data, "runtime.sock"),
-		drivers: drivers, saved: saved, changed: make(chan struct{}), ended: make(chan struct{}), told: map[string][]string{}}
+		drivers: drivers, saved: saved, changed: make(chan struct{}), ended: make(chan struct{}), told: map[string][]string{}, requested: map[string][]string{}}
 	for _, dir := range []string{data, n.codexHome} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -161,6 +162,7 @@ func (n *testNode) run() {
 	n.hub = rpc.New("hub", hubEnd)
 	n.hub.OnRequest = func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
 		n.mu.Lock()
+		n.requested[method] = append(n.requested[method], string(params))
 		asked := n.asked
 		reqHook := n.onRequest
 		loadErr := n.stateLoadErr

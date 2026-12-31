@@ -269,7 +269,8 @@ var movedClusters = []struct {
 	// The discovery helpers now share node/mcpcatalog with the startup Persona-MCP recovery state (#35329). W8-2c
 	// (#33387) folded node/claudemodelpick into node/agentexec/modelswitch/claudemodelpick.
 	{"node", "node/agentexec/modelswitch/claudemodelpick", nil, nil},
-	{"node", "node/mcpcatalog", nil, nil},
+	// The Agent MCP exposure policy (agent_mcp_policy.go) moved whole into it (#33387).
+	{"node", "node/mcpcatalog", []string{"agent_mcp_policy"}, nil},
 	// Codex Desktop queue/Windows pipe (#32992), in-place rewrite (#32987) and recycled spare (#32756) extracted while the
 	// many retained codex_desktop*.go / codex root files and assistant.go stay as wiring. W8-2c (#33387) deleted the
 	// node/codexdesktop compatibility shell: callers now import the implementation directly at node/agentexec/codex/codexdesktop.
