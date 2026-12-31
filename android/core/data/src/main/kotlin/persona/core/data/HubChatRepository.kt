@@ -653,22 +653,22 @@ class HubChatRepository(
         }
     }
 
-    /** What is handled in Orca only, once [connectBots] says so; such a chat is neither read nor followed. */
-    @Volatile private var orcaOnly: StateFlow<OrcaOnly>? = null
+    /** What is handled in Orca only, once [connectBots] says so; such a chat is neither read nor followed. Null in it: not known yet. */
+    @Volatile private var orcaOnly: StateFlow<OrcaOnly?>? = null
     private fun inOrcaOnly(session: SessionKey): Boolean = orcaOnly?.value?.holds(session) == true
 
     /** Installed before any page observes a chat. */
-    fun connectBots(orcaOnly: StateFlow<OrcaOnly>) { this.orcaOnly = orcaOnly }
+    fun connectBots(orcaOnly: StateFlow<OrcaOnly?>) { this.orcaOnly = orcaOnly }
 
     /**
      * A chat that is handled in Orca only shows nothing of what this phone has of it, and its live updates stop at once. What
-     * is kept stays on the disk, and the chat is opened anew once it may be read again.
+     * is kept stays on the disk, and the chat is opened anew once it may be read again. A start shows it as loading until it is known.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeStructure(session: SessionKey): Flow<ChatSnapshot> {
         val held = orcaOnly ?: return follow(session)
-        return held.map { it.holds(session) }.distinctUntilChanged()
-            .flatMapLatest { if (it) flowOf(ChatSnapshot(loading = false, verified = false)) else follow(session) }
+        return held.map { it?.holds(session) }.distinctUntilChanged()
+            .flatMapLatest { if (it == false) follow(session) else flowOf(ChatSnapshot(loading = it == null, verified = false)) }
     }
 
     private fun follow(session: SessionKey): Flow<ChatSnapshot> = flow {

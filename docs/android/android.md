@@ -682,11 +682,14 @@ offers nothing that would be refused.
   a Hide rule, another 403, a chat that fails to load or falls silent, or an older hub. A subscription that was open gets no word of its
   own, so an open page follows the bots' rows. An `agents` event names the rows that changed; one that the list leaves out, since the
   user took the bot off it, is read by itself (`AgentBotsApi.row`). It holds for one bot id on one computer of one hub group, never for a name (`BotRef`, `OrcaOnly` in `core:contracts`).
-- **One state per hub group** (`OrcaOnlyBook`, kept by `AgentBotsRepository` on the phone as `bots-in-orca`): the first word that says so
-  holds the bot and its known chats. Rows, pushes and refusals overtake each other, so a row frees a bot only when it was asked for after
-  the last word that held it, and so does a chat that was gone from the list and is back. A failed read, an empty list and a restart
-  change nothing. A chat opens again only once the hub offers it: in the list, by its bot's row (`sessionId`), in the bot's own list of
-  chats, which is read once for a chat outside the listed page, or by the chat's own row. That one also says whose a chat is that was
+- **What each word is about**: the bot's own row, for the bot with all of its chats. A card, a refusal and the `error` frame, for the one
+  chat they name: it can work in a blocked folder while its bot's is free. Such a chat is held at once and alone, and the bots' rows are
+  asked for, also while no page follows them, since the whole bot may be blocked (`OrcaOnlyBook.doubt`).
+- **One state per hub group** (`OrcaOnlyBook`, kept by `AgentBotsRepository` on the phone as `bots-in-orca`). Rows, pushes and refusals
+  overtake each other, so a row frees a bot only when it was asked for after the last word that held it, and so does a chat that was gone
+  from the list and is back. A failed read, an empty list and a restart change nothing. A chat opens again only once the hub offers it: in
+  the list, in the bot's own list of chats or by the chat's own row, both asked for when the bot is free again or the list of sessions has
+  changed, and by its bot's row (`sessionId`) unless a word was about the chat itself. Its own row also says whose a chat is that was
   refused while no list here had it, and offers nothing before the bot was said to be free: it can be older than the block. A bot entered
   by hand has a row without any `bot` while it is free, so the row that said it is blocked is remembered and says the lift too.
 - **The bots' rows** keep their name, state, counts and place, without their words. A tap says to handle the bot in Orca.
@@ -711,8 +714,8 @@ offers nothing that would be refused.
 - **New chats** keep to the rules above for a refusal: a first try is over, one after an unknown outcome keeps its id.
 - **Lists that still have such a session** (often for a moment: a refusal, a card or the bot's row can come before the list) show it by
   the bot's name, with its state, place and counts, without words and actions (`Session.inOrcaOnly`). `OrcaOnlyContractTest` fills every
-  field a session has and names the few texts that may stay, so a new field fails there until somebody decides. The kept list waits at a
-  start until the phone has read what is blocked. Search answers stay on the page while the query does, so both searches
+  field a session has, every kind of `AgentReason` in its view included, and names the few texts that may stay, so a new field fails there
+  until somebody decides. A start has no row and no chat before the phone has read what is blocked (`AgentBotsRepository.known`). Search answers stay on the page while the query does, so both searches
   (`AgentsViewModel.archivedSearchHits`, `AssistantFullSearch`) take the words away when a bot is blocked later.
 - Tests: `OrcaOnlyContractTest`, `OrcaOnlyRulesTest`, `OrcaOnlyBookTest` (with a hub whose words overtake each other at random),
   `BotInOrcaTest`, `AgentBotsRepositoryTest`, `BotChatsRepositoryTest`, `BotRefusalsTest`, `BotInOrcaPageTest`, `AgentsBotsTest`,

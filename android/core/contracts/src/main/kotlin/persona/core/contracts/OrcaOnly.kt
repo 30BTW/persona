@@ -1,8 +1,10 @@
 package persona.core.contracts
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.hubCodedFailure
+import persona.core.contracts.generated.*
 
 // A bot whose folder the user blocked on its computer is handled in Orca only (#51008, docs/android/android.md "A bot
 // handled in Orca only"). The hub says so with `bot.blocked` on the bot's row, its sessions and its cards, or refuses with
@@ -60,12 +62,22 @@ fun Session.inOrcaOnly(): Session = copy(
     startError = null, startErrorCode = null, startErrorArgs = null,
     work = work?.let { WorkState(phase = it.phase, running = it.running, needsYou = it.needsYou, failed = it.failed, doneRecent = it.doneRecent,
         justFinished = it.justFinished, deferred = it.deferred) },
+    view = view?.copy(reason = view.reason?.withoutWords()),
     todo = todo?.copy(title = ""), background = null, backgroundEnded = null, workflows = null, workflowProgress = null, subagents = null,
     loop = null, goal = null, plan = null, compaction = null, modelFallback = null, modelRestore = null, pendingSwitch = null, pendingModel = null,
     codexRouteNote = null, runtimeFallback = null, ultracodeNote = null, archiveSource = archiveSource?.copy(reason = null),
     // Still says that the chat is to read only, not why: an archived chat has the reason it was put away for here.
     readOnlyReason = readOnlyReason?.let { "" }, externalUrl = null, ports = null, canFork = false,
 )
+
+/** Each kind by itself, so that a new one is decided here. One this app does not know can carry anything. */
+private fun AgentReason.withoutWords(): AgentReason = when (this) {
+    is ReasonAsks -> copy(question = null)
+    is ReasonStartRefused -> copy(args = null) // a start that waits for an answer has the terminal's question here
+    is AgentReason.Unknown -> copy(raw = JsonObject(emptyMap()))
+    is ReasonCards, is ReasonTerminalDialog, is ReasonTurn, is ReasonBackground, is ReasonUnseen, is ReasonJustFinished, is ReasonUsageLimit,
+    is ReasonModel, is ReasonRestartInterrupted, is ReasonSeen, is ReasonNotRunning, is ReasonHostUnknown -> this
+}
 
 /** These rows as a list or a search may show them while [held] is handled in Orca only. */
 fun List<Session>.inOrcaOnly(held: OrcaOnly): List<Session> =

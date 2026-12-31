@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -34,6 +35,7 @@ import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
+import persona.core.contracts.SessionsListEvent
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotRows
 import persona.core.contracts.api.AgentBotStatus
@@ -41,6 +43,7 @@ import persona.core.contracts.api.AgentBotsApi
 import persona.core.contracts.api.BotChat
 import persona.core.contracts.api.BotChatList
 import persona.core.contracts.api.BotChatsApi
+import persona.core.contracts.api.BotQuestion
 import persona.core.contracts.api.BotTarget
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.DeliveryState
@@ -266,12 +269,65 @@ class AgentBotsRepositoryTest {
         delay(50)
         assertEquals(OrcaOnly(), repository.orcaOnly.value)
         connection.events.emit(ErrorEvent("studio", "home", "This Bot is handled in Orca only.", BotBlockedCode, retryable = false, delivered = "none"))
-        repository.awaitBots(listOf(held(blocked = false, chat = "home", chats = true).inOrcaOnly()))
-        // Free again, and refused by an answer to a request of its own.
-        connection.events.emit(AgentsChangedEvent())
-        repository.awaitHeld(OrcaOnly())
-        withTimeout(5_000) { while (repository.orcaOnly.value.chats.isEmpty()) { refusals.emit(home); delay(5) } }
-        assertEquals(setOf(helper), repository.orcaOnly.value.bots)
+        repository.awaitBots(listOf(held(blocked = false, chats = true).copy(preview = null)))
+        repository.awaitHeld(OrcaOnly(chats = setOf(home)))
+        // Its row, asked for at once, says that the bot is blocked: every chat of it is, and the row says so.
+        api.answer = { listOf(held(blocked = true)) }
+        withTimeout(5_000) { while (repository.orcaOnly.value.bots.isEmpty()) { refusals.emit(home); delay(5) } }
+        repository.awaitHeld(OrcaOnly(setOf(helper), setOf(home)))
+        repository.awaitBots(listOf(held(blocked = true)))
+    }
+
+    /**
+     * A card of a chat that works in a blocked folder of its own, while nobody looks at the bots. The bot's row says that it is free:
+     * its main chat, and what waits to be sent there, are left alone. A bot that is blocked is known by its row just as fast.
+     */
+    @Test fun aWordAboutOneChatAsksForItsBotAlsoWhileNoPageFollows() = scoped { scope ->
+        for (blocked in listOf(false, true)) {
+            val api = Api { listOf(held(blocked, chat = "home".takeUnless { blocked })) }
+            val seen = CopyOnWriteArrayList<OrcaOnly>()
+            val cards = MutableStateFlow(emptyList<Interaction>())
+            val repository = AgentBotsRepository(api, Connection(), scope, gapMillis = 0, cards = cards, sessions = MutableStateFlow(listOf(row("home"), row("side"))))
+            val watching = scope.launch(Dispatchers.Unconfined) { repository.orcaOnly.collect(seen::add) }
+            delay(30)
+            assertEquals("nobody looks", 0, api.reads.get())
+            cards.value = listOf(Interaction("ix-1", "studio", "side", kind = "question", bot = SessionBot("b-1", "Helper", blocked = true)))
+            val side = SessionKey("studio", "side")
+            repository.awaitHeld(if (blocked) OrcaOnly(setOf(helper), setOf(home, side)) else OrcaOnly(chats = setOf(side)))
+            api.awaitReads(1); delay(50)
+            assertEquals("asked once", 1, api.reads.get())
+            if (!blocked) assertFalse("not even for a moment: $seen", seen.any { it.holds(home, SessionBot("b-1", "Helper")) })
+            watching.cancel()
+        }
+    }
+
+    /** The rows cannot be read when the word comes. They are asked for with the next connection. */
+    @Test fun aBotThatCouldNotBeAskedForIsAskedForLater() = scoped { scope ->
+        val connection = Connection()
+        val api = Api { throw IOException("offline") }
+        val repository = AgentBotsRepository(api, connection, scope, gapMillis = 0)
+        repository.refused(home)
+        api.awaitReads(1)
+        assertEquals(OrcaOnly(chats = setOf(home)), repository.orcaOnly.value)
+        api.answer = { listOf(held(blocked = true)) }
+        connection.events.emit(Hello())
+        repository.awaitHeld(OrcaOnly(setOf(helper), setOf(home)))
+    }
+
+    /** The bot's row says what waits in its chats. That of a chat which is held by itself goes at once, before the row is read again. */
+    @Test fun theRowOfAFreeBotLosesTheWordsOfAHeldChat() = scoped { scope ->
+        val side = BotQuestion("q-1", "side", "Paint", "Which color?")
+        val other = BotQuestion("q-2", "home", null, "When?")
+        val bot = held(blocked = false, chat = "home").copy(ask = "Which color?", waiting = listOf(side, other))
+        val api = Api { listOf(bot) }
+        val repository = AgentBotsRepository(api, Connection(), scope, gapMillis = 0)
+        val following = scope.launch { repository.follow() }
+        repository.awaitBots(listOf(bot))
+        following.cancelAndJoin()
+        api.answer = { throw IOException("offline") }
+        repository.refused(SessionKey("studio", "side"))
+        repository.awaitBots(listOf(bot.copy(ask = null, waiting = listOf(BotQuestion("q-1", terminalOnly = true), other))))
+        assertEquals("another computer's bot", bot, bot.withoutChats { it.machineId == "laptop" })
     }
 
     /** Lifted: the bot at once, a chat that is outside the list of sessions once the bot's own list has it. */
@@ -322,10 +378,14 @@ class AgentBotsRepositoryTest {
         connection.events.emit(AgentsChangedEvent())
         repository.awaitHeld(OrcaOnly(chats = setOf(far)))
         own = { SessionBot("b-1", "Helper") }
-        connection.events.emit(AgentsChangedEvent())
+        delay(50)
+        val once = asked.get()
+        repeat(3) { connection.events.emit(AgentsChangedEvent()); delay(20) }
+        assertEquals("a change of a bot is no news of it", once, asked.get())
+        connection.events.emit(SessionsListEvent("r-2"))
         repository.awaitHeld(OrcaOnly())
         val before = asked.get()
-        connection.events.emit(AgentsChangedEvent()); api.awaitReads(4)
+        connection.events.emit(SessionsListEvent("r-3"))
         delay(50)
         assertEquals("asked only while it is needed", before, asked.get())
     }

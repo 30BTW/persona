@@ -1,8 +1,10 @@
 package persona.core.data
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -29,6 +31,7 @@ import persona.core.contracts.Hello
 import persona.core.contracts.Interaction
 import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Session
+import persona.core.contracts.SessionsListEvent
 import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
@@ -70,6 +73,9 @@ class AgentBotsRepository(
 
     private val heldState = MutableStateFlow(OrcaOnly())
     override val orcaOnly: StateFlow<OrcaOnly> = heldState.asStateFlow()
+    private val knownState = MutableStateFlow(OrcaOnly().takeIf { snapshots == null })
+    /** [orcaOnly] for what shows words of sessions this phone keeps: null until it has read which of them it may show. */
+    val known: StateFlow<OrcaOnly?> = knownState.asStateFlow()
     private val lock = Mutex()
     private var book = OrcaOnlyBook()
     /** The rows as the hub last gave them, and which question they answered: a slower answer to an earlier one is dropped. */
@@ -82,6 +88,9 @@ class AgentBotsRepository(
         changed += rows
         while (changed.size > CHANGED) changed.remove(changed.first())
     }
+
+    /** Wants the bots' rows, whoever follows: a word about one chat leaves open whether its bot is held. */
+    private val doubts = Channel<Unit>(Channel.CONFLATED)
 
     private val reopeningState = MutableStateFlow<Set<SessionKey>>(emptySet())
     override val reopening: Flow<Set<SessionKey>> = reopeningState.asStateFlow()
@@ -105,6 +114,7 @@ class AgentBotsRepository(
                 show()
             }
         } finally {
+            if (knownState.value == null) knownState.value = heldState.value
             restoredState.value = true
         }
     }
@@ -129,7 +139,12 @@ class AgentBotsRepository(
                 if (event is ErrorEvent && event.code == BotBlockedCode) event.sessionKey?.let { refused(it) }
                 // Also while no page follows: the next one that does asks for them.
                 if (event is AgentsChangedEvent) changed(event.rows)
+                if (event is Hello) doubts.trySend(Unit)
             }
+        }
+        val _ = scope.launch {
+            restoredJob.await()
+            for (doubt in doubts) if (lock.withLock { book.doubt }) { quietly { read() }; delay(gapMillis) }
         }
     }
 
@@ -145,6 +160,7 @@ class AgentBotsRepository(
             val before = book.kept
             book.word()
             if (book.kept != before) { show(); snapshots.save(ORCA_ONLY_KEY, book.kept) }
+            if (book.doubt) doubts.trySend(Unit)
         }
     }
 
@@ -152,7 +168,8 @@ class AgentBotsRepository(
     private fun show() {
         val held = book.state
         heldState.value = held
-        state.value = rows.map { if (!it.blocked && it.ref in held.bots) it.inOrcaOnly() else it }
+        knownState.value = held
+        state.value = rows.map { row -> if (row.blocked) row else if (row.ref in held.bots) row.inOrcaOnly() else row.withoutChats(held.chats::contains) }
     }
 
     override suspend fun follow() = withContext(Dispatchers.IO) {
@@ -160,33 +177,50 @@ class AgentBotsRepository(
             restoredJob.await()
             // A burst of changes is one more read, not one each; one that comes during a read is read after it.
             val due = Channel<Unit>(Channel.CONFLATED).apply { trySend(Unit) }
+            // A held chat is asked for when its bot was let go, when the list of sessions changed, and at a start: not with every change of a bot.
+            val offers = Channel<Unit>(Channel.CONFLATED)
+            val anew = AtomicBoolean(true)
             launch(start = CoroutineStart.UNDISPATCHED) {
                 connection.events.collect { event ->
                     if (event is AgentsChangedEvent) changed(event.rows)
+                    if (event is Hello) anew.set(true)
                     if (event is AgentsChangedEvent || event is Hello) due.trySend(Unit)
+                    if (event is SessionsListEvent) offers.trySend(Unit)
+                }
+            }
+            launch {
+                for (request in offers) {
+                    quietly { reopen() }
+                    delay(gapMillis)
                 }
             }
             for (request in due) {
-                quietly { read() }
+                quietly { if (read() or anew.getAndSet(false)) offers.trySend(Unit) }
                 delay(gapMillis)
             }
         }
     }
 
-    private suspend fun read() {
+    /** Whether a bot was let go. */
+    private suspend fun read(): Boolean {
         val named = synchronized(changed) { changed.toSet().also { changed.clear() } }
-        val asked = lock.withLock { book.ask() }
-        val read = try { api.read() } catch (failure: Exception) { changed(named); throw failure }
+        val asked = lock.withLock { book.askRows() }
+        val read = try { api.read() } catch (failure: Exception) {
+            changed(named)
+            withContext(NonCancellable) { lock.withLock { book.unanswered() } }
+            throw failure
+        }
         // Pins only order the rows: one that cannot be read keeps the order as it was, and never the rows themselves.
         val known = lock.withLock { rows.filter(AgentBot::pinned).mapTo(HashSet(), AgentBot::id) }
         var pins: Set<String> = known
         if (read.bots.isNotEmpty()) quietly { pins = api.pins() }
         val listed = read.bots.map { it.copy(pinned = it.id in pins) }
+        var free = false
         val alone = lock.withLock {
             if (asked >= answered) {
                 answered = asked
                 val before = book.kept
-                book.read(listed, asked, read.others)
+                free = book.read(listed, asked, read.others).isNotEmpty()
                 val changed = listed != rows
                 rows = listed
                 show()
@@ -200,15 +234,15 @@ class AgentBotsRepository(
             val since = lock.withLock { book.ask() }
             var row: AgentBotRows? = null
             quietly { row = api.row(id) }
-            row?.let { note { read(it.bots, since, it.others) } } ?: changed(setOf(id))
+            row?.let { note { if (read(it.bots, since, it.others).isNotEmpty()) free = true } } ?: changed(setOf(id))
         }
-        reopen(listed)
+        return free
     }
 
     /** The list of sessions need not have every chat of a bot that is free again: the bot's own list has it, or the chat's own row. */
-    private suspend fun reopen(listed: List<AgentBot>) {
-        val awaited = lock.withLock { book.awaited() }
-        for (target in listed.filter { it.ref in awaited }.mapNotNull(AgentBot::target)) quietly {
+    private suspend fun reopen() {
+        val awaited = lock.withLock { val refs = book.awaited(); rows.filter { it.ref in refs }.mapNotNull(AgentBot::target) }
+        for (target in awaited) quietly {
             val since = lock.withLock { book.ask() }
             val offered = chats?.list(target)?.chats.orEmpty().mapNotNull(BotChat::sessionId)
             note { offered(BotRef(target.machineId, target.botId), offered, since) }

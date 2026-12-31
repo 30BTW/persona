@@ -89,9 +89,14 @@ class BotInOrcaHubTest {
         shadowOf(network).setNetworkCapabilities(network.activeNetwork, capabilities)
     }
 
-    @After fun closeRuntime() {
+    private fun closeRuntimeOnly() {
         runtime?.groups?.value?.forEach { it.close() }
         runtime?.let { runBlocking { it.dataStore.close() } }
+        runtime = null
+    }
+
+    @After fun closeRuntime() {
+        closeRuntimeOnly()
         ArchTaskExecutor.getInstance().setDelegate(null)
         Security.removeProvider("AndroidKeyStore")
         app.scope.cancel()
@@ -139,7 +144,7 @@ class BotInOrcaHubTest {
                         "/api/v1/ws" -> MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                             override fun onOpen(webSocket: WebSocket, response: Response) {
                                 sockets += webSocket
-                                webSocket.send("""{"type":"hello","hub_id":"$id","features":["client_ops"${if (far) ""","sessions_lookup"""" else ""}],"endpoints":[]}""")
+                                webSocket.send("""{"type":"hello","hub_id":"$id","features":["client_ops","sessions_lookup"],"endpoints":[]}""")
                             }
                             override fun onMessage(webSocket: WebSocket, text: String) {
                                 if (blocked && "\"subscribe\"" in text && "\"home\"" in text) webSocket.send("""{"type":"error","machine_id":"studio","session_id":"home","backlog":true,""" +
@@ -325,9 +330,77 @@ class BotInOrcaHubTest {
         work.broken = true
         work.blocked = true
         work.restart()
-        until("the block, by the frame alone") { bots.orcaOnly.first() == held }
+        until("the chat is held, by the frame alone") { bots.orcaOnly.first() == OrcaOnly(chats = setOf(theirs)) }
         until("the open chat shows nothing") { seen.last() == "" }
         assertEquals("the other hub's is another chat", "Which color?", card(mine)?.summary)
+    }
+
+    /** The folder of one side chat is blocked, not the bot's. Its card says so, and the bot's other chats go on: read, listed and written to. */
+    @Test fun aWordAboutOneChatLeavesTheBotsOthersAlone() = phone(far = true) {
+        val far = SessionKey(theirs.machineId, "far")
+        val words = CopyOnWriteArrayList<String>()
+        val watching = CoroutineScope(Dispatchers.IO).launch { bots.orcaOnly.collect { if (it.holds(theirs, SessionBot("b-1", "Helper"))) words += "$it" } }
+        try {
+            work.push("""{"type":"interaction","interaction":{"id":"ix-2","machine_id":"studio","session_id":"far","kind":"question","created_at":"2030-01-01T00:00:00Z","terminal_only":true,
+                "answer_in":"orca","questions":[{"question":"Answer it in Orca.","options":[]}],"bot":{"id":"b-1","name":"Helper","blocked":true}}}""")
+            until("that chat is held") { bots.orcaOnly.first() == OrcaOnly(chats = setOf(far)) }
+            until("its card is there to read") { card(far)?.isInOrcaOnly == true }
+            work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+            runtime.messages.send(theirs, "Go on", "m-1")
+            until("the main chat takes a message") { work.posted("sessions/studio/home/messages") == 1 }
+            delay(1_200)
+            assertEquals("its main chat was never held", emptyList<String>(), words)
+            assertEquals("The plan is ready.", seen.last())
+            assertEquals(false to "home", row().let { it.blocked to it.sessionId })
+            assertEquals(OrcaOnly(chats = setOf(far)), bots.orcaOnly.first())
+            // The rule is lifted: the list of sessions has changed, and the hub has the chat's row.
+            work.push("""{"type":"sessions_list","revision":"r-2"}""")
+            until("it is offered again") { bots.orcaOnly.first().isEmpty }
+        } finally { watching.cancel() }
+    }
+
+    /** The app starts again while its hubs are away. What it kept of the held chat stays on the disk; of the other hub's it is shown. */
+    @Test fun aStartShowsNoWordOfWhatIsHeld() {
+        phone {
+            // The other hub's chat is read as well, so that the phone keeps both.
+            withTimeout(15_000) { stacks.of(mine.machineId)!!.repositories.chats.observe(mine).first { chat -> chat.items.any { it.text == "The plan is ready." } } }
+            delay(1_000)
+            work.blocked = true
+            work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+            until("the block") { bots.orcaOnly.first() == held }
+            until("the card is to read only") { card(theirs)?.isInOrcaOnly == true }
+            until("it is kept") { stacks.of(theirs.machineId)!!.repositories.snapshots.read("bots-in-orca").orEmpty().contains("home") }
+        }
+        repeat(5) { start ->
+            closeRuntimeOnly()
+            val again = ConnectionRuntime(app).also { runtime = it }
+            val stacks = GroupStacks(app, again, StoredTranslationSettings(app.getSharedPreferences("bot-in-orca-test", 0)))
+            val seen = CopyOnWriteArrayList<Pair<Boolean, String>>()
+            val watching = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            fun watch(stack: GroupStack) {
+                val theirs = stack.names.namespace != null
+                watching.launch(Dispatchers.Unconfined) { stack.repositories.shownSessions.collect { rows -> rows.forEach { seen += theirs to it.toString() } } }
+                watching.launch(Dispatchers.Unconfined) { stack.repositories.chats.observe(SessionKey("studio", "home")).collect { chat -> chat.items.forEach { seen += theirs to it.text.orEmpty() } } }
+                watching.launch(Dispatchers.Unconfined) { stack.repositories.interactions.pending.collect { cards -> cards.forEach { seen += theirs to it.toString() } } }
+                watching.launch(Dispatchers.Unconfined) { stack.agentBots!!.bots.collect { rows -> rows.forEach { seen += theirs to it.toString() } } }
+            }
+            try {
+                val known = HashSet<GroupStack>()
+                watching.launch(Dispatchers.Unconfined) { stacks.stacks.collect { list -> list.filter(known::add).forEach(::watch) } }
+                again.start()
+                runBlocking {
+                    again.settled()
+                    until("start $start: both hubs") { known.size == 2 }
+                    until("start $start: the other hub's chat, row and card as they were kept") {
+                        listOf("Newest words", "The plan is ready.", "Which color?").all { word -> seen.any { !it.first && word in it.second } }
+                    }
+                    delay(200)
+                }
+                val words = Regex("Newest|The plan is ready|Which color")
+                assertEquals("start $start", emptyList<String>(), seen.filter { it.first && words.containsMatchIn(it.second) }.map { it.second.take(200) })
+                assertTrue("its row and card are there", seen.any { it.first && "Helper" in it.second })
+            } finally { watching.cancel() }
+        }
     }
 
     /** Only that the bot waits and how much is left of a card, in the place of the one that is there, over a lost connection too. */

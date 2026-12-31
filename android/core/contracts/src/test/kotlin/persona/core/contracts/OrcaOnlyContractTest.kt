@@ -19,6 +19,7 @@ import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
 import persona.core.contracts.api.BotQuestion
 import persona.core.contracts.api.HubCodedFailure
+import persona.core.contracts.generated.*
 
 /** A bot that is handled in Orca only (#51008) as the hub says it: on its row, its sessions and its cards, by a refusal and on the socket. */
 class OrcaOnlyContractTest {
@@ -130,7 +131,7 @@ class OrcaOnlyContractTest {
             "capabilities.permission_modes", "capabilities.stop_cause", "capabilities.takeover.reason", "capabilities.claude_takeover.reason",
             "archive_source.kind", "archive_source.action", "archive_source.client", "archive_source.device", "archive_source.tool", "archive_source.extension",
             "archive_source.session_id", "archive_source.todo_id")
-        // What an agent can do and which state it is in, from fixed lists.
+        // What an agent can do, from fixed lists. Its view is looked at below, kind by kind.
         val lists = listOf("driver.", "service_tiers.", "view.")
         val full = JsonObject(filled(Session.serializer().descriptor, "").jsonObject + ("bot" to JsonCodec.parseToJsonElement("""{"id":"b-1","name":"Helper"}""")))
         val session = JsonCodec.decodeFromJsonElement(Session.serializer(), full)
@@ -142,6 +143,27 @@ class OrcaOnlyContractTest {
         assertEquals("a second time changes nothing", shown, shown.inOrcaOnly())
         val marked = JsonObject(full + ("bot" to JsonCodec.parseToJsonElement("""{"id":"b-1","name":"Helper","blocked":true}""")))
         assertEquals("nor does the hub's own mark leave more", shown, JsonCodec.decodeFromJsonElement(Session.serializer(), marked))
+    }
+
+    /** Why an agent is in its state: the question it stopped on is the chat's, a code and a time are not. */
+    @Test fun noReasonOfAViewSaysWhatTheChatSays() {
+        val kinds = listOf(ReasonCards.serializer(), ReasonTerminalDialog.serializer(), ReasonTurn.serializer(), ReasonBackground.serializer(), ReasonUnseen.serializer(),
+            ReasonJustFinished.serializer(), ReasonAsks.serializer(), ReasonUsageLimit.serializer(), ReasonModel.serializer(), ReasonStartRefused.serializer(),
+            ReasonRestartInterrupted.serializer(), ReasonSeen.serializer(), ReasonNotRunning.serializer(), ReasonHostUnknown.serializer())
+        assertEquals("a new kind is looked at as well", AgentReason.KINDS.size, kinds.size)
+        val reasons = AgentReason.KINDS.zip(kinds) { kind, of -> JsonObject(filled(of.descriptor, "").jsonObject + ("kind" to JsonPrimitive(kind))) } +
+            JsonObject(mapOf("kind" to JsonPrimitive("newer"), "words" to JsonPrimitive("SECRET words")))
+        val had = HashSet<String>()
+        for (reason in reasons) {
+            val view = JsonObject(mapOf("phase" to JsonPrimitive("done"), "counted" to JsonPrimitive(true), "rank" to JsonPrimitive(3), "reason" to reason))
+            val session = JsonCodec.decodeFromJsonElement(Session.serializer(), JsonObject(mapOf("machine_id" to JsonPrimitive("m1"), "session_id" to JsonPrimitive("home1"),
+                "view" to view, "bot" to JsonCodec.parseToJsonElement("""{"id":"b-1","name":"Helper"}"""))))
+            had += texts(JsonCodec.encodeToJsonElement(Session.serializer(), session))
+            val shown = session.inOrcaOnly()
+            assertEquals("$reason", emptySet<String>(), texts(JsonCodec.encodeToJsonElement(Session.serializer(), shown)) - setOf("code", "resets_at"))
+            assertEquals("its state, place and count stay", session.view!!.run { listOf(phase, counted, rank, this.reason?.kind) }, shown.view!!.run { listOf(phase, counted, rank, this.reason?.kind) })
+        }
+        assertTrue("the test fills them", had.containsAll(setOf("question", "words", "code")))
     }
 
     /** The frame a subscription gets instead of the chat's items. */

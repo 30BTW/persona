@@ -75,6 +75,15 @@ data class AgentBot(
     fun inOrcaOnly(): AgentBot = copy(blocked = true, sessionId = null, ask = null, preview = null, chatsAvailable = false,
         waiting = waiting.map { BotQuestion(it.id, terminalOnly = true) })
 
+    /** The row while only some of the bot's chats are handled in Orca only, those that [held] names: without what they say and which they are. */
+    fun withoutChats(held: (SessionKey) -> Boolean): AgentBot {
+        fun isHeld(session: String?) = session != null && held(SessionKey(machineId, session))
+        val home = isHeld(sessionId)
+        if (!home && waiting.none { isHeld(it.sessionId) }) return this
+        val left = waiting.map { if (isHeld(it.sessionId)) BotQuestion(it.id, terminalOnly = true) else it }
+        return copy(sessionId = sessionId.takeUnless { home }, preview = preview.takeUnless { home }, waiting = left, ask = ask?.takeIf { words -> left.any { it.ask == words } })
+    }
+
     /** Which bot it is; null from a hub that does not name it, and never told by the name then. */
     val ref: BotRef? get() = botId?.let { BotRef(machineId, it) }
 

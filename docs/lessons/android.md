@@ -1489,3 +1489,20 @@ chat is from the chat's own row. Test with more rows than one page holds and wit
 line with its closeout and the held messages, which the row's line and the search read. A session has over a hundred fields and gets new
 ones. Where a value must lose all text, build it from the few fields that stay (`Interaction.inOrcaOnly`), or walk the serial descriptor in
 a test, fill every text and compare what is left with a list of names. Copies held elsewhere, such as a search's answer, need it as well.
+
+## A StateFlow's first value is shown too (#51111)
+
+The kept rows were held back with `filterNotNull` until the phone had read what is blocked, but `stateIn` had been given the rows as its
+first value, and a flow that is filtered never takes back what the StateFlow already has. Whether the rows were there at that moment was a
+race between two files, so a single run passed. Start such a state empty, let "not known yet" be a value of its own (`null`) for
+everything that draws kept words, and in the test read the slower file last.
+
+Three starts in a row passed after that and eight of twenty-five still showed the words. A chat counted as gone from a list that had not
+been read yet, so the kept list looked like its return and let the bot go, for good while the phone was offline. "Not in the list" needs a
+list: keep "none yet" apart from an empty one. Run a race test often enough to count, and log what the state was when it fails.
+
+## Ask what a word is about before widening it (#51111)
+
+The card of a bot's chat says `bot.blocked` and names the bot, and the app locked the whole bot. The server says it of one chat as well,
+when only the folder that chat works in is blocked. Widening a word because it carries a bigger name takes messages off the queue and
+notices off the shade that have nothing to do with it. Hold what the word is about, and ask the one who speaks for the rest.

@@ -67,11 +67,11 @@ class OrcaOnlyBookTest {
         assertEquals(setOf(home), book.state.chats)
         book.blocked(home)
         book.offered(helper, listOf("home"), early)
-        assertEquals("an answer from before it was refused again", setOf(home, side), book.state.chats)
+        assertEquals("an answer from before it was refused again", setOf(home), book.state.chats)
     }
 
     @Test fun aChatThatComesBackToTheListSaysItToo() {
-        val book = book().apply { blocked(home) }
+        val book = book().apply { read(row(blocked = true)) }
         assertEquals(setOf(helper) to setOf(home, side), book.state.bots to book.state.chats)
         // Another update while the list still has the rows from before: no news.
         book.listed(listed + (SessionKey("studio", "third") to SessionBot("b-3", "Third")))
@@ -79,6 +79,75 @@ class OrcaOnlyBookTest {
         book.listed(emptyMap())
         book.listed(mapOf(home to bot.copy(home = true)))
         assertEquals(emptySet<BotRef>() to setOf(side), book.state.bots to book.state.chats)
+        assertTrue("a list can be older than the block, so the row is asked", book.doubt)
+    }
+
+    /** A mark on a session or a card and a refusal are said when the bot's folder is blocked, and when only the one the chat works in is. */
+    @Test fun aWordAboutOneChatHoldsItAloneAndItsBotsRowDecidesAboutTheOthers() {
+        for (say in listOf<OrcaOnlyBook.() -> Unit>({ blocked(side) }, { blocked(side, bot.copy(blocked = true)) }, { listed(listed + (side to bot.copy(blocked = true))) })) {
+            val book = book()
+            assertFalse(book.doubt)
+            book.say()
+            assertEquals(emptySet<BotRef>() to setOf(side), book.state.bots to book.state.chats)
+            assertFalse(book.state.holds(home, bot))
+            assertTrue(book.doubt)
+            val whole = OrcaOnlyBook(book.kept).apply { listed(listed) }
+            // The bot is free: only this chat's folder is blocked. That its row was read, or that the list changes elsewhere, is no news of it.
+            book.read(listOf(row(blocked = false, chat = "home")), book.askRows())
+            assertFalse("asked and answered", book.doubt)
+            assertEquals(emptySet<BotRef>() to setOf(side), book.state.bots to book.state.chats)
+            // The bot is blocked: all of its chats are.
+            assertTrue("a restart asks as well", whole.doubt)
+            assertEquals(setOf(side), whole.state.chats)
+            whole.read(listOf(row(blocked = true)), whole.askRows())
+            assertEquals(setOf(helper) to setOf(home, side), whole.state.bots to whole.state.chats)
+            whole.listed(emptyMap()); whole.read(row(blocked = false, chat = "home")); whole.listed(listed)
+            assertTrue(whole.state.isEmpty)
+        }
+    }
+
+    @Test fun aChatThatIsHeldByItselfWaitsForTheHubToOfferIt() {
+        val book = book().apply { blocked(side); read(listOf(row(blocked = false, chat = "home")), askRows()) }
+        book.listed(listed + (SessionKey("studio", "third") to SessionBot("b-3", "Third")))
+        assertEquals("the list from before is still there", setOf(side), book.state.chats)
+        book.listed(listed - side)
+        book.read(row(blocked = true))
+        book.read(row(blocked = false, chat = "home"))
+        assertEquals("its bot was blocked too, and is not any more", setOf(side), book.state.chats)
+        book.listed(listed)
+        assertTrue(book.state.isEmpty)
+    }
+
+    /** The row goes on naming a chat that was refused by itself. Taken for an answer, the chat would open and be refused again for ever. */
+    @Test fun aRowThatNamesAChatTakesBackNoRefusalOfIt() {
+        val book = book().apply { blocked(home) }
+        repeat(3) { book.read(listOf(row(blocked = false, chat = "home")), book.askRows()) }
+        book.read(row(blocked = true))
+        book.read(row(blocked = false, chat = "home"))
+        assertEquals(setOf(home), book.state.chats)
+        book.listed(emptyMap()); book.listed(listed)
+        assertTrue(book.state.isEmpty)
+    }
+
+    /** Its own row says it is blocked: that is a word about this chat, and its bot is asked for once, not with every such answer. */
+    @Test fun anOwnRowThatSaysItIsBlockedAsksForItsBotOnce() {
+        val loose = SessionKey("studio", "loose")
+        val marked = bot.copy(blocked = true)
+        val book = book().apply { blocked(loose); read(emptyList(), askRows()) }
+        book.found(loose, marked, book.ask())
+        assertTrue(book.doubt)
+        assertEquals(setOf(loose), book.state.chats)
+        book.read(listOf(row(blocked = false, chat = "home")), book.askRows())
+        repeat(3) { book.found(loose, marked, book.ask()) }
+        assertFalse(book.doubt)
+        assertEquals(emptySet<BotRef>() to setOf(loose), book.state.bots to book.state.chats)
+        book.read(row(blocked = true))
+        assertEquals("its other chats are known as well", setOf(home, side, loose), book.state.chats)
+        // The bot is free again and its main chat, which was only held with it, says that it is blocked by itself: the bot's row does not open it.
+        book.listed(emptyMap()); book.read(row(blocked = false))
+        book.found(home, marked, book.ask())
+        book.read(row(blocked = false, chat = "home"))
+        assertTrue(home in book.state.chats)
     }
 
     @Test fun aSlowAnswerFromBeforeTheBlockFreesNothing() {
@@ -88,6 +157,9 @@ class OrcaOnlyBookTest {
         book.read(listOf(row(blocked = false, chat = "home")), asked)
         assertTrue(book.state.holds(home, bot))
         book.read(row(blocked = false, chat = "home"))
+        book.found(home, bot, asked)
+        assertTrue(book.state.holds(home, bot))
+        book.found(home, bot, book.ask())
         assertTrue(book.state.isEmpty)
     }
 
@@ -107,7 +179,7 @@ class OrcaOnlyBookTest {
     @Test fun aMarkInTheListHoldsAndItsEndThereFrees() {
         val book = book()
         book.listed(listed.mapValues { it.value.copy(blocked = true) })
-        assertEquals(setOf(helper) to setOf(home, side), book.state.bots to book.state.chats)
+        assertEquals(emptySet<BotRef>() to setOf(home, side), book.state.bots to book.state.chats)
         book.listed(listed)
         assertTrue(book.state.isEmpty)
     }
@@ -122,6 +194,21 @@ class OrcaOnlyBookTest {
         after.listed(emptyMap())
         after.listed(listed)
         assertTrue(after.state.isEmpty)
+    }
+
+    /** At a start the kept card, with its mark, is read before the kept list. The list is not one that the chat has come back to. */
+    @Test fun aKeptCardThatIsReadBeforeTheKeptListLetsNothingGo() {
+        for (kept in listOf(book().apply { read(row(blocked = true)) }, book().apply { blocked(home) }, book().apply { read(row(blocked = true)); blocked(home) })) {
+            val after = OrcaOnlyBook(kept.kept)
+            after.blocked(home, bot.copy(blocked = true))
+            after.listed(listed)
+            assertEquals(kept.state, after.state)
+            // The hub's own list is news: without the chat, and with it again.
+            after.listed(listed - home)
+            assertTrue(home in after.state.chats)
+            after.listed(listed)
+            assertFalse(home in after.state.chats)
+        }
     }
 
     @Test fun aRefusedChatNobodyKnowsTheBotOfIsHeldAloneUntilItIsListed() {
@@ -191,34 +278,51 @@ class OrcaOnlyBookTest {
     }
 
     /**
-     * A hub that blocks and unblocks two bots at random. Its pushes come in order, its answers whenever they do, each as the
-     * hub was at some moment between question and answer. Whatever overtook what: after the hub's last words both agree.
+     * A hub that blocks and unblocks at random two bots, and of each a side chat by itself. Its pushes come in order, its answers
+     * whenever they do, each as the hub was when it was asked. Whatever overtook what: after the hub's last words both agree.
      */
     @Test fun whateverOvertakesWhatBothAgreeInTheEnd() {
-        repeat(3_000) { seed ->
+        repeat(6_000) { seed ->
             val random = Random(seed)
             val book = OrcaOnlyBook()
             val bots = listOf("b-1", "b-2")
-            val blocked = HashMap<String, Boolean>()
-            fun list() = bots.filter { blocked[it] != true }.associate { SessionKey("studio", "chat-$it") to SessionBot(it, "Helper", home = true) }
-            fun rows() = bots.map { AgentBot(it, "Helper", "studio", sessionId = "chat-$it".takeIf { _ -> blocked[it] != true }, botId = it, blocked = blocked[it] == true) }
+            val rules = HashSet<String>()
+            /** The chats something was said of since they are blocked. Of the others the list alone tells, by leaving them out. */
+            val told = HashSet<SessionKey>()
+            fun home(bot: String) = SessionKey("studio", "home-$bot")
+            fun side(bot: String) = SessionKey("studio", "side-$bot")
+            fun blocked(chat: SessionKey) = chat.sessionId in rules || chat.sessionId.substringAfter('-') in rules
+            fun list() = bots.flatMap { listOf(home(it), side(it)) }.filterNot(::blocked).associateWith { SessionBot(it.sessionId.substringAfter('-'), "Helper") }
+            fun rows() = bots.map { AgentBot(it, "Helper", "studio", sessionId = "home-$it".takeUnless { _ -> it in rules }, botId = it, blocked = it in rules) }
             val pushes = ArrayDeque<() -> Unit>()
             val answers = ArrayList<() -> Unit>()
-            fun ask() { val asked = book.ask(); val rows = rows(); answers += { book.read(rows, asked) } }
+            fun ask() { val asked = book.askRows(); val rows = rows(); answers += { book.read(rows, asked) } }
+            fun askOne() { book.waiting().randomOrNull(random)?.let { chat -> val asked = book.ask(); val row = list()[chat]; answers += { row?.let { book.found(chat, it, asked) } } } }
             book.listed(list())
-            repeat(24) {
-                when (random.nextInt(6)) {
-                    0, 1 -> { val bot = bots.random(random); blocked[bot] = blocked[bot] != true; val list = list(); pushes += { book.listed(list) }; if (random.nextBoolean()) pushes += ::ask }
-                    2 -> pushes.removeFirstOrNull()?.invoke()
-                    3 -> if (answers.isNotEmpty()) answers.removeAt(random.nextInt(answers.size))()
-                    4 -> ask()
-                    else -> bots.random(random).let { if (blocked[it] == true) book.blocked(SessionKey("studio", "chat-$it")) }
+            repeat(30) {
+                when (random.nextInt(8)) {
+                    0, 1 -> { val rule = (bots + bots.map { "side-$it" }).random(random); if (!rules.add(rule)) rules -= rule; told.removeAll { !blocked(it) }; val list = list(); pushes += { book.listed(list) }; if (random.nextBoolean()) pushes += ::ask }
+                    2, 3 -> pushes.removeFirstOrNull()?.invoke()
+                    4 -> if (answers.isNotEmpty()) answers.removeAt(random.nextInt(answers.size))()
+                    5 -> ask()
+                    6 -> askOne()
+                    else -> bots.flatMap { listOf(home(it), side(it)) }.random(random).let {
+                        // Of a chat that can be blocked by itself nothing else is ever said, so its word is one of the pushes, in their order.
+                        if (blocked(it)) { told += it; if (it.sessionId.startsWith("side") && pushes.isNotEmpty()) pushes += { book.blocked(it) } else book.blocked(it) }
+                    }
                 }
             }
             while (pushes.isNotEmpty()) pushes.removeFirst()()
             while (answers.isNotEmpty()) answers.removeAt(random.nextInt(answers.size))()
-            ask(); answers.single()()
-            for (bot in bots) assertEquals("seed $seed, $bot", blocked[bot] == true, book.state.holds(SessionKey("studio", "chat-$bot"), SessionBot(bot, "Helper")))
+            ask(); answers.single()(); answers.clear()
+            assertFalse("seed $seed", book.doubt)
+            // What is left to ask for once the list of sessions has changed.
+            for (chat in book.waiting()) list()[chat]?.let { book.found(chat, it, book.ask()) }
+            for (bot in bots) for (chat in listOf(home(bot), side(bot))) {
+                val held = book.state.holds(chat, SessionBot(bot, "Helper"))
+                if (!blocked(chat)) assertFalse("seed $seed, $chat is free, rules $rules", held)
+                else if (bot in rules || chat in told) assertTrue("seed $seed, $chat is held, rules $rules", held)
+            }
         }
     }
 }
