@@ -81,7 +81,7 @@ def check_state(state: dict, violations: list[str], where: str) -> None:
     _ = human
 
 
-def transition_violation(action: str, prev: dict, cur: dict) -> str | None:
+def transition_violation(action: str, prev: dict, cur: dict, requester: str = "") -> str | None:
     """Replay one recorded transition and check its observable effect.
 
     The TLA+ model and Go arbiter share these action semantics; this turns the corpus from a state/name
@@ -97,6 +97,7 @@ def transition_violation(action: str, prev: dict, cur: dict) -> str | None:
     epoch = lambda s: num(s, "leaseEpoch")
     depth = lambda s: num(s, "queueDepth")
     canceled = lambda s: bool(s.get("queueCanceled", False))
+    protected = lambda s: bool(s.get("protected", False))
 
     a = action.split("(", 1)[0]
     if a == "Acquire":
@@ -150,6 +151,72 @@ def transition_violation(action: str, prev: dict, cur: dict) -> str | None:
     elif a == "Dequeue":
         if depth(cur) != max(0, depth(prev) - 1):
             return "Dequeue did not remove one item"
+    elif a in ("RefuseNotFoundSameOwner", "RefuseAmbiguousSameOwner"):
+        if owner(prev) == "" or epoch(prev) <= 0:
+            return f"{a} requires the requester's live lease to revoke"
+        if requester and owner(prev) != requester:
+            return f"{a} revoked owner {owner(prev)!r} instead of requester {requester!r}"
+        if owner(cur) != "" or epoch(cur) != 0:
+            return f"{a} did not revoke the lease"
+        if num(cur, "closedEpoch") != epoch(prev):
+            return f"{a} did not close the refused epoch"
+        if keys(cur, "heldModifiers") or keys(cur, "heldButtons"):
+            return f"{a} did not safe-release held input"
+        if not canceled(cur) or depth(cur) != 0:
+            return f"{a} did not clear and cancel the queue"
+        if protected(cur):
+            return f"{a} did not clear the protected flag"
+    elif a in ("RefuseNotFoundOtherOwner", "RefuseAmbiguousOtherOwner"):
+        if owner(prev) == "" or epoch(prev) <= 0:
+            return f"{a} requires another owner's live lease to preserve"
+        if requester and owner(prev) == requester:
+            return f"{a} must not treat the live owner as a different owner"
+        unchanged = (
+            owner(cur) == owner(prev)
+            and epoch(cur) == epoch(prev)
+            and num(cur, "closedEpoch") == num(prev, "closedEpoch")
+            and num(cur, "humanEpoch") == num(prev, "humanEpoch")
+            and num(cur, "approvalRevision") == num(prev, "approvalRevision")
+            and num(cur, "treeRevision") == num(prev, "treeRevision")
+            and keys(cur, "heldModifiers") == keys(prev, "heldModifiers")
+            and keys(cur, "heldButtons") == keys(prev, "heldButtons")
+            and depth(cur) == depth(prev)
+            and canceled(cur) == canceled(prev)
+            and protected(cur) == protected(prev)
+        )
+        if not unchanged:
+            return f"{a} must preserve the live owner's lease, held input and queue"
+    elif a in ("RefuseNotFoundNoLease", "RefuseAmbiguousNoLease"):
+        if owner(prev) != "" or epoch(prev) != 0:
+            return f"{a} requires no live lease"
+        if owner(cur) != "" or epoch(cur) != 0:
+            return f"{a} must leave the arbiter idle"
+        if protected(cur):
+            return f"{a} did not clear the protected flag"
+        unchanged = (
+            num(cur, "closedEpoch") == num(prev, "closedEpoch")
+            and num(cur, "humanEpoch") == num(prev, "humanEpoch")
+            and num(cur, "approvalRevision") == num(prev, "approvalRevision")
+            and keys(cur, "heldModifiers") == keys(prev, "heldModifiers")
+            and keys(cur, "heldButtons") == keys(prev, "heldButtons")
+            and depth(cur) == depth(prev)
+            and canceled(cur) == canceled(prev)
+        )
+        if not unchanged:
+            return f"{a} must not release or change active state"
+    elif a == "MarkProtected":
+        if owner(prev) == "" or epoch(prev) <= 0:
+            return "MarkProtected requires a live lease to revoke"
+        if not protected(cur):
+            return "MarkProtected did not mark the target protected"
+        if owner(cur) != "" or epoch(cur) != 0:
+            return "MarkProtected did not revoke the live lease"
+        if num(cur, "closedEpoch") != epoch(prev):
+            return "MarkProtected did not close the revoked epoch"
+        if keys(cur, "heldModifiers") or keys(cur, "heldButtons"):
+            return "MarkProtected did not safe-release held input"
+        if not canceled(cur) or depth(cur) != 0:
+            return "MarkProtected did not clear and cancel the queue"
     return None
 
 
@@ -197,10 +264,14 @@ def check_file(path: Path, actions: set[str]) -> tuple[bool, int, list[str]]:
             continue
 
         for action in _as_list(row.get("actions", [])):
-            base = str(action).split("(", 1)[0]
+            raw = str(action)
+            base = raw.split("(", 1)[0]
             if base not in actions:
                 violations.append(f"{path.name}: action {base!r} is not declared in the TLA+ spec")
-            replay = transition_violation(base, prev_state, state)
+            requester = ""
+            if raw.startswith(base + "(") and raw.endswith(")"):
+                requester = raw[len(base) + 1:-1]
+            replay = transition_violation(base, prev_state, state, requester)
             if replay:
                 violations.append(f"{path.name} seq={seq} {base}: {replay}")
 

@@ -594,6 +594,26 @@ ci_run() {
                            if re.search(r'^\s*import\s+PersonaWire\b', f.read_text(encoding='utf-8'), re.M))
         self.assertEqual(importing, [], 'a file inside PersonaWire imports its own module, a warning (an error in CI)')
 
+    def test_persona_input_unit_tests_run_in_packages_lane(self):
+        # The PersonaInput regression tests live beside the PersonaInput release build in the packages lane and
+        # compile with warnings as errors, like the other package test steps.
+        script = SCRIPT.read_text()
+        packages = script.split('if [ "$LANE" = all ] || [ "$LANE" = ios ] || [ "$LANE" = packages ]; then\n', 1)[1].split('\nfi', 1)[0]
+        commands = [line.strip() for line in packages.splitlines() if "ci_run 'Persona Input unit tests'" in line]
+        self.assertEqual(commands, [
+            "ci_run 'Persona Input unit tests' 300 xcrun swift test "
+            '--package-path "$SOURCE/apple/PersonaLink/Input" '
+            '--scratch-path "$SPM/PersonaInput" -Xswiftc -warnings-as-errors'])
+        command = commands[0]
+        self.assertIn('apple/PersonaLink/Input', command)
+        self.assertIn('--scratch-path "$SPM/PersonaInput"', command)
+        self.assertIn("'Persona Input unit tests' 300 ", command)
+        self.assertTrue(command.endswith('-Xswiftc -warnings-as-errors'))
+        self.assertLess(script.index("ci_run 'PersonaModuleAPI unit tests'"),
+                        script.index("ci_run 'Persona Input unit tests'"))
+        self.assertLess(script.index("ci_run 'Persona Input unit tests'"),
+                        script.index("ci_run 'Persona Input build'"))
+
     def test_existing_integration_exclusions_use_exact_swift_testing_selectors(self):
         script = SCRIPT.read_text()
         block = script.split('IOS_EXCLUSIONS=(', 1)[1].split('\n  )', 1)[0]
@@ -1220,6 +1240,7 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
         "PersonaScreenKit unit tests",
         "PersonaInputKit unit tests",
         "PersonaModuleAPI unit tests",
+        "Persona Input unit tests",
         "Persona Input build",
         "Persona Screen build",
         "Stage isolation lint package",

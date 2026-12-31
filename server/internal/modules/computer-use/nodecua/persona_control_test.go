@@ -204,6 +204,81 @@ func TestProtectedAppNeverGetsLease(t *testing.T) {
 	}
 }
 
+// TestRefuseOpenLeaseOwnerIsolation mirrors the helper-side open_lease refusal: a same-owner refusal revokes the
+// live lease and reports held input for safe release; a different-owner refusal preserves the owner's lease and
+// held input; a refusal with no lease releases nothing.
+func TestRefuseOpenLeaseOwnerIsolation(t *testing.T) {
+	target := controlTarget{App: "com.example.app", PID: 10, WindowID: 1}
+	for _, code := range []string{controlCodeTargetNotFound, controlCodeAmbiguousTarget} {
+		// Same owner: revoke, cancel the queue and return held input for HID release.
+		a := newArbiter()
+		a.Acquire("session-a", target, 1)
+		a.KeyDown(1, "cmd")
+		a.ButtonDown(1, "left")
+		d := a.RefuseOpenLease("session-a", code)
+		if d.Accepted || d.Code != code || !d.SafeRelease {
+			t.Fatalf("%s same-owner refusal = %+v", code, d)
+		}
+		if len(d.ReleasedMods) != 1 || d.ReleasedMods[0] != "cmd" ||
+			len(d.ReleasedButtons) != 1 || d.ReleasedButtons[0] != "left" {
+			t.Fatalf("%s same-owner refusal released mods=%v buttons=%v", code, d.ReleasedMods, d.ReleasedButtons)
+		}
+		if status, epoch, _, _, _ := a.Status(); status == controlStatusLeased || epoch != 0 {
+			t.Fatalf("%s same-owner refusal kept lease status=%q epoch=%d", code, status, epoch)
+		}
+		if mods, buttons := a.Held(); len(mods) != 0 || len(buttons) != 0 {
+			t.Fatalf("%s same-owner refusal kept held input mods=%v buttons=%v", code, mods, buttons)
+		}
+		if bad := a.CheckInvariants(); len(bad) != 0 {
+			t.Fatalf("%s same-owner refusal invariants: %v", code, bad)
+		}
+
+		// Different owner: preserve the live lease, held input and queued request without a release.
+		a = newArbiter()
+		lease := a.Acquire("session-a", target, 1)
+		a.KeyDown(lease.LeaseEpoch, "cmd")
+		a.ButtonDown(lease.LeaseEpoch, "left")
+		queued := proto.PersonaControlAction{Op: "click", Ref: "e1"}
+		if enq := a.Enqueue(lease.LeaseEpoch, 1, 0, queued); !enq.Accepted {
+			t.Fatalf("%s enqueue before different-owner refusal = %+v", code, enq)
+		}
+		d = a.RefuseOpenLease("session-b", code)
+		if d.Accepted || d.Code != code || d.SafeRelease || len(d.ReleasedMods) != 0 || len(d.ReleasedButtons) != 0 {
+			t.Fatalf("%s different-owner refusal = %+v", code, d)
+		}
+		if _, epoch, _, _, _ := a.Status(); epoch != lease.LeaseEpoch {
+			t.Fatalf("%s different-owner refusal changed epoch=%d want %d", code, epoch, lease.LeaseEpoch)
+		}
+		if len(a.queue) != 1 || a.queueCanceled {
+			t.Fatalf("%s different-owner refusal changed queue len=%d canceled=%v", code, len(a.queue), a.queueCanceled)
+		}
+		if mods, buttons := a.Held(); len(mods) != 1 || mods[0] != "cmd" ||
+			len(buttons) != 1 || buttons[0] != "left" {
+			t.Fatalf("%s different-owner refusal changed held input mods=%v buttons=%v", code, mods, buttons)
+		}
+		if item, ok, decision := a.Dequeue(); !ok || item.action.Op != queued.Op || item.action.Ref != queued.Ref {
+			t.Fatalf("%s different-owner refusal queue replay = ok=%v decision=%+v", code, ok, decision)
+		}
+		if bad := a.CheckInvariants(); len(bad) != 0 {
+			t.Fatalf("%s different-owner refusal invariants: %v", code, bad)
+		}
+	}
+
+	// No live lease: nothing to revoke or release.
+	a := newArbiter()
+	d := a.RefuseOpenLease("session-a", controlCodeTargetNotFound)
+	if d.Accepted || d.SafeRelease || len(d.ReleasedMods) != 0 || len(d.ReleasedButtons) != 0 {
+		t.Fatalf("no-lease refusal = %+v", d)
+	}
+
+	// Unsupported refusal codes are invalid requests and never clear the protected flag or a live lease.
+	a = newArbiter()
+	a.SetProtected(true)
+	if d = a.RefuseOpenLease("session-a", controlCodeProtected); d.Code != controlCodeInvalidRequest || !a.protectedTarget {
+		t.Fatalf("protected-code refusal = %+v protected=%v", d, a.protectedTarget)
+	}
+}
+
 func TestReconnectDoesNotRestoreLease(t *testing.T) {
 	a := newArbiter()
 	d := a.Acquire("a", controlTarget{App: "x"}, 1)

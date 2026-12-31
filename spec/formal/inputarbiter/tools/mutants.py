@@ -4,7 +4,8 @@
 Each probe weakens one safety guard/update in a temporary copy of the spec. A
 probe is "killed" when TLC reports an invariant violation (non-zero exit). A
 probe that TLC still accepts means the corresponding safety property is not
-actually checked and the spec must be strengthened.
+actually checked and the spec must be strengthened. Each anchor must match the
+spec exactly once; a missing or duplicate anchor fails the probe.
 
 Standard library only. Invoked by scripts/ci/verify_formal_inputarbiter.sh with
 the pinned tla2tools.jar resolved by spec/formal/harness/common.sh.
@@ -28,14 +29,28 @@ MUTANTS = [
     (
         "M1_owner_epoch_consistency",
         "1 SingleOwner",
-        "        /\\ owner' = o\n        /\\ nextEpoch' = nextEpoch + 1",
-        "        /\\ owner' = \"\"\n        /\\ nextEpoch' = nextEpoch + 1",
+        "        /\\ app = \"ok\"\n"
+        "        /\\ nextEpoch < MaxEpoch\n"
+        "        /\\ owner' = o\n"
+        "        /\\ nextEpoch' = nextEpoch + 1",
+        "        /\\ app = \"ok\"\n"
+        "        /\\ nextEpoch < MaxEpoch\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ nextEpoch' = nextEpoch + 1",
         "OwnerEpochConsistent",
     ),
     (
         "M2_stale_epoch_revive",
         "2 StaleEpochRejected / 7 ReconnectFence",
+        "        /\\ app = \"ok\"\n"
+        "        /\\ nextEpoch < MaxEpoch\n"
+        "        /\\ owner' = o\n"
+        "        /\\ nextEpoch' = nextEpoch + 1\n"
         "        /\\ leaseEpoch' = nextEpoch + 1",
+        "        /\\ app = \"ok\"\n"
+        "        /\\ nextEpoch < MaxEpoch\n"
+        "        /\\ owner' = o\n"
+        "        /\\ nextEpoch' = nextEpoch + 1\n"
         "        /\\ leaseEpoch' = closedEpoch",
         "EpochFence",
     ),
@@ -70,8 +85,20 @@ MUTANTS = [
     (
         "M5_approval_revision_zero",
         "5 ApprovalConsistency",
-        "        /\\ leaseApproval' = approv\n        /\\ approvalRevision' = approv",
-        "        /\\ leaseApproval' = 0\n        /\\ approvalRevision' = approv",
+        "        /\\ app = \"ok\"\n"
+        "        /\\ nextEpoch < MaxEpoch\n"
+        "        /\\ owner' = o\n"
+        "        /\\ nextEpoch' = nextEpoch + 1\n"
+        "        /\\ leaseEpoch' = nextEpoch + 1\n"
+        "        /\\ leaseApproval' = approv\n"
+        "        /\\ approvalRevision' = approv",
+        "        /\\ app = \"ok\"\n"
+        "        /\\ nextEpoch < MaxEpoch\n"
+        "        /\\ owner' = o\n"
+        "        /\\ nextEpoch' = nextEpoch + 1\n"
+        "        /\\ leaseEpoch' = nextEpoch + 1\n"
+        "        /\\ leaseApproval' = 0\n"
+        "        /\\ approvalRevision' = approv",
         "ApprovalConsistency",
     ),
     (
@@ -94,6 +121,198 @@ MUTANTS = [
         "Reconnect ==\n    \\E oldEpoch \\in 1..MaxEpoch :\n        /\\ (leaseEpoch > 0 /\\ oldEpoch = leaseEpoch)\n           \\/ (leaseEpoch = 0 /\\ oldEpoch = closedEpoch)\n        /\\ owner' = \"\"",
         "Reconnect ==\n    \\E oldEpoch \\in 1..MaxEpoch :\n        /\\ (leaseEpoch > 0 /\\ oldEpoch = leaseEpoch)\n           \\/ (leaseEpoch = 0 /\\ oldEpoch = closedEpoch)\n        /\\ owner' = owner",
         "OwnerEpochConsistent",
+    ),
+    (
+        "M9_same_owner_refusal_no_revoke",
+        "refusal same-owner revoke",
+        "RefuseNotFoundSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE\n"
+        "        /\\ heldMods' = {}\n"
+        "        /\\ heldButtons' = {}\n"
+        "        /\\ refusal' = [kind |-> \"same\", keptOwner |-> \"\", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]\n"
+        "        /\\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, stopped, physicalMods, physicalButtons>>",
+        "RefuseNotFoundSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = owner\n"
+        "        /\\ refusal' = [kind |-> \"same\", keptOwner |-> \"\", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]\n"
+        "        /\\ UNCHANGED <<leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>",
+        "RefusalContract",
+    ),
+    (
+        "M10_same_owner_refusal_keeps_held",
+        "refusal same-owner safe HID release (notFound)",
+        "RefuseNotFoundSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE\n"
+        "        /\\ heldMods' = {}\n"
+        "        /\\ heldButtons' = {}\n"
+        "        /\\ refusal' = [kind |-> \"same\", keptOwner |-> \"\", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]",
+        "RefuseNotFoundSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE\n"
+        "        /\\ heldMods' = heldMods\n"
+        "        /\\ heldButtons' = heldButtons\n"
+        "        /\\ refusal' = [kind |-> \"same\", keptOwner |-> \"\", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]",
+        "SafeRelease",
+    ),
+    (
+        "M11_same_owner_refusal_keeps_queue",
+        "refusal same-owner queue cancel",
+        "RefuseNotFoundSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE",
+        "RefuseNotFoundSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = queueDepth\n"
+        "        /\\ queueCanceled' = TRUE",
+        "CancelNoReplay",
+    ),
+    (
+        "M12_other_owner_refusal_revokes",
+        "refusal different-owner preserve lease",
+        "RefuseNotFoundOtherOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner /= \"\"\n"
+        "        /\\ owner /= r\n"
+        "        /\\ refusal' = [kind |-> \"otherLive\", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> heldMods, keptButtons |-> heldButtons, keptDepth |-> queueDepth, keptCanceled |-> queueCanceled]\n"
+        "        /\\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>",
+        "RefuseNotFoundOtherOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner /= \"\"\n"
+        "        /\\ owner /= r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE\n"
+        "        /\\ heldMods' = {}\n"
+        "        /\\ heldButtons' = {}\n"
+        "        /\\ refusal' = [kind |-> \"otherLive\", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> heldMods, keptButtons |-> heldButtons, keptDepth |-> queueDepth, keptCanceled |-> queueCanceled]\n"
+        "        /\\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, stopped, physicalMods, physicalButtons>>",
+        "RefusalContract",
+    ),
+    (
+        "M13_other_owner_refusal_clears_held",
+        "refusal different-owner preserve held input",
+        "RefuseNotFoundOtherOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner /= \"\"\n"
+        "        /\\ owner /= r\n"
+        "        /\\ refusal' = [kind |-> \"otherLive\", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> heldMods, keptButtons |-> heldButtons, keptDepth |-> queueDepth, keptCanceled |-> queueCanceled]\n"
+        "        /\\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>",
+        "RefuseNotFoundOtherOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner /= \"\"\n"
+        "        /\\ owner /= r\n"
+        "        /\\ heldMods' = {}\n"
+        "        /\\ heldButtons' = {}\n"
+        "        /\\ refusal' = [kind |-> \"otherLive\", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> heldMods, keptButtons |-> heldButtons, keptDepth |-> queueDepth, keptCanceled |-> queueCanceled]\n"
+        "        /\\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, physicalMods, physicalButtons>>",
+        "RefusalContract",
+    ),
+    (
+        "M14_protected_refusal_keeps_owner",
+        "refusal protected fail-closed revoke",
+        "MarkProtected ==\n"
+        "    /\\ owner /= \"\"\n"
+        "    /\\ protected' = TRUE\n"
+        "    /\\ owner' = \"\"",
+        "MarkProtected ==\n"
+        "    /\\ owner /= \"\"\n"
+        "    /\\ protected' = TRUE\n"
+        "    /\\ owner' = owner",
+        "ProtectedNoLease",
+    ),
+    (
+        "M15_protected_refusal_not_marked",
+        "refusal protected flag",
+        "MarkProtected ==\n"
+        "    /\\ owner /= \"\"\n"
+        "    /\\ protected' = TRUE",
+        "MarkProtected ==\n"
+        "    /\\ owner /= \"\"\n"
+        "    /\\ protected' = FALSE",
+        "RefusalContract",
+    ),
+    (
+        "M16_protected_refusal_keeps_held",
+        "refusal protected safe HID release",
+        "    /\\ closedEpoch' = leaseEpoch\n"
+        "    /\\ leaseEpoch' = 0\n"
+        "    /\\ queueDepth' = 0\n"
+        "    /\\ queueCanceled' = TRUE\n"
+        "    /\\ heldMods' = {}\n"
+        "    /\\ heldButtons' = {}\n"
+        "    /\\ refusal' = [kind |-> \"protected\"",
+        "    /\\ closedEpoch' = leaseEpoch\n"
+        "    /\\ leaseEpoch' = 0\n"
+        "    /\\ queueDepth' = 0\n"
+        "    /\\ queueCanceled' = TRUE\n"
+        "    /\\ heldMods' = heldMods\n"
+        "    /\\ heldButtons' = heldButtons\n"
+        "    /\\ refusal' = [kind |-> \"protected\"",
+        "SafeRelease",
+    ),
+    (
+        "M17_ambiguous_same_owner_refusal_keeps_held",
+        "refusal same-owner safe HID release (ambiguous)",
+        "RefuseAmbiguousSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE\n"
+        "        /\\ heldMods' = {}\n"
+        "        /\\ heldButtons' = {}\n"
+        "        /\\ refusal' = [kind |-> \"same\", keptOwner |-> \"\", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]",
+        "RefuseAmbiguousSameOwner ==\n"
+        "    \\E r \\in Owners :\n"
+        "        /\\ owner = r\n"
+        "        /\\ owner' = \"\"\n"
+        "        /\\ closedEpoch' = leaseEpoch\n"
+        "        /\\ leaseEpoch' = 0\n"
+        "        /\\ protected' = FALSE\n"
+        "        /\\ queueDepth' = 0\n"
+        "        /\\ queueCanceled' = TRUE\n"
+        "        /\\ heldMods' = heldMods\n"
+        "        /\\ heldButtons' = heldButtons\n"
+        "        /\\ refusal' = [kind |-> \"same\", keptOwner |-> \"\", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]",
+        "SafeRelease",
     ),
 ]
 
@@ -135,14 +354,14 @@ def main() -> int:
         root = Path(tmp)
         for mid, requirement, old, new, expected in MUTANTS:
             count = base_spec.count(old)
-            if count == 0:
+            if count != 1:
+                reason = ("mutation anchor not found" if count == 0
+                          else f"mutation anchor is not unique ({count} matches)")
                 results.append({"id": mid, "requirement": requirement,
-                                "killed": False, "reason": "mutation anchor not found"})
-                print(f"  SURVIVED {mid}: anchor not found")
+                                "killed": False, "reason": reason})
+                print(f"  SURVIVED {mid}: {reason}")
                 failures += 1
                 continue
-            # Duplicate anchors are expected (Acquire and AcquireReapproval share a body); the first
-            # occurrence is the original Acquire transition the probe targets.
             spec_text = base_spec.replace(old, new, 1)
             work = root / mid
             work.mkdir()

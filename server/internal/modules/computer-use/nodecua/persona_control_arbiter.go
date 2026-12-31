@@ -28,27 +28,29 @@ import (
 )
 
 const (
-	personaNativeBackend      = "persona_native"
-	controlProtocolVersion    = 1
-	controlQueueCapacity      = 32
-	controlDefaultWaitMS      = 5000
-	controlMaxWaitMS          = 60000
-	controlStatusIdle         = "idle"
-	controlStatusLeased       = "leased"
-	controlStatusHuman        = "human"
-	controlStatusStopped      = "stopped"
-	controlCodeStaleEpoch     = "stale_lease_epoch"
-	controlCodeLeaseBusy      = "lease_busy"
-	controlCodeHumanPreempted = "human_preempted"
-	controlCodeApprovalStale  = "approval_revision_mismatch"
-	controlCodeTreeStale      = "tree_revision_mismatch"
-	controlCodeTargetMismatch = "target_mismatch"
-	controlCodeProtected      = "protected_app"
-	controlCodeQueueFull      = "queue_full"
-	controlCodeCanceled       = "canceled"
-	controlCodeStopped        = "stopped"
-	controlCodeInvalidRequest = "invalid_request"
-	controlCodeUnavailable    = "control_unavailable"
+	personaNativeBackend       = "persona_native"
+	controlProtocolVersion     = 1
+	controlQueueCapacity       = 32
+	controlDefaultWaitMS       = 5000
+	controlMaxWaitMS           = 60000
+	controlStatusIdle          = "idle"
+	controlStatusLeased        = "leased"
+	controlStatusHuman         = "human"
+	controlStatusStopped       = "stopped"
+	controlCodeStaleEpoch      = "stale_lease_epoch"
+	controlCodeLeaseBusy       = "lease_busy"
+	controlCodeHumanPreempted  = "human_preempted"
+	controlCodeApprovalStale   = "approval_revision_mismatch"
+	controlCodeTreeStale       = "tree_revision_mismatch"
+	controlCodeTargetMismatch  = "target_mismatch"
+	controlCodeProtected       = "protected_app"
+	controlCodeTargetNotFound  = "target_not_found"
+	controlCodeAmbiguousTarget = "ambiguous_target"
+	controlCodeQueueFull       = "queue_full"
+	controlCodeCanceled        = "canceled"
+	controlCodeStopped         = "stopped"
+	controlCodeInvalidRequest  = "invalid_request"
+	controlCodeUnavailable     = "control_unavailable"
 )
 
 // controlTarget identifies the window a lease/batch is scoped to. The node never trusts the model's app name alone:
@@ -253,7 +255,54 @@ func (a *arbiter) SetProtected(protected bool) {
 		a.queue = nil
 		a.queueCanceled = true
 		_, _ = a.safeReleaseLocked()
+		a.recordLocked("MarkProtected", true, "")
 	}
+}
+
+// RefuseOpenLease applies the open_lease refusal transition for a target that resolved as not found or ambiguous
+// (the helper-side refusal in ControlServer.refusedOpenLease). Only target_not_found and ambiguous_target are
+// accepted; any other code is rejected as invalid_request without changing state, so protected targets keep the
+// SetProtected fail-closed path. A live lease owned by the requesting session is revoked fail-closed: its epoch
+// closes, its queue clears and cancels, and Agent-held input is returned for the transport to release outside any
+// lock. Another owner's lease, held input and queue stay untouched, and a refusal with no live lease releases
+// nothing.
+func (a *arbiter) RefuseOpenLease(owner, code string) arbiterDecision {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	d := arbiterDecision{HumanEpoch: a.humanEpoch}
+	var kind string
+	switch code {
+	case controlCodeTargetNotFound:
+		kind = "NotFound"
+	case controlCodeAmbiguousTarget:
+		kind = "Ambiguous"
+	default:
+		d.Code = controlCodeInvalidRequest
+		return d
+	}
+	d.Code = code
+	action := "Refuse" + kind
+	// ControlSession clears the protected flag before refusing an unresolved target.
+	a.protectedTarget = false
+	if a.lease == nil {
+		a.recordLocked(action+"NoLease("+owner+")", false, code)
+		return d
+	}
+	if a.lease.owner != owner {
+		a.recordLocked(action+"OtherOwner("+owner+")", false, code)
+		return d
+	}
+	a.closedEpoch = a.lease.epoch
+	a.lease = nil
+	a.queue = nil
+	a.queueCanceled = true
+	mods, buttons := a.safeReleaseLocked()
+	d.SafeRelease = true
+	d.ReleasedMods = mods
+	d.ReleasedButtons = buttons
+	d.Status = controlStatusIdle
+	a.recordLocked(action+"SameOwner("+owner+")", false, code)
+	return d
 }
 
 // Acquire opens a write lease for owner on target under approvalRevision. A protected target is always refused and

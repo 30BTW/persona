@@ -17,6 +17,10 @@
  *   7 ReconnectFence           reconnecting with an old epoch never restores ownership
  *   8 BoundedCancelNoReplay    the queue is bounded and cancel clears it with no replay
  *
+ * RefusalContract additionally checks the open_lease refusal-driven transitions: a same-owner notFound or
+ * ambiguous refusal revokes the live lease and releases Agent-held input; a different owner's refusal preserves
+ * the live owner's lease, held input and queue; a protected refusal revokes fail-closed regardless of requester.
+ *
  * The model is finite: epochs bounded by MaxEpoch and queue depth by Capacity.
  *)
 
@@ -46,7 +50,17 @@ VARIABLES
     heldMods,          (* Agent-held modifiers without a matching up *)
     heldButtons,
     physicalMods,      (* modifiers the human physically holds *)
-    physicalButtons
+    physicalButtons,
+    refusal            (* last refusal outcome checked by RefusalContract *)
+
+NoRefusal ==
+    [kind |-> "",
+     keptOwner |-> "",
+     keptEpoch |-> 0,
+     keptMods |-> {},
+     keptButtons |-> {},
+     keptDepth |-> 0,
+     keptCanceled |-> FALSE]
 
 TypeOK ==
     /\ owner \in Owners \cup {""}
@@ -65,6 +79,13 @@ TypeOK ==
     /\ heldButtons \subseteq Buttons
     /\ physicalMods \subseteq Keys
     /\ physicalButtons \subseteq Buttons
+    /\ refusal.kind \in {"", "same", "otherLive", "protected"}
+    /\ refusal.keptOwner \in Owners \cup {""}
+    /\ refusal.keptEpoch \in 0..MaxEpoch
+    /\ refusal.keptMods \subseteq Keys
+    /\ refusal.keptButtons \subseteq Buttons
+    /\ refusal.keptDepth \in 0..Capacity
+    /\ refusal.keptCanceled \in BOOLEAN
 
 (* 1: one owner, consistent with a nonzero epoch. *)
 SingleOwner == owner = "" \/ leaseEpoch > 0
@@ -93,6 +114,44 @@ ProtectedNoLease == ~protected \/ owner = ""
 QueueBounded == queueDepth <= Capacity
 CancelNoReplay == ~queueCanceled \/ queueDepth = 0
 
+(* Open-lease refusals are checked on the state they produce: "same" is a same-owner notFound/ambiguous refusal
+   (revoked, released and queued cleared); "otherLive" is a different-owner notFound/ambiguous refusal (the live
+   lease, held input and queue are preserved); "protected" is a fail-closed protected refusal (revoked and released
+   regardless of requester). *)
+RefusalContract ==
+    IF refusal.kind = "same" THEN
+        /\ owner = ""
+        /\ leaseEpoch = 0
+        /\ closedEpoch > 0
+        /\ queueDepth = 0
+        /\ queueCanceled
+        /\ heldMods = {}
+        /\ heldButtons = {}
+        /\ protected = FALSE
+    ELSE IF refusal.kind = "otherLive" THEN
+        /\ owner /= ""
+        /\ owner = refusal.keptOwner
+        /\ leaseEpoch = refusal.keptEpoch
+        /\ leaseEpoch > 0
+        /\ heldMods = refusal.keptMods
+        /\ heldButtons = refusal.keptButtons
+        /\ queueDepth = refusal.keptDepth
+        /\ queueCanceled = refusal.keptCanceled
+        /\ protected = FALSE
+    ELSE IF refusal.kind = "protected" THEN
+        /\ protected = TRUE
+        /\ refusal.keptOwner /= ""
+        /\ owner = ""
+        /\ leaseEpoch = 0
+        /\ closedEpoch = refusal.keptEpoch
+        /\ closedEpoch > 0
+        /\ queueDepth = 0
+        /\ queueCanceled
+        /\ heldMods = {}
+        /\ heldButtons = {}
+    ELSE
+        TRUE
+
 AllSafe ==
     /\ TypeOK
     /\ SingleOwner
@@ -104,6 +163,7 @@ AllSafe ==
     /\ ProtectedNoLease
     /\ QueueBounded
     /\ CancelNoReplay
+    /\ RefusalContract
 
 Max3(a, b, c) ==
     IF a >= b THEN (IF a >= c THEN a ELSE c)
@@ -126,6 +186,7 @@ Init ==
     /\ heldButtons = {}
     /\ physicalMods = {}
     /\ physicalButtons = {}
+    /\ refusal = NoRefusal
 
 (* --- lease lifecycle ------------------------------------------------------- *)
 
@@ -143,6 +204,7 @@ Acquire ==
         /\ approvalRevision' = approv
         /\ queueCanceled' = FALSE
         /\ queueDepth' = 0
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<treeRevision, humanEpoch, closedEpoch, protected, stopped, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 AcquireRenew ==
@@ -153,6 +215,7 @@ AcquireRenew ==
         /\ ~protected
         /\ owner' = o
         /\ queueCanceled' = FALSE
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 AcquireReapproval ==
@@ -171,28 +234,34 @@ AcquireReapproval ==
         /\ queueDepth' = 0
         /\ heldMods' = {}
         /\ heldButtons' = {}
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<humanEpoch, closedEpoch, treeRevision, protected, stopped, physicalMods, physicalButtons>>
 
 AcquireDeniedBusy ==
     \E o \in Owners, approv \in 0..MaxEpoch :
         /\ owner /= ""
         /\ (owner /= o \/ leaseApproval /= approv)
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 AcquireDeniedProtected ==
     /\ protected
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 AcquireDeniedApproval ==
     \E approv \in 0..MaxEpoch :
         /\ approv = 0
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 AcquireDeniedStopped ==
     /\ stopped
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 MarkProtected ==
+    /\ owner /= ""
     /\ protected' = TRUE
     /\ owner' = ""
     /\ closedEpoch' = leaseEpoch
@@ -201,7 +270,74 @@ MarkProtected ==
     /\ queueCanceled' = TRUE
     /\ heldMods' = {}
     /\ heldButtons' = {}
+    /\ refusal' = [kind |-> "protected", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]
     /\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, stopped, physicalMods, physicalButtons>>
+
+MarkProtectedIdle ==
+    /\ owner = ""
+    /\ protected' = TRUE
+    /\ refusal' = NoRefusal
+    /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
+
+(* --- open_lease refusal-driven lease revocation ---------------------------- *)
+
+(* Same-owner notFound/ambiguous refusal: revoke the requester's live lease, clear and cancel its queue and
+   safe-release Agent-held input. Physical holds are untouched. *)
+RefuseNotFoundSameOwner ==
+    \E r \in Owners :
+        /\ owner = r
+        /\ owner' = ""
+        /\ closedEpoch' = leaseEpoch
+        /\ leaseEpoch' = 0
+        /\ protected' = FALSE
+        /\ queueDepth' = 0
+        /\ queueCanceled' = TRUE
+        /\ heldMods' = {}
+        /\ heldButtons' = {}
+        /\ refusal' = [kind |-> "same", keptOwner |-> "", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]
+        /\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, stopped, physicalMods, physicalButtons>>
+
+RefuseAmbiguousSameOwner ==
+    \E r \in Owners :
+        /\ owner = r
+        /\ owner' = ""
+        /\ closedEpoch' = leaseEpoch
+        /\ leaseEpoch' = 0
+        /\ protected' = FALSE
+        /\ queueDepth' = 0
+        /\ queueCanceled' = TRUE
+        /\ heldMods' = {}
+        /\ heldButtons' = {}
+        /\ refusal' = [kind |-> "same", keptOwner |-> "", keptEpoch |-> 0, keptMods |-> {}, keptButtons |-> {}, keptDepth |-> 0, keptCanceled |-> FALSE]
+        /\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, stopped, physicalMods, physicalButtons>>
+
+(* Different-owner notFound/ambiguous refusal: preserve the live owner's lease, held input and queue untouched. *)
+RefuseNotFoundOtherOwner ==
+    \E r \in Owners :
+        /\ owner /= ""
+        /\ owner /= r
+        /\ refusal' = [kind |-> "otherLive", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> heldMods, keptButtons |-> heldButtons, keptDepth |-> queueDepth, keptCanceled |-> queueCanceled]
+        /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
+
+RefuseAmbiguousOtherOwner ==
+    \E r \in Owners :
+        /\ owner /= ""
+        /\ owner /= r
+        /\ refusal' = [kind |-> "otherLive", keptOwner |-> owner, keptEpoch |-> leaseEpoch, keptMods |-> heldMods, keptButtons |-> heldButtons, keptDepth |-> queueDepth, keptCanceled |-> queueCanceled]
+        /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
+
+(* Refusal with no live lease: no lease to revoke and no HID release; only the protected flag resets. *)
+RefuseNotFoundNoLease ==
+    /\ owner = ""
+    /\ protected' = FALSE
+    /\ refusal' = NoRefusal
+    /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
+
+RefuseAmbiguousNoLease ==
+    /\ owner = ""
+    /\ protected' = FALSE
+    /\ refusal' = NoRefusal
+    /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 (* --- key/button pairing ---------------------------------------------------- *)
 
@@ -210,34 +346,40 @@ KeyDown ==
         /\ owner /= ""
         /\ leaseEpoch > 0
         /\ heldMods' = heldMods \cup ({k} \ physicalMods)
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldButtons, physicalMods, physicalButtons>>
 
 KeyUp ==
     \E e \in 1..MaxEpoch, k \in Keys :
         /\ leaseEpoch = e
         /\ heldMods' = heldMods \ {k}
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldButtons, physicalMods, physicalButtons>>
 
 ButtonDown ==
     \E b \in Buttons :
         /\ owner /= ""
         /\ heldButtons' = heldButtons \cup ({b} \ physicalButtons)
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, physicalMods, physicalButtons>>
 
 ButtonUp ==
     \E e \in 1..MaxEpoch, b \in Buttons :
         /\ leaseEpoch = e
         /\ heldButtons' = heldButtons \ {b}
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, physicalMods, physicalButtons>>
 
 HumanKeyDown ==
     \E k \in Keys :
         /\ physicalMods' = physicalMods \cup {k}
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalButtons>>
 
 HumanKeyUp ==
     \E k \in Keys :
         /\ physicalMods' = physicalMods \ {k}
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalButtons>>
 
 (* --- batch validation ------------------------------------------------------ *)
@@ -249,14 +391,17 @@ ActionBegin ==
         /\ ~stopped
         /\ appr = leaseApproval
         /\ treeRev = treeRevision
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 ActionDenied ==
     \E appr \in 0..MaxEpoch, treeRev \in 0..MaxEpoch :
         /\ (owner = "" \/ stopped \/ appr /= leaseApproval \/ treeRev /= treeRevision)
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 ActionEnd ==
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 (* --- preemption / release / crash / reconnect ------------------------------ *)
@@ -271,6 +416,7 @@ HumanPreempt ==
     /\ queueCanceled' = TRUE
     /\ heldMods' = {}
     /\ heldButtons' = {}
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<nextEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, physicalMods, physicalButtons>>
 
 Release ==
@@ -281,6 +427,7 @@ Release ==
     /\ queueCanceled' = TRUE
     /\ heldMods' = {}
     /\ heldButtons' = {}
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, physicalMods, physicalButtons>>
 
 Crash ==
@@ -292,6 +439,7 @@ Crash ==
     /\ queueCanceled' = TRUE
     /\ heldMods' = {}
     /\ heldButtons' = {}
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, protected, physicalMods, physicalButtons>>
 
 Reconnect ==
@@ -305,6 +453,7 @@ Reconnect ==
         /\ queueCanceled' = TRUE
         /\ heldMods' = {}
         /\ heldButtons' = {}
+        /\ refusal' = NoRefusal
         /\ UNCHANGED <<nextEpoch, humanEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, physicalMods, physicalButtons>>
 
 (* --- bounded queue --------------------------------------------------------- *)
@@ -314,29 +463,35 @@ Enqueue ==
     /\ ~queueCanceled
     /\ queueDepth < Capacity
     /\ queueDepth' = queueDepth + 1
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 EnqueueDeniedFull ==
     /\ queueDepth = Capacity
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 EnqueueDeniedCanceled ==
     /\ queueCanceled
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 Dequeue ==
     /\ owner /= ""
     /\ queueDepth > 0
     /\ queueDepth' = queueDepth - 1
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 DequeueEmpty ==
     /\ queueDepth = 0
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, queueDepth, queueCanceled, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 CancelQueue ==
     /\ queueDepth' = 0
     /\ queueCanceled' = TRUE
+    /\ refusal' = NoRefusal
     /\ UNCHANGED <<owner, leaseEpoch, nextEpoch, humanEpoch, closedEpoch, approvalRevision, leaseApproval, treeRevision, protected, stopped, heldMods, heldButtons, physicalMods, physicalButtons>>
 
 Next ==
@@ -348,6 +503,13 @@ Next ==
     \/ AcquireDeniedApproval
     \/ AcquireDeniedStopped
     \/ MarkProtected
+    \/ MarkProtectedIdle
+    \/ RefuseNotFoundSameOwner
+    \/ RefuseAmbiguousSameOwner
+    \/ RefuseNotFoundOtherOwner
+    \/ RefuseAmbiguousOtherOwner
+    \/ RefuseNotFoundNoLease
+    \/ RefuseAmbiguousNoLease
     \/ KeyDown
     \/ KeyUp
     \/ ButtonDown

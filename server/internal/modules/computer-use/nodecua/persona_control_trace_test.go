@@ -107,6 +107,55 @@ func controlTraceScenarios() []traceScenario {
 				a.Enqueue(d.LeaseEpoch, 1, 0, act) // canceled
 			},
 		},
+		{
+			name: "09_protected_refusal_revokes_held_input",
+			run: func(a *arbiter) {
+				target := controlTarget{App: "com.example.app", PID: 10, WindowID: 1}
+				a.Acquire("session-a", target, 1)
+				a.KeyDown(1, "cmd")
+				a.ButtonDown(1, "left")
+				a.SetProtected(true)
+				a.Acquire("session-b", target, 1)
+			},
+		},
+		{
+			name: "10_refusal_not_found_same_owner_revokes",
+			run: func(a *arbiter) {
+				target := controlTarget{App: "com.example.app", PID: 10, WindowID: 1}
+				a.Acquire("session-a", target, 1)
+				a.KeyDown(1, "cmd")
+				a.ButtonDown(1, "left")
+				a.RefuseOpenLease("session-a", controlCodeTargetNotFound)
+			},
+		},
+		{
+			name: "11_refusal_ambiguous_same_owner_revokes",
+			run: func(a *arbiter) {
+				target := controlTarget{App: "com.example.app", PID: 10, WindowID: 1}
+				a.Acquire("session-a", target, 1)
+				a.KeyDown(1, "cmd")
+				a.ButtonDown(1, "left")
+				a.RefuseOpenLease("session-a", controlCodeAmbiguousTarget)
+			},
+		},
+		{
+			name: "12_refusal_other_owner_preserves",
+			run: func(a *arbiter) {
+				target := controlTarget{App: "com.example.app", PID: 10, WindowID: 1}
+				a.Acquire("session-a", target, 1)
+				a.KeyDown(1, "cmd")
+				a.ButtonDown(1, "left")
+				a.RefuseOpenLease("session-b", controlCodeTargetNotFound)
+				a.RefuseOpenLease("session-b", controlCodeAmbiguousTarget)
+			},
+		},
+		{
+			name: "13_refusal_without_lease_releases_nothing",
+			run: func(a *arbiter) {
+				a.RefuseOpenLease("session-a", controlCodeTargetNotFound)
+				a.RefuseOpenLease("session-a", controlCodeAmbiguousTarget)
+			},
+		},
 	}
 }
 
