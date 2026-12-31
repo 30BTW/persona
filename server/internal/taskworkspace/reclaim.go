@@ -78,6 +78,7 @@ type reclaimFailures struct {
 
 const (
 	reclaimFailureLimit            = 8
+	reclaimBusyCooldown            = 30 * time.Minute
 	reclaimDriftBusyInitialBackoff = time.Hour
 	reclaimDriftBusyMaxBackoff     = 24 * time.Hour
 )
@@ -96,8 +97,18 @@ func (r Record) ReclaimDeferred(closed, now time.Time) bool {
 		return true
 	}
 	f := r.ReclaimFailures
-	return r.ReclaimClaim == nil && f != nil && f.ClosedAt.Equal(closed) &&
-		!f.NextAttemptAt.IsZero() && !now.IsZero() && now.Before(f.NextAttemptAt)
+	if r.ReclaimClaim != nil || f == nil || !f.ClosedAt.Equal(closed) || now.IsZero() || !now.Before(f.NextAttemptAt) {
+		return false
+	}
+	// Only fixed cooldowns have a deadline without consuming a retry.
+	// Drift fingerprints describe a Node receipt, unavailable until the next probe.
+	return f.Count > 0 || f.Fingerprint == r.reclaimCooldownFingerprint()
+}
+
+func (r Record) reclaimCooldownFingerprint() string {
+	// Use only persisted observations. A no-op lease release also bumps Revision.
+	return Hash([]any{r.Plan.Source.MachineID, r.Plan.RootPath, r.Plan.Digest, r.WorkspaceID, r.OperationID,
+		r.NodeOperationID, r.InputDigest, r.State, r.Uses, r.Launch, r.Repositories, r.ReclaimError})
 }
 
 func reclaimDriftBusyBackoff(count int) time.Duration {
@@ -242,8 +253,7 @@ func (r *Record) ApplyReclaimReplyAt(closed, now time.Time, reply Record, inspec
 	}
 }
 
-// trackReclaimResult runs only for a matching Node acknowledgement. A
-// temporary refusal or an unknown code must never disable future sweeps.
+// Without a sweep clock, only permanent failures consume the retry budget.
 func (r *Record) trackReclaimResult(closed time.Time) {
 	r.trackReclaimResultAt(closed, time.Time{}, nil, false, false)
 }
@@ -256,21 +266,10 @@ func (r *Record) trackReclaimResultAt(closed, now time.Time, reply *Record, insp
 		r.ReclaimFailures = nil
 		return
 	}
-	if r.ReclaimError.Code == "worktree_in_use" {
-		if reply == nil {
-			return
-		}
-		if inspected && !inspectDrift {
-			if r.ReclaimFailures != nil && r.ReclaimFailures.Fingerprint != "" {
-				r.ReclaimFailures = nil
-			}
-			return
-		}
-		f := r.ReclaimFailures
-		priorDrift := f != nil && f.ClosedAt.Equal(closed) && f.Fingerprint != ""
-		if !inspected && !priorDrift {
-			return
-		}
+	f := r.ReclaimFailures
+	priorDrift := f != nil && f.ClosedAt.Equal(closed) && f.Count > 0 && f.Fingerprint != ""
+	// Only a replay of an acknowledged claim may inherit a previous drift observation.
+	if reply != nil && r.ReclaimError.Code == "worktree_in_use" && (inspectDrift || !inspected && priorDrift) {
 		fp := r.driftBusyFingerprint(*reply)
 		if !priorDrift || f.Fingerprint != fp {
 			f = &reclaimFailures{ClosedAt: closed, Fingerprint: fp}
@@ -300,17 +299,24 @@ func (r *Record) trackReclaimResultAt(closed, now time.Time, reply *Record, insp
 			return
 		}
 	case "worktree_locked":
-		if r.ReclaimError.Reason != "locked" {
-			return
+		if r.ReclaimError.Reason == "locked" {
+			break // Explicit Git worktree lock, not a transient lock file.
 		}
+		fallthrough
+	case "worktree_in_use", "worktree_terminal_open", "worktree_busy_process", "git_operation_in_progress":
+		if !now.IsZero() {
+			r.ReclaimFailures = &reclaimFailures{
+				ClosedAt: closed, NextAttemptAt: now.UTC().Add(reclaimBusyCooldown),
+				Fingerprint: r.reclaimCooldownFingerprint(),
+			}
+		}
+		return
 	default:
-		if reply != nil && r.ReclaimFailures != nil && r.ReclaimFailures.Fingerprint != "" &&
-			((inspected && !inspectDrift) || r.ReclaimError.Code == "worktree_terminal_open" || r.ReclaimError.Code == "worktree_busy_process") {
+		if reply != nil && inspected && !inspectDrift && f != nil && f.Fingerprint != "" {
 			r.ReclaimFailures = nil
 		}
 		return
 	}
-	f := r.ReclaimFailures
 	if f == nil || !f.ClosedAt.Equal(closed) || f.Fingerprint != "" {
 		f = &reclaimFailures{ClosedAt: closed}
 	}

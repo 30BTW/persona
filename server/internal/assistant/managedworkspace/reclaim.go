@@ -253,15 +253,25 @@ func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate
 	if abort && r.ReclaimClaim == nil {
 		return nil
 	}
-	if r.ReclaimDeferred(closedAt, now) {
-		return nil
-	}
 	source := r.Plan.Source
+	const pendingStart = "task_starting"
+	if r.ReclaimDeferred(closedAt, now) {
+		// A start can finish without releasing a persisted lease.
+		if r.ReclaimError == nil || r.ReclaimError.Code != "worktree_in_use" ||
+			r.ReclaimError.Reason != pendingStart || c.host.TaskStartOnWay(source.TodoID) {
+			return nil
+		}
+	}
 	problem := func(code string) *taskworkspace.Problem {
 		return taskworkspace.Failure(code, taskworkspace.ReclaimMethod, r.OperationID, "", r.Plan.RootPath)
 	}
 	skip := func(p *taskworkspace.Problem) error {
-		return st.SaveWorkspaceReclaim(ctx, candidate, taskworkspace.Record{Error: p})
+		return st.SaveWorkspaceReclaimAt(ctx, candidate, taskworkspace.Record{Error: p}, now, false, false)
+	}
+	skipStart := func() error {
+		p := problem("worktree_in_use")
+		p.Reason = pendingStart
+		return skip(p)
 	}
 	if device, ok := c.host.Device(ctx, source.MachineID); !ok || !device.Reachable {
 		return skip(problem("node_unavailable"))
@@ -275,8 +285,11 @@ func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate
 	}
 	inspected, inspectDrift := false, false
 	if r.ReclaimClaim == nil {
-		if !r.OnlyLaunchUses() || c.host.TaskStartOnWay(source.TodoID) {
+		if !r.OnlyLaunchUses() {
 			return skip(problem("worktree_in_use"))
+		}
+		if c.host.TaskStartOnWay(source.TodoID) {
+			return skipStart()
 		}
 		// Establish that the operation has a physical receipt before fencing
 		// reopening. The actual safety checks happen during the removal RPC.
@@ -309,7 +322,7 @@ func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate
 	var merges []taskworkspace.MergeProof
 	if !abort {
 		if c.host.TaskStartOnWay(source.TodoID) {
-			return skip(problem("worktree_in_use"))
+			return skipStart()
 		}
 		claimed, evidence, err := st.ClaimWorkspaceReclaim(ctx, candidate, window)
 		if err != nil {

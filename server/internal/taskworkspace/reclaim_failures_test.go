@@ -219,29 +219,33 @@ func TestDriftBusyWorktreeInUseCapsBackoffAndRecovers(t *testing.T) {
 		}
 		// Completed non-drift inspect (inspected=true, inspectDrift=false) clears prior drift-busy backoff.
 		apply(4, now.Add(4*time.Hour), &Launch{UseID: "launch_old", SessionID: "sess_2"}, "agent sess_2", true, false)
-		if r.ReclaimFailures != nil || r.ReclaimDeferred(closed, now.Add(4*time.Hour)) {
-			t.Fatalf("fresh non-drift inspect should clear drift backoff: %+v", r.ReclaimFailures)
+		if !r.ReclaimDeferred(closed, now.Add(4*time.Hour)) || r.ReclaimDeferred(closed, now.Add(4*time.Hour+30*time.Minute)) {
+			t.Fatalf("fresh intact inspect should switch to a fixed cooldown: %+v", r.ReclaimFailures)
 		}
-		// Replayed claim on an intact busy workspace (no prior drift) leaves ReclaimFailures nil.
+		// Replaying a pending claim must not promote a fixed cooldown to drift backoff.
 		apply(5, now.Add(5*time.Hour), &Launch{UseID: "launch_old", SessionID: "sess_2"}, "agent sess_2", false, false)
-		if r.ReclaimFailures != nil {
-			t.Fatalf("replayed claim without prior drift must not create drift backoff: %+v", r.ReclaimFailures)
+		if !r.ReclaimDeferred(closed, now.Add(5*time.Hour)) || r.ReclaimDeferred(closed, now.Add(5*time.Hour+30*time.Minute)) {
+			t.Fatalf("unexpected delay on intact replay: %+v", r.ReclaimFailures)
 		}
 	})
 
-	t.Run("legitimate intact worktree_in_use and terminal refusals never defer or pause", func(t *testing.T) {
-		now := closed.Add(time.Minute)
+	t.Run("temporary refusals cool down without consuming retries", func(t *testing.T) {
 		for _, tc := range []struct {
 			name  string
 			code  string
 			drift bool
 		}{
 			{"intact_busy", "worktree_in_use", false},
+			{"terminal_open", "worktree_terminal_open", false},
+			{"busy_process", "worktree_busy_process", false},
+			{"temporary_lock", "worktree_locked", false},
+			{"git_operation", "git_operation_in_progress", false},
 			{"terminal_open_with_drift", "worktree_terminal_open", true},
 			{"busy_process_with_drift", "worktree_busy_process", true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				r := *testWorkspaceRecord("ready", []string{"launch_old"}, nil)
+				now := closed.Add(time.Minute)
 				for i := 1; i <= reclaimFailureLimit+2; i++ {
 					attempt := int64(i)
 					r.State = "cleaning"
@@ -249,12 +253,54 @@ func TestDriftBusyWorktreeInUseCapsBackoffAndRecovers(t *testing.T) {
 					reply := *testWorkspaceRecord("ready", []string{"launch_old"}, &Launch{UseID: "launch_old", SessionID: "sess_1"})
 					reply.ReclaimAttempt = attempt
 					reply.Error = Failure(tc.code, ReclaimMethod, r.OperationID, "", r.Plan.RootPath)
-					r.ApplyReclaimReplyAt(closed, now, reply, true, tc.drift)
-					if r.ReclaimFailures != nil || r.ReclaimPaused(closed) || r.ReclaimDeferred(closed, now) {
-						t.Fatalf("attempt %d: %s unexpectedly deferred/paused: %+v", i, tc.name, r.ReclaimFailures)
+					if tc.code == "worktree_locked" {
+						reply.Error.Reason = "index.lock"
 					}
+					r.ApplyReclaimReplyAt(closed, now, reply, true, tc.drift)
+					f := r.ReclaimFailures
+					if f == nil || f.Count != 0 || f.DeadLetter || f.Fingerprint == "" || r.ReclaimPaused(closed) ||
+						!r.ReclaimDeferred(closed, now.Add(30*time.Minute-time.Nanosecond)) || r.ReclaimDeferred(closed, now.Add(30*time.Minute)) ||
+						r.ReclaimDeferred(closed.Add(time.Second), now) {
+						t.Fatalf("attempt %d: unexpected cooldown: %+v", i, f)
+					}
+					now = now.Add(30 * time.Minute)
 				}
 			})
 		}
 	})
+}
+
+func TestReclaimCooldownTracksObservedState(t *testing.T) {
+	now := time.Now().UTC()
+	r := testWorkspaceRecord("ready", []string{"use_one"}, nil)
+	skip := Record{Error: Failure("worktree_in_use", ReclaimMethod, r.OperationID, "", r.Plan.RootPath)}
+	r.ApplyReclaimReplyAt(now, now, skip, false, false)
+	if !r.ReclaimDeferred(now, now) {
+		t.Fatal("pre-claim refusal did not defer")
+	}
+	for _, change := range []func(*Record){
+		func(r *Record) { r.Plan.Source.MachineID = "other" },
+		func(r *Record) { r.OperationID = "other" },
+		func(r *Record) { r.Plan.RootPath = "other" },
+		func(r *Record) { r.State = "cancelled" },
+		func(r *Record) { r.Uses = nil },
+		func(r *Record) {
+			r.ReclaimError = Failure("worktree_terminal_open", ReclaimMethod, r.OperationID, "", r.Plan.RootPath)
+		},
+		func(r *Record) { r.ReclaimClaim = &ReclaimClaim{Attempt: 1} },
+	} {
+		changed := *r
+		change(&changed)
+		if changed.ReclaimDeferred(now, now) {
+			t.Fatalf("changed state still deferred: %+v", changed)
+		}
+	}
+	locked := Record{Error: Failure("worktree_locked", "inspect", r.OperationID, "", r.Plan.RootPath)}
+	locked.Error.Reason = "locked"
+	for i := 1; i <= reclaimFailureLimit; i++ {
+		r.ApplyReclaimReplyAt(now, now, locked, false, false)
+		if r.ReclaimPaused(now) != (i == reclaimFailureLimit) {
+			t.Fatalf("explicit lock attempt %d: %+v", i, r.ReclaimFailures)
+		}
+	}
 }

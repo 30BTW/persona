@@ -205,7 +205,7 @@ func (d *Store) MutateTaskWorkspace(ctx context.Context, todo, op string, versio
 		case "release":
 			before := len(r.Uses)
 			r.Uses = slices.DeleteFunc(r.Uses, func(id string) bool { return id == use })
-			if len(r.Uses) != before && r.ReclaimError != nil && r.ReclaimError.Code == "worktree_in_use" {
+			if len(r.Uses) != before && r.ReclaimFailures != nil && r.ReclaimFailures.Fingerprint != "" {
 				r.ReclaimFailures = nil
 			}
 		case "check":

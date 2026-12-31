@@ -148,10 +148,10 @@ func TestReclaimDeadLetterStopsAutomaticCandidates(t *testing.T) {
 	}
 }
 
-func TestReleaseClearsWorktreeInUseBackoff(t *testing.T) {
+func closedWorkspaceWithLaunch(t *testing.T, todo, op string) (*Store, taskworkspace.ReclaimWindow) {
+	t.Helper()
 	st := backendDB(t)
 	ctx := t.Context()
-	const todo, op = "backend", "op_drift_busy"
 	backendPlan(t, st, op, nil)
 	r, err := st.BeginTaskWorkspace(ctx, todo, op, "assistant")
 	requireWorkspaceOK(t, err)
@@ -173,6 +173,55 @@ func TestReleaseClearsWorktreeInUseBackoff(t *testing.T) {
 	window := taskworkspace.ReclaimWindow{Setting: taskworkspace.RetentionSetting{Since: now.Add(-time.Hour)}, Cutoff: now}
 	requireWorkspaceOK(t, st.PutSetting(ctx, taskworkspace.RetentionSettingKey, window.Setting))
 
+	return st, window
+}
+
+func TestReclaimCooldownReleaseAndSelection(t *testing.T) {
+	for _, code := range []string{"worktree_in_use", "worktree_busy_process", "worktree_terminal_open"} {
+		t.Run(code, func(t *testing.T) {
+			ctx := t.Context()
+			const todo, op = "backend", "op_busy"
+			st, window := closedWorkspaceWithLaunch(t, todo, op)
+			at := window.Cutoff.Add(time.Minute)
+			claimed, _, err := st.ClaimWorkspaceReclaim(ctx, singleReclaimCandidate(t, st, window), window)
+			requireWorkspaceOK(t, err)
+			reply := *claimed
+			reply.NodeOperationID, reply.ReclaimAttempt = op, claimed.ReclaimClaim.Attempt
+			reply.Error = taskworkspace.Failure(code, taskworkspace.ReclaimMethod, op, "", claimed.Plan.RootPath)
+			requireWorkspaceOK(t, st.SaveWorkspaceReclaimAt(ctx, singleReclaimCandidate(t, st, window), reply, at, true, false))
+
+			cur, err := st.MutateTaskWorkspace(ctx, todo, op, 0, "release", "launch_other")
+			requireWorkspaceOK(t, err)
+			if !cur.ReclaimDeferred(window.Cutoff, at) || cur.ReclaimPaused(window.Cutoff) {
+				t.Fatalf("no-op release changed cooldown: %+v", cur)
+			}
+			task, err := st.WorkspaceStorageTask(ctx, todo, op)
+			requireWorkspaceOK(t, err)
+			_, _, closed, epoch, _ := task.Snapshot()
+			selected := []repositorywire.StorageTarget{{Kind: repositorywire.StorageManagedWorktree, RepoID: "web"}}
+			manual, _, err := st.ClaimSelectedWorkspaceReclaim(ctx, singleReclaimCandidate(t, st, window), window, selected, epoch, at)
+			requireWorkspaceOK(t, err)
+			if manual.ReclaimClaim == nil || manual.ReclaimClaim.Attempt >= 0 || manual.ReclaimDeferred(closed, at) {
+				t.Fatalf("cooldown blocked explicit selection: %+v", manual)
+			}
+			reply.ReclaimAttempt = taskworkspace.ClaimAttempt(*manual)
+			requireWorkspaceOK(t, st.SaveWorkspaceReclaim(ctx, singleReclaimCandidate(t, st, window), reply))
+			cur, err = st.MutateTaskWorkspace(ctx, todo, op, 0, "release", "launch_old")
+			requireWorkspaceOK(t, err)
+			if cur.ReclaimFailures != nil || cur.ReclaimDeferred(closed, at) || len(cur.Uses) != 0 {
+				t.Fatalf("release did not clear cooldown: %+v", cur)
+			}
+			_, _, err = st.ClaimWorkspaceReclaim(ctx, singleReclaimCandidate(t, st, window), window)
+			requireWorkspaceOK(t, err)
+		})
+	}
+}
+
+func TestReleaseClearsWorktreeInUseBackoff(t *testing.T) {
+	ctx := t.Context()
+	const todo, op = "backend", "op_drift_busy"
+	st, window := closedWorkspaceWithLaunch(t, todo, op)
+	now := window.Cutoff
 	at := now.Add(time.Minute)
 	for i := 0; i < 9; i++ {
 		claimed, _, err := st.ClaimWorkspaceReclaim(ctx, singleReclaimCandidate(t, st, window), window)
