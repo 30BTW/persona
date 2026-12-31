@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -143,10 +144,10 @@ func TestWorkDirSettingEnvPrecedenceAndReadOnly(t *testing.T) {
 	if st.Effective != envDir || st.Pending != "" || st.Source != proto.WorkDirSourceEnvironment || st.ErrorCode != "" {
 		t.Fatalf("env precedence state = %+v, want effective=%q source=environment", st, envDir)
 	}
-	if _, err := wr.SetWorkDir(home, state, settingDir, nil); workDirCode(err) != proto.WorkDirErrEnvOverride {
+	if _, err := wr.SetWorkDir(home, state, settingDir, nil); workDirCode(err) != string(proto.WorkDirErrEnvOverride) {
 		t.Fatalf("SetWorkDir under env override: err=%v code=%q, want %q", err, workDirCode(err), proto.WorkDirErrEnvOverride)
 	}
-	if _, err := wr.SetWorkDir(home, state, "", nil); workDirCode(err) != proto.WorkDirErrEnvOverride {
+	if _, err := wr.SetWorkDir(home, state, "", nil); workDirCode(err) != string(proto.WorkDirErrEnvOverride) {
 		t.Fatalf("reset under env override: err=%v code=%q, want %q", err, workDirCode(err), proto.WorkDirErrEnvOverride)
 	}
 }
@@ -191,7 +192,7 @@ func TestWorkDirSettingValidationErrors(t *testing.T) {
 		name string
 		path string
 		off  func(string) error
-		want string
+		want proto.WorkDirErrorCode
 	}{
 		{"whitespace", "   ", nil, proto.WorkDirErrInvalidPath},
 		{"relative", "relative/work", nil, proto.WorkDirErrInvalidPath},
@@ -210,24 +211,24 @@ func TestWorkDirSettingValidationErrors(t *testing.T) {
 				name string
 				path string
 				off  func(string) error
-				want string
+				want proto.WorkDirErrorCode
 			}{"windows 8.3 short name", `D:\PROGRA~1\persona`, nil, proto.WorkDirErrInvalidPath},
 			struct {
 				name string
 				path string
 				off  func(string) error
-				want string
+				want proto.WorkDirErrorCode
 			}{"windows ads", `D:\work\stream:hidden`, nil, proto.WorkDirErrInvalidPath},
 			struct {
 				name string
 				path string
 				off  func(string) error
-				want string
+				want proto.WorkDirErrorCode
 			}{"windows reserved device", `D:\CON`, nil, proto.WorkDirErrInvalidPath},
 		)
 	}
 	for _, tc := range cases {
-		if _, err := wr.SetWorkDir(home, state, tc.path, tc.off); workDirCode(err) != tc.want {
+		if _, err := wr.SetWorkDir(home, state, tc.path, tc.off); workDirCode(err) != string(tc.want) {
 			t.Errorf("%s (%q): got code=%q (err=%v), want %q", tc.name, tc.path, workDirCode(err), err, tc.want)
 		}
 	}
@@ -248,37 +249,119 @@ func TestWorkDirSettingValidationErrors(t *testing.T) {
 			t.Fatalf("mklink /J failed: %v: %s", err, out)
 		}
 		t.Cleanup(func() { _ = os.Remove(junc) })
-		if _, err := wr.SetWorkDir(home, state, junc, nil); workDirCode(err) != proto.WorkDirErrInvalidPath {
+		if _, err := wr.SetWorkDir(home, state, junc, nil); workDirCode(err) != string(proto.WorkDirErrInvalidPath) {
 			t.Errorf("junction target code = %q, want %q", workDirCode(err), proto.WorkDirErrInvalidPath)
 		}
 	} else {
 		link := filepath.Join(base, "link-target")
 		if err := os.Symlink(realTarget, link); err == nil {
-			if _, err := wr.SetWorkDir(home, state, link, nil); workDirCode(err) != proto.WorkDirErrInvalidPath {
+			if _, err := wr.SetWorkDir(home, state, link, nil); workDirCode(err) != string(proto.WorkDirErrInvalidPath) {
 				t.Errorf("symlink target code = %q, want %q", workDirCode(err), proto.WorkDirErrInvalidPath)
 			}
 		}
 	}
 }
 
-func TestWorkDirSettingCorruptConfigFailsClosed(t *testing.T) {
+func TestWorkDirSettingCorruptAndInvalidStartupDegradesRecoverably(t *testing.T) {
 	unsetWorkDirEnv(t)
-	home := realTempDir(t)
-	state := filepath.Join(home, ".persona")
-	if err := os.MkdirAll(state, 0o700); err != nil {
+	base := realTempDir(t)
+	missing := filepath.Join(base, "missing-dir")
+	unmarked := filepath.Join(base, "unmarked-empty")
+	if err := os.MkdirAll(unmarked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, identity.WorkDirSettingFile), []byte("{corrupt"), 0o600); err != nil {
+	missingJSON, _ := json.Marshal(workDirSettingPayload{Path: missing})
+	unmarkedJSON, _ := json.Marshal(workDirSettingPayload{Path: unmarked})
+	goodDir := filepath.Join(base, "good-dir")
+	if err := os.MkdirAll(goodDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	goodJSON, _ := json.Marshal(workDirSettingPayload{Path: goodDir})
 
-	var wr WorkRoots
-	if dir, err := wr.Dir(home, state); err == nil || dir != "" {
-		t.Fatalf("corrupt work-dir.json must fail closed: got (%q, %v)", dir, err)
+	cases := []struct {
+		name     string
+		content  []byte
+		mode     os.FileMode
+		wantCode proto.WorkDirErrorCode
+		unixOnly bool
+	}{
+		{"corrupt json", []byte("{corrupt"), 0o600, proto.WorkDirErrInvalidConfig, false},
+		{"unknown field", []byte(`{"path":"` + filepath.ToSlash(goodDir) + `","extra":1}`), 0o600, proto.WorkDirErrInvalidConfig, false},
+		{"trailing json", append(append([]byte{}, goodJSON...), []byte(`{"extra":1}`)...), 0o600, proto.WorkDirErrInvalidConfig, false},
+		{"group writable", goodJSON, 0o660, proto.WorkDirErrInvalidConfig, true},
+		{"missing target", missingJSON, 0o600, proto.WorkDirErrNotFound, false},
+		{"unmarked target", unmarkedJSON, 0o600, proto.WorkDirErrNotEmpty, false},
 	}
-	st := wr.GetWorkDir(home, state)
-	if st.ErrorCode != proto.WorkDirErrInvalidConfig {
-		t.Fatalf("ErrorCode = %q, want %q", st.ErrorCode, proto.WorkDirErrInvalidConfig)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("POSIX mode bits do not apply on Windows")
+			}
+			home := realTempDir(t)
+			state := filepath.Join(home, ".persona")
+			if err := os.MkdirAll(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cfgPath := filepath.Join(state, identity.WorkDirSettingFile)
+			if err := os.WriteFile(cfgPath, tc.content, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if tc.unixOnly {
+				if err := os.Chmod(cfgPath, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var wr WorkRoots
+			// Setting failures must NOT block node startup (degraded mode).
+			if dir, err := wr.DirForStartup(home, state); err != nil || dir != "" {
+				t.Fatalf("DirForStartup = (%q, %v), want (\"\", nil)", dir, err)
+			}
+			// Dir() itself still fails closed so workspace creation is refused.
+			if dir, err := wr.Dir(home, state); err == nil || dir != "" {
+				t.Fatalf("Dir = (%q, %v), want (\"\", non-nil err)", dir, err)
+			}
+			st := wr.GetWorkDir(home, state)
+			if st.Source != proto.WorkDirSourceSetting || st.Effective != "" || st.Pending != "" || st.ErrorCode != tc.wantCode {
+				t.Fatalf("GetWorkDir = %+v, want source=setting effective=\"\" pending=\"\" error_code=%q", st, tc.wantCode)
+			}
+			// Reset stays available in degraded mode and recovers on next restart.
+			stReset, err := wr.SetWorkDir(home, state, "", nil)
+			if err != nil {
+				t.Fatalf("SetWorkDir(\"\") in degraded mode failed: %v", err)
+			}
+			if stReset.Pending != state {
+				t.Fatalf("after reset pending = %q, want %q", stReset.Pending, state)
+			}
+			var restarted WorkRoots
+			stAfter := restarted.GetWorkDir(home, state)
+			if stAfter.Source != proto.WorkDirSourceDefault || stAfter.Effective != state || stAfter.ErrorCode != "" {
+				t.Fatalf("after restart = %+v, want default effective=%q", stAfter, state)
+			}
+		})
+	}
+}
+
+func TestValidateWorkDirJunctionHomeAliasRejectedOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("NTFS junction test is Windows-only")
+	}
+	base := realTempDir(t)
+	realHome := filepath.Join(base, "real-home")
+	if err := os.MkdirAll(filepath.Join(realHome, ".persona"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	juncHome := filepath.Join(base, "junc-home")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", juncHome, realHome).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J failed: %v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = os.Remove(juncHome) })
+	juncState := filepath.Join(juncHome, ".persona")
+	// Passing the physical path of the junctioned home or a dir under its junctioned .persona must fail.
+	for _, alias := range []string{realHome, filepath.Join(realHome, ".persona"), filepath.Join(realHome, ".persona", "work")} {
+		if _, err := identity.ValidateWorkDirPathWithResolver(alias, juncHome, juncState, localpath.EvalExistingPrefix); !errors.Is(err, identity.ErrWorkDirInvalid) {
+			t.Errorf("junction home alias %q was accepted: err=%v", alias, err)
+		}
 	}
 }
 

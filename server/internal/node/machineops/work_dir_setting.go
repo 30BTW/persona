@@ -1,9 +1,11 @@
 package machineops
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,7 +28,7 @@ func workDirSettingPath(effState string) string {
 	return filepath.Join(effState, identity.WorkDirSettingFile)
 }
 
-func readWorkDirSettingFile(effState string) (path string, exists bool, errCode string, err error) {
+func readWorkDirSettingFile(effState string) (path string, exists bool, errCode proto.WorkDirErrorCode, err error) {
 	cfgPath := workDirSettingPath(effState)
 	st, err := os.Lstat(cfgPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -38,6 +40,9 @@ func readWorkDirSettingFile(effState string) (path string, exists bool, errCode 
 	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s must be a regular file", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
 	}
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o022 != 0 {
+		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s must not be group- or world-writable", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
+	}
 	if st.Size() > workDirSettingMaxBytes {
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s exceeds %d bytes", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, workDirSettingMaxBytes)
 	}
@@ -46,17 +51,22 @@ func readWorkDirSettingFile(effState string) (path string, exists bool, errCode 
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: cannot read %s: %v", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, err)
 	}
 	var payload workDirSettingPayload
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: invalid %s JSON: %v", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: trailing data in %s", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
 	}
 	return payload.Path, true, "", nil
 }
 
-func validateSettingWorkDir(raw, home, effState string, requireEmptyOrMarked bool, offLimits func(string) error) (string, string, error) {
+func validateSettingWorkDir(raw, home, effState string, requireEmptyOrMarked, requireMarker bool, offLimits func(string) error) (string, proto.WorkDirErrorCode, error) {
 	if identity.IsUNCWorkDirPath(raw) {
 		return "", proto.WorkDirErrUNCNotAllowed, fmt.Errorf("%w: UNC paths are not allowed for the work directory setting", identity.ErrWorkDirInvalid)
 	}
-	clean, err := identity.ValidateWorkDirPath(raw, home, effState)
+	clean, err := identity.ValidateWorkDirPathWithResolver(raw, home, effState, localpath.EvalExistingPrefix)
 	if err != nil {
 		return "", proto.WorkDirErrInvalidPath, err
 	}
@@ -90,7 +100,11 @@ func validateSettingWorkDir(raw, home, effState string, requireEmptyOrMarked boo
 	if !st.IsDir() {
 		return "", proto.WorkDirErrNotDirectory, fmt.Errorf("%w: path is not a directory", identity.ErrWorkDirInvalid)
 	}
-	if requireEmptyOrMarked {
+	if requireMarker {
+		if code, err := checkMarkerPresent(clean); err != nil {
+			return "", code, err
+		}
+	} else if requireEmptyOrMarked {
 		if code, err := checkTargetEmptyOrMarked(clean); err != nil {
 			return "", code, err
 		}
@@ -98,7 +112,19 @@ func validateSettingWorkDir(raw, home, effState string, requireEmptyOrMarked boo
 	return clean, "", nil
 }
 
-func checkTargetEmptyOrMarked(dir string) (string, error) {
+func checkMarkerPresent(dir string) (proto.WorkDirErrorCode, error) {
+	markerPath := filepath.Join(dir, identity.WorkDirMarkerFile)
+	mst, err := os.Lstat(markerPath)
+	if err != nil {
+		return proto.WorkDirErrNotEmpty, fmt.Errorf("%w: missing %s marker", identity.ErrWorkDirInvalid, identity.WorkDirMarkerFile)
+	}
+	if mst.Mode()&os.ModeSymlink != 0 || !mst.Mode().IsRegular() {
+		return proto.WorkDirErrNotEmpty, fmt.Errorf("%w: %s is not a regular file", identity.ErrWorkDirInvalid, identity.WorkDirMarkerFile)
+	}
+	return "", nil
+}
+
+func checkTargetEmptyOrMarked(dir string) (proto.WorkDirErrorCode, error) {
 	markerPath := filepath.Join(dir, identity.WorkDirMarkerFile)
 	markerValid := false
 	if mst, err := os.Lstat(markerPath); err == nil {
@@ -154,12 +180,12 @@ func writeAtomicFile0600(dst string, data []byte) error {
 	return nil
 }
 
-func workDirRPCErr(code string, err error) error {
+func workDirRPCErr(code proto.WorkDirErrorCode, err error) error {
 	msg := ""
 	if err != nil {
 		msg = err.Error()
 	}
-	return &rpc.Error{Code: code, Message: msg}
+	return &rpc.Error{Code: string(code), Message: msg}
 }
 
 // GetWorkDir returns this node's effective work root, any pending value saved in
@@ -175,7 +201,9 @@ func (r *WorkRoots) GetWorkDir(home, stateDir string) proto.MachineWorkDirState 
 func (r *WorkRoots) getWorkDirLocked(home, stateDir string) proto.MachineWorkDirState {
 	effState := effectiveStateDir(stateDir, identity.DataDir(home))
 	effective := effState
-	if r.dir != "" {
+	if r.source == proto.WorkDirSourceSetting && r.err != nil {
+		effective = ""
+	} else if r.dir != "" {
 		effective = r.dir
 	}
 	st := proto.MachineWorkDirState{
@@ -191,20 +219,29 @@ func (r *WorkRoots) getWorkDirLocked(home, stateDir string) proto.MachineWorkDir
 		st.ErrorCode = errCode
 		return st
 	}
-	desired := effState
-	if exists && saved != "" {
-		clean := filepath.Clean(saved)
-		if strings.TrimSpace(saved) != saved || identity.IsUNCWorkDirPath(saved) {
-			st.ErrorCode = proto.WorkDirErrInvalidConfig
-			return st
+	if !exists || saved == "" {
+		if r.err != nil || foldPath(effState) != foldPath(effective) {
+			st.Pending = effState
 		}
-		desired = clean
+		return st
 	}
-	if foldPath(desired) != foldPath(effective) {
-		st.Pending = desired
+	if strings.TrimSpace(saved) != saved || identity.IsUNCWorkDirPath(saved) {
+		st.ErrorCode = proto.WorkDirErrInvalidConfig
+		return st
 	}
-	if errCode == "" && r.errCode != "" && !exists {
-		st.ErrorCode = r.errCode
+	clean := filepath.Clean(saved)
+	if r.err != nil && r.raw != "" && foldPath(clean) == foldPath(r.raw) {
+		return st
+	}
+	validated, vCode, verr := validateSettingWorkDir(saved, home, effState, false, true, nil)
+	if verr != nil {
+		if st.ErrorCode == "" {
+			st.ErrorCode = vCode
+		}
+		return st
+	}
+	if r.err != nil || foldPath(validated) != foldPath(effective) {
+		st.Pending = validated
 	}
 	return st
 }
@@ -229,7 +266,7 @@ func (r *WorkRoots) SetWorkDir(home, stateDir, rawPath string, offLimits func(st
 		}
 		return r.getWorkDirLocked(home, stateDir), nil
 	}
-	clean, errCode, err := validateSettingWorkDir(rawPath, home, effState, true, offLimits)
+	clean, errCode, err := validateSettingWorkDir(rawPath, home, effState, true, false, offLimits)
 	if err != nil {
 		return proto.MachineWorkDirState{}, workDirRPCErr(errCode, err)
 	}

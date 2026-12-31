@@ -860,16 +860,22 @@ lightweight state stay under `~/.persona/` (or `PERSONA_HOME`).
   `0600` (`{"path":"<absolute path>"}`). Sending `{"path":""}` resets to the default by removing
   `work-dir.json`. Changes never switch live; they take effect on the next node restart, and `pending` reports
   the saved path whenever it differs from the running process's `effective` path. The manager relays requests
-  without storing the setting. A missing `work-dir.json` uses the default; a corrupt, symlinked, or invalid file
-  records `error_code` and fails closed at startup.
+  without storing the setting. A missing `work-dir.json` uses the default. An invalid `PERSONA_WORK_DIR`
+  environment variable hard-fails node startup, whereas a corrupt, symlinked, group/world-writable (on POSIX),
+  missing-target, unmarked, or otherwise invalid `work-dir.json` starts the node degraded: it refuses to create
+  new managed work directories (`scratch/`, `task-workspaces/`, `repos/`) instead of falling back to the state
+  root, reports `effective: ""`, `pending: ""`, and `error_code`, and keeps `machine.work_dir.get` / `.set`
+  online so the setting can be reset or replaced remotely and recovered on the next restart.
 - **Validation (fail-closed):** Only a real absolute path is accepted (no empty or whitespace-only values,
   relative paths, `..` traversal, extended/device prefixes, filesystem/drive/share roots, home directory itself,
   OS system directories, or symlinks / Windows NTFS directory junctions anywhere along the path). Values equal to,
   inside, or enclosing the Persona state directory (`~/.persona`, legacy state dir, or `PERSONA_HOME`)—including
-  symlinked state/home prefixes and macOS case-insensitive aliases—as well as off-limits secret locations, are
-  rejected. The `<state>/work-dir.json` setting additionally rejects UNC paths (`unc_not_allowed`), requires the
-  target directory to already exist (`not_found` / `not_directory`), and requires it to be empty or already contain
-  the regular marker file `.persona-work-root` (mode `0600`, written when accepted; otherwise `not_empty`).
+  symlinked/junctioned state/home prefixes and macOS case-insensitive aliases—as well as off-limits secret
+  locations, are rejected. The `<state>/work-dir.json` setting additionally rejects UNC paths
+  (`unc_not_allowed`), unknown or trailing JSON fields and group/world-writable file modes (`invalid_config`),
+  requires the target directory to already exist (`not_found` / `not_directory`), requires it to be empty or
+  already contain the regular marker file `.persona-work-root` when saving (mode `0600`, written when accepted;
+  otherwise `not_empty`), and requires `.persona-work-root` to be present on startup.
 - **Security guards:** `task-workspaces/` and `repos/` under the configured work root remain off-limits to remote
   file reads (`pathguard`), and storage usage counts the active work root as a Persona directory. Phone write
   guards allow uploads inside `<work-root>/scratch/` while keeping the work root itself, `task-workspaces/`,

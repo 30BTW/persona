@@ -50,6 +50,7 @@ func (d *Devices) putMachineWorkDir(w http.ResponseWriter, r *http.Request, m *M
 		Path *string `json:"path"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, workDirBodyLimit))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || in.Path == nil {
 		writeErrCode(w, http.StatusBadRequest, codeBadRequest, i18n.Err("devices-api.work_dir_bad_request"))
 		return
@@ -82,23 +83,23 @@ func (d *Devices) writeWorkDirErr(w http.ResponseWriter, m *Machine, op string, 
 	case apierr.NodeCode(err) == "timeout":
 		writeErrCode(w, http.StatusGatewayTimeout, devicewire.CodeDeadline, i18n.Err("devices-api.work_dir_deadline", i18n.Args{"name": m.name()}))
 	case coded != nil:
-		switch coded.Code {
+		switch proto.WorkDirErrorCode(coded.Code) {
 		case proto.WorkDirErrEnvOverride:
-			writeErrCode(w, http.StatusConflict, proto.WorkDirErrEnvOverride, i18n.Err("devices-api.work_dir_env_override"))
+			writeErrCode(w, http.StatusConflict, string(proto.WorkDirErrEnvOverride), i18n.Err("devices-api.work_dir_env_override"))
 		case proto.WorkDirErrUNCNotAllowed:
-			writeErrCode(w, http.StatusBadRequest, proto.WorkDirErrUNCNotAllowed, i18n.Err("devices-api.work_dir_unc_not_allowed"))
+			writeErrCode(w, http.StatusBadRequest, string(proto.WorkDirErrUNCNotAllowed), i18n.Err("devices-api.work_dir_unc_not_allowed"))
 		case proto.WorkDirErrInvalidPath:
-			writeErrCode(w, http.StatusBadRequest, proto.WorkDirErrInvalidPath, i18n.Err("devices-api.work_dir_invalid_path"))
+			writeErrCode(w, http.StatusBadRequest, string(proto.WorkDirErrInvalidPath), i18n.Err("devices-api.work_dir_invalid_path"))
 		case proto.WorkDirErrNotFound:
-			writeErrCode(w, http.StatusBadRequest, proto.WorkDirErrNotFound, i18n.Err("devices-api.work_dir_not_found"))
+			writeErrCode(w, http.StatusBadRequest, string(proto.WorkDirErrNotFound), i18n.Err("devices-api.work_dir_not_found"))
 		case proto.WorkDirErrNotDirectory:
-			writeErrCode(w, http.StatusBadRequest, proto.WorkDirErrNotDirectory, i18n.Err("devices-api.work_dir_not_directory"))
+			writeErrCode(w, http.StatusBadRequest, string(proto.WorkDirErrNotDirectory), i18n.Err("devices-api.work_dir_not_directory"))
 		case proto.WorkDirErrNotEmpty:
-			writeErrCode(w, http.StatusConflict, proto.WorkDirErrNotEmpty, i18n.Err("devices-api.work_dir_not_empty"))
+			writeErrCode(w, http.StatusConflict, string(proto.WorkDirErrNotEmpty), i18n.Err("devices-api.work_dir_not_empty"))
 		case proto.WorkDirErrInvalidConfig:
-			writeErrCode(w, http.StatusInternalServerError, proto.WorkDirErrInvalidConfig, i18n.Err("devices-api.work_dir_invalid_config"))
+			writeErrCode(w, http.StatusInternalServerError, string(proto.WorkDirErrInvalidConfig), i18n.Err("devices-api.work_dir_invalid_config"))
 		case proto.WorkDirErrWriteFailed:
-			writeErrCode(w, http.StatusInternalServerError, proto.WorkDirErrWriteFailed, i18n.Err("devices-api.work_dir_write_failed"))
+			writeErrCode(w, http.StatusInternalServerError, string(proto.WorkDirErrWriteFailed), i18n.Err("devices-api.work_dir_write_failed"))
 		default:
 			d.logf("[%s] work-dir %s failed (%s)", m.cfg.ID, op, coded.Code)
 			writeErrCode(w, http.StatusBadGateway, "work_dir_failed", i18n.Err("devices-api.work_dir_failed", i18n.Args{"name": m.name()}))

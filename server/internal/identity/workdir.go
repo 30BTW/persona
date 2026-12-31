@@ -54,7 +54,18 @@ func WorkDirForState(home, stateDir string) (dir string, configured bool, err er
 // ValidateWorkDirPath checks that raw is a safe, absolute, non-linked directory
 // path distinct from home, stateDir, ~/.persona, ~/.jarvis, and OS system roots.
 func ValidateWorkDirPath(raw, home, stateDir string) (string, error) {
-	clean, err := validateWorkDirPathForOS(runtime.GOOS, raw, home, stateDir, os.Getenv, evalExistingPrefix)
+	return ValidateWorkDirPathWithResolver(raw, home, stateDir, evalExistingPrefix)
+}
+
+// ValidateWorkDirPathWithResolver behaves like ValidateWorkDirPath, using resolve
+// (when non-nil) to expand existing symlink or junction prefixes before overlap
+// checks. Callers that can import internal/localpath pass localpath.EvalExistingPrefix
+// so Windows NTFS directory junctions are also resolved on Go 1.23+.
+func ValidateWorkDirPathWithResolver(raw, home, stateDir string, resolve func(string) string) (string, error) {
+	if resolve == nil {
+		resolve = evalExistingPrefix
+	}
+	clean, err := validateWorkDirPathForOS(runtime.GOOS, raw, home, stateDir, os.Getenv, resolve)
 	if err != nil {
 		return "", err
 	}
@@ -322,9 +333,11 @@ func pathWithin(target, root string, win, foldCase bool) bool {
 	return t == r || strings.HasPrefix(t, r+"/")
 }
 
-// evalExistingPrefix resolves symlinks (and junctions on Go 1.23+) on the
-// longest existing prefix of path and rejoins any non-existent tail.
-// Local copy avoids an import cycle with internal/localpath.
+// evalExistingPrefix resolves symlinks on the longest existing prefix of path
+// and rejoins any non-existent tail. Local copy avoids an import cycle with
+// internal/localpath; note that filepath.EvalSymlinks does not follow Windows
+// NTFS directory junctions on Go 1.23+, so callers with access to localpath
+// should pass localpath.EvalExistingPrefix via ValidateWorkDirPathWithResolver.
 func evalExistingPrefix(path string) string {
 	path = filepath.Clean(path)
 	if !filepath.IsAbs(path) {

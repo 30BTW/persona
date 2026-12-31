@@ -95,6 +95,7 @@ func TestWorkDirRoutesAuthValidationAndErrorMapping(t *testing.T) {
 		{"PUT", "/api/v1/machines/box/work-dir", `{"path":"/mnt/work"}`, "answer", http.StatusForbidden, proto.CodeReadOnly},
 		{"PUT", "/api/v1/machines/box/work-dir", `{"path":"/mnt/work"}`, "extension", http.StatusForbidden, proto.CodeReadOnly},
 		{"PUT", "/api/v1/machines/box/work-dir", `{}`, "full", http.StatusBadRequest, "bad_request"},
+		{"PUT", "/api/v1/machines/box/work-dir", `{"path":"/mnt/work","x":1}`, "full", http.StatusBadRequest, "bad_request"},
 		{"PUT", "/api/v1/machines/box/work-dir", `not-json`, "full", http.StatusBadRequest, "bad_request"},
 		{"PUT", "/api/v1/machines/box/work-dir", `{"path":"/mnt/work"}{"extra":1}`, "full", http.StatusBadRequest, "bad_request"},
 		{"PUT", "/api/v1/machines/box/work-dir", huge, "full", http.StatusBadRequest, "bad_request"},
@@ -114,7 +115,7 @@ func TestWorkDirRoutesAuthValidationAndErrorMapping(t *testing.T) {
 	}
 
 	for _, ec := range []struct {
-		rpcCode string
+		rpcCode proto.WorkDirErrorCode
 		status  int
 	}{
 		{proto.WorkDirErrEnvOverride, http.StatusConflict},
@@ -127,10 +128,10 @@ func TestWorkDirRoutesAuthValidationAndErrorMapping(t *testing.T) {
 		{proto.WorkDirErrWriteFailed, http.StatusInternalServerError},
 	} {
 		n.mu.Lock()
-		n.fail = &rpc.Error{Code: ec.rpcCode, Message: "detail"}
+		n.fail = &rpc.Error{Code: string(ec.rpcCode), Message: "detail"}
 		n.mu.Unlock()
 		code, out := clipCall(t, mux, "PUT", "/api/v1/machines/box/work-dir", `{"path":"/mnt/work"}`, "full")
-		if code != ec.status || out["code"] != ec.rpcCode {
+		if code != ec.status || out["code"] != string(ec.rpcCode) {
 			t.Errorf("rpc code %q: got %d %v, want %d %q", ec.rpcCode, code, out, ec.status, ec.rpcCode)
 		}
 	}

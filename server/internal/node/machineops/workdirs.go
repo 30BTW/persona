@@ -23,8 +23,8 @@ type WorkRoots struct {
 	mu           sync.Mutex
 	raw          string
 	rawSet       bool
-	source       string
-	errCode      string
+	source       proto.WorkDirSource
+	errCode      proto.WorkDirErrorCode
 	dir          string
 	dirs         []string
 	stateAndWork []string
@@ -42,7 +42,7 @@ func (r *WorkRoots) init(home, stateDir string) {
 			r.rawSet = true
 			r.raw = raw
 			r.source = proto.WorkDirSourceEnvironment
-			clean, err := identity.ValidateWorkDirPath(raw, home, effState)
+			clean, err := identity.ValidateWorkDirPathWithResolver(raw, home, effState, localpath.EvalExistingPrefix)
 			if err != nil {
 				r.setFailed(base, raw, proto.WorkDirErrInvalidPath, err)
 				return
@@ -63,7 +63,7 @@ func (r *WorkRoots) init(home, stateDir string) {
 		}
 		r.raw = saved
 		r.source = proto.WorkDirSourceSetting
-		clean, errCode, err := validateSettingWorkDir(saved, home, effState, false, nil)
+		clean, errCode, err := validateSettingWorkDir(saved, home, effState, false, true, nil)
 		if err != nil {
 			r.setFailed(base, saved, errCode, err)
 			return
@@ -86,7 +86,7 @@ func (r *WorkRoots) setValid(base []string, effState, clean string) {
 	r.legacyRepos = DirNonEmpty(filepath.Join(effState, "repos"))
 }
 
-func (r *WorkRoots) setFailed(base []string, raw, errCode string, err error) {
+func (r *WorkRoots) setFailed(base []string, raw string, errCode proto.WorkDirErrorCode, err error) {
 	r.errCode = errCode
 	r.err = err
 	// Fail closed: keep any usable raw absolute spelling in r.dirs so
@@ -115,6 +115,18 @@ func DirNonEmpty(path string) bool {
 func (r *WorkRoots) Dir(home, stateDir string) (string, error) {
 	r.init(home, stateDir)
 	return r.dir, r.err
+}
+
+// DirForStartup returns the validated work root for node.New. Invalid
+// PERSONA_WORK_DIR env values hard-fail startup; invalid <state>/work-dir.json
+// values return nil error so the node starts degraded, blocks new managed work
+// directories via Dir/Err, reports error_code, and stays remotely recoverable.
+func (r *WorkRoots) DirForStartup(home, stateDir string) (string, error) {
+	r.init(home, stateDir)
+	if r.source == proto.WorkDirSourceEnvironment {
+		return r.dir, r.err
+	}
+	return r.dir, nil
 }
 
 // Err returns the cached validation error, if any.
