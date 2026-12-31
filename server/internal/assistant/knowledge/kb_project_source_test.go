@@ -282,7 +282,8 @@ func TestKBProjectSummaryPolicyOffCompactAndAllKBGet(t *testing.T) {
 		t.Fatalf("HTTP list/detail freshness under summary_policy=off: %+v / %+v", listRes.Items, detailRes.Detail)
 	}
 
-	// Both section="compact" and section="all" stay compact, drop the banner and evidence dump, and keep content intact.
+	// section="all" drops the banner and evidence dump but keeps the freshness JSON; section="compact" replaces the
+	// whole non-actionable provenance block with a meta pointer while keeping the summary and log (no workspace prefix).
 	for _, section := range []string{"compact", "all"} {
 		for _, lang := range []i18n.Lang{i18n.ZhHans, i18n.En} {
 			out := renderGet(section, lang)
@@ -291,7 +292,24 @@ func TestKBProjectSummaryPolicyOffCompactAndAllKBGet(t *testing.T) {
 					t.Errorf("section=%s lang=%s unexpectedly contains %q:\n%s", section, lang, forbidden, out)
 				}
 			}
-			for _, want := range []string{`"needs_review":false`, `"review_reason":"summary_off"`, "Curated owner summary body", "Final evidence line"} {
+			if section == "compact" {
+				for _, forbidden := range []string{`"needs_review":false`, `"review_reason":"summary_off"`} {
+					if strings.Contains(out, forbidden) {
+						t.Errorf("section=%s lang=%s unexpectedly contains %q:\n%s", section, lang, forbidden, out)
+					}
+				}
+				if !strings.Contains(out, "provenance omitted in compact view") ||
+					!strings.Contains(out, `pass section="meta" for full provenance`) {
+					t.Errorf("section=compact lang=%s missing provenance pointer:\n%s", lang, out)
+				}
+			} else {
+				for _, want := range []string{`"needs_review":false`, `"review_reason":"summary_off"`} {
+					if !strings.Contains(out, want) {
+						t.Errorf("section=%s lang=%s missing %q:\n%s", section, lang, want, out)
+					}
+				}
+			}
+			for _, want := range []string{"Curated owner summary body", "Final evidence line"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("section=%s lang=%s missing %q:\n%s", section, lang, want, out)
 				}

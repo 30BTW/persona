@@ -365,24 +365,26 @@ func TestKBGetCompactFoldsSourcesAndAliases(t *testing.T) {
 			EnvironmentVerification: "verified",
 		}
 	}
+	var cleanReview strings.Builder
+	WriteProjectReview(&cleanReview, i18n.En, "", nil, sources)
 	var review strings.Builder
-	WriteProjectReview(&review, i18n.En, "", nil, sources)
+	WriteProjectReview(&review, i18n.En, "", &kbwire.ProjectFreshness{NeedsReview: true}, sources)
 
 	d, err := e.Get(kb.KindProject, "omega", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	t.Run("compact folds aliases and sources within budget and keeps tree and log tail", func(t *testing.T) {
-		out := RenderKBGet(e, kb.KindProject, d, "compact", 0, 0, time.UTC, i18n.En, review.String(), nil, nil, nil)
+	t.Run("compact omits clean provenance JSON but keeps alias fold and tree", func(t *testing.T) {
+		out := RenderKBGet(e, kb.KindProject, d, "compact", 0, 0, time.UTC, i18n.En, cleanReview.String(), nil, nil, nil)
 		if !strings.Contains(out, "[aliases folded: 10 of 55 shown; pass section=\"meta\" for full metadata]") {
 			t.Fatalf("compact view did not fold aliases:\n%s", out)
 		}
-		if !strings.Contains(out, "[sources folded: 10 of 301 shown; pass section=\"meta\" for full metadata]") {
-			t.Fatalf("compact view did not fold sources:\n%s", out)
+		if !strings.Contains(out, fmt.Sprintf("[provenance omitted in compact view: %d sources, review not needed; pass section=\"meta\" for full provenance]", sourceCount)) {
+			t.Fatalf("compact view did not replace clean provenance JSON with a pointer:\n%s", out)
 		}
-		if got := strings.Count(out, `"id":"source-`); got != kbGetCompactListCap {
-			t.Fatalf("compact source entries = %d, want %d:\n%s", got, kbGetCompactListCap, out)
+		if got := strings.Count(out, `"id":"source-`); got != 0 {
+			t.Fatalf("compact clean view leaked %d source entries:\n%s", got, out)
 		}
 		if EstTokens(out) > 2500 {
 			t.Fatalf("compact view too large: %d est tokens:\n%s", EstTokens(out), out)
@@ -395,11 +397,30 @@ func TestKBGetCompactFoldsSourcesAndAliases(t *testing.T) {
 		}
 	})
 
+	t.Run("compact folds banner-prefixed needs_review sources and keeps banner", func(t *testing.T) {
+		out := RenderKBGet(e, kb.KindProject, d, "compact", 0, 0, time.UTC, i18n.En, review.String(), nil, nil, nil)
+		if !strings.Contains(out, i18n.T(i18n.En, "assistant-kb_tools.needs_review")) {
+			t.Fatalf("compact view dropped the needs_review banner:\n%s", out)
+		}
+		if !strings.Contains(out, `"needs_review":true`) {
+			t.Fatalf("compact view dropped freshness:\n%s", out)
+		}
+		if !strings.Contains(out, "[sources folded: 10 of 301 shown; pass section=\"meta\" for full metadata]") {
+			t.Fatalf("compact view did not fold banner-prefixed sources:\n%s", out)
+		}
+		if got := strings.Count(out, `"id":"source-`); got != kbGetCompactListCap {
+			t.Fatalf("compact source entries = %d, want %d:\n%s", got, kbGetCompactListCap, out)
+		}
+		if EstTokens(out) > 2500 {
+			t.Fatalf("compact view too large: %d est tokens:\n%s", EstTokens(out), out)
+		}
+	})
+
 	// The meta section body must not fold either list. RenderKBGet wraps it with the global GetMaxTokens transport
 	// ceiling (FitKBGet), which can truncate a 300-entry review block independently of folding; render the section
 	// body directly to assert the full metadata contract.
 	t.Run("meta keeps every source and alias unfolded", func(t *testing.T) {
-		out := renderKBGetMeta(e, kb.KindProject, d, review.String(), false, nil)
+		out := renderKBGetMeta(e, kb.KindProject, d, cleanReview.String(), false, nil)
 		if strings.Contains(out, "folded:") {
 			t.Fatalf("meta view must not fold lists:\n%s", out)
 		}

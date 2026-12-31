@@ -386,22 +386,23 @@ func appendEntitySuggestions(e *kb.Engine, kind, query, hint string, outward boo
 }
 
 type kbGetRender struct {
-	e              *kb.Engine
-	kind           string
-	detail         *kb.Detail
-	section        string
-	chatDay        *chatDayView
-	limit          int
-	offset         int
-	loc            *time.Location
-	lang           i18n.Lang
-	review         string
-	hideLocalPath  bool
-	scopeHidden    func(kind, id string) bool
-	minutesActions func(id string, m *kb.Minutes) string
-	recapActions   func(id string, rc *kb.DayRecap) string
-	recordingsAt   func(kind, id string) string
-	priority       [][]string
+	e                      *kb.Engine
+	kind                   string
+	detail                 *kb.Detail
+	section                string
+	chatDay                *chatDayView
+	limit                  int
+	offset                 int
+	loc                    *time.Location
+	lang                   i18n.Lang
+	review                 string
+	hideLocalPath          bool
+	scopeHidden            func(kind, id string) bool
+	workspaceContextActive bool
+	minutesActions         func(id string, m *kb.Minutes) string
+	recapActions           func(id string, rc *kb.DayRecap) string
+	recordingsAt           func(kind, id string) string
+	priority               [][]string
 }
 
 type kbGetRenderInfo struct {
@@ -456,7 +457,7 @@ func (r kbGetRender) run(maxBytes int) (string, kbGetRenderInfo) {
 		}
 		return out, kbGetRenderInfo{raw: raw, transcriptStart: start, fit: fit}
 	}
-	out := renderKBGetBoundedWithPath(r.e, r.kind, d, r.section, r.limit, maxBytes, r.offset, r.loc, r.lang, r.review, r.minutesActions, r.recapActions, r.recordingsAt, r.hideLocalPath, r.scopeHidden, r.chatDay, r.priority...)
+	out := renderKBGetBoundedWithPath(r.e, r.kind, d, r.section, r.limit, maxBytes, r.offset, r.loc, r.lang, r.review, r.minutesActions, r.recapActions, r.recordingsAt, r.hideLocalPath, r.scopeHidden, r.chatDay, r.workspaceContextActive, r.priority...)
 	return out, kbGetRenderInfo{}
 }
 
