@@ -1,12 +1,11 @@
 //go:build herdrlive && !windows
 
-package node
+package fullclient
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"sync"
@@ -14,14 +13,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
-	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretref/scrub"
 )
 
 // Against a throwaway herdr session you made yourself (never the one you work in), with at least two tabs in a
 // workspace and a second workspace:
 //
-//	PERSONA_LIVE_FULL_SESSION=persona-focus-test go test -tags herdrlive -run TestLiveFocusSync ./internal/node/
+//	PERSONA_LIVE_FULL_SESSION=persona-focus-test go test -tags herdrlive -run TestLiveFocusSync ./internal/node/agentexec/termhost/fullclient/
 //
 // It runs the node's focus watcher on that session and checks what the hub would be told for a focus moved by another
 // client of the API ("other"), by Persona's own request ("persona"), and by keys typed into a real full client
@@ -60,16 +58,13 @@ func TestLiveFocusSync(t *testing.T) {
 		}
 	}
 
-	client := &herdr.Client{Bin: "herdr", Socket: socket}
-	n := &Node{agents: nil, state: newRecords(), hosts: herdrHosts(client)}
+	server := &herdr.Client{Bin: "herdr", Socket: socket}
 	ctx, cancel := context.WithCancel(context.Background())
-	n2hR, n2hW := io.Pipe()
-	h2nR, h2nW := io.Pipe()
-	n.peer = rpc.New("n", n2hW)
-	hub := rpc.New("h", h2nW)
+	t.Cleanup(cancel)
 	var mu sync.Mutex
 	var got []map[string]any
-	hub.OnEvent = func(event string, params json.RawMessage) {
+	site := testSite{}
+	m := connect(t, herdrHosts(server), site, scrub.NewSecretScrubber(), func(event string, params json.RawMessage) {
 		if event != "herdr.focus.changed" {
 			return
 		}
@@ -78,12 +73,9 @@ func TestLiveFocusSync(t *testing.T) {
 		mu.Lock()
 		got = append(got, p)
 		mu.Unlock()
-	}
-	go func() { _ = hub.Serve(ctx, n2hR) }()
-	go func() { _ = n.peer.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { n.closeFulls(); cancel(); _ = n2hW.Close(); _ = h2nW.Close() })
+	})
 
-	snap, err := client.Snapshot(ctx)
+	snap, err := server.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +103,12 @@ func TestLiveFocusSync(t *testing.T) {
 	}
 
 	cli("tab", "focus", tab1) // a known start: the first read is only the baseline
-	f := n.hosts.Get(host.Herdr).(host.Focuser)
-	go n.focusStream(ctx, f)
+	site["pane:"+otherPane] = otherPane
+	go m.focusStream(ctx, focuserOf(t, m))
 	fullWait(t, 10*time.Second, "the focus baseline", func() bool {
-		n.focus.mu.Lock()
-		defer n.focus.mu.Unlock()
-		return n.focus.known
+		m.views.focus.mu.Lock()
+		defer m.views.focus.mu.Unlock()
+		return m.views.focus.known
 	})
 	next := func(what string) map[string]any {
 		t.Helper()
@@ -134,7 +126,7 @@ func TestLiveFocusSync(t *testing.T) {
 	}
 	quiet := func(what string) {
 		t.Helper()
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(500 * time.Millisecond) // sleep-ok: a real herdr; nothing may be reported meanwhile
 		mu.Lock()
 		defer mu.Unlock()
 		if len(got) != 0 {
@@ -151,29 +143,25 @@ func TestLiveFocusSync(t *testing.T) {
 	quiet("after one change")
 
 	// Persona's own request comes back as its own
-	n.mu.Lock()
-	n.fulls = map[string]*fullClient{"hc_live_req": {id: "hc_live_req"}}
-	n.mu.Unlock()
-	n.onFocusRequest(json.RawMessage(fmt.Sprintf(`{"client_id":"hc_live_req","session_id":"pane:%s"}`, otherPane)))
+	m.views.show(&client{id: "hc_live_req"})
+	m.requestFocus(json.RawMessage(fmt.Sprintf(`{"client_id":"hc_live_req","session_id":"pane:%s"}`, otherPane)))
 	p = next("Persona's focus request")
 	if p["source"] != "persona" || p["client_id"] != "hc_live_req" || p["pane_id"] != otherPane {
 		t.Fatalf("persona change = %v", p)
 	}
 	quiet("after the echo")
-	n.mu.Lock()
-	n.fulls = nil
-	n.mu.Unlock()
+	m.views.show()
 
 	// back to the first tab of the workspace, then a key typed into a real full client switches tab
 	cli("tab", "focus", tab2)
 	next("the API again")
-	if _, err := n.fullOpen(ctx, json.RawMessage(`{"client_id":"hc_live","cols":120,"rows":40}`)); err != nil {
+	if _, err := m.Open(ctx, json.RawMessage(`{"client_id":"hc_live","cols":120,"rows":40}`)); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1500 * time.Millisecond) // herdr draws its screen; the client's startup answers are not user input
+	time.Sleep(1500 * time.Millisecond) // sleep-ok: a real herdr draws its screen; the client's startup answers are not user input
 	quiet("while the client starts")
-	n.onFullEvent("herdr.client.input", json.RawMessage(`{"client_id":"hc_live","data":"\u0002"}`)) // herdr's prefix
-	n.onFullEvent("herdr.client.input", json.RawMessage(`{"client_id":"hc_live","data":"1"}`))      // tab 1
+	m.OnEvent("herdr.client.input", json.RawMessage(`{"client_id":"hc_live","data":"\u0002"}`)) // herdr's prefix
+	m.OnEvent("herdr.client.input", json.RawMessage(`{"client_id":"hc_live","data":"1"}`))      // tab 1
 	p = next("a key typed into the full client")
 	if p["source"] != "client" || p["client_id"] != "hc_live" || p["tab_id"] != tab1 {
 		t.Fatalf("client change = %v (want tab %s)", p, tab1)

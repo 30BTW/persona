@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -186,7 +187,7 @@ func taskTerminalAgent(ctx context.Context, route herdrRoute, target devicewire.
 		return host.Agent{}, false
 	}
 	var matched host.Agent
-	for _, a := range fromHerdrAgents(route.SessionName(), snap.Agents) {
+	for _, a := range classic.FromHerdrAgents(route.SessionName(), snap.Agents) {
 		if a.PaneID != target.PaneID && a.SessionID() != target.SessionID {
 			continue
 		}

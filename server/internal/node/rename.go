@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 )
 
 // renameWorktree targets a listed host container, including one with no Agents.
@@ -77,7 +78,7 @@ func (n *Node) renameSpace(ctx context.Context, workspaceID, name string) (strin
 	}
 	if _, ok := org.(*herdrHost); ok {
 		if session, _ := herdr.SplitID(workspaceID); session != "" {
-			return sessionLabel(session, strings.TrimPrefix(name, session+sessionLabelSep)), nil
+			return classic.SessionLabel(session, strings.TrimPrefix(name, session+classic.SessionLabelSep)), nil
 		}
 		return ordinarySpaceLabel(name), nil
 	}

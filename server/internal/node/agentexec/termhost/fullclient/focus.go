@@ -1,4 +1,4 @@
-package node
+package fullclient
 
 import (
 	"context"
@@ -13,8 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-// Focus sync for the web's full herdr view (docs/integrations/terminal.md "Focus synchronization"). herdr's focus (workspace, tab, pane) is one
-// state shared by all its clients, and its events do not say which client moved it. The node
+// Focus sync for the full views (docs/integrations/terminal.md "Focus synchronization"). herdr's focus (workspace, tab,
+// pane) is one state shared by all its clients, and its events do not say which client moved it. This package
 //
 //   - reports every change to the hub (herdr.focus.changed) with where it came from: the focus Persona asked for itself
 //     ("persona", the requesting view's client id), a full client of this node that had just been typed or clicked into
@@ -33,8 +33,8 @@ const (
 	focusSelfTTL = 3 * time.Second
 )
 
-// focusState is the node's bookkeeping for focus sync (n.focus; the zero value is ready).
-type focusState struct {
+// focusBook is the bookkeeping of focus sync (Views.focus; the zero value is ready).
+type focusBook struct {
 	mu    sync.Mutex
 	last  host.FocusState
 	known bool                // last has been read once; the first read is the baseline, not a change
@@ -73,7 +73,7 @@ func inputIsActivity(b []byte) bool {
 }
 
 // markActive notes that the user acted in this client.
-func (f *fullClient) markActive(b []byte) {
+func (f *client) markActive(b []byte) {
 	if !inputIsActivity(b) {
 		return
 	}
@@ -84,25 +84,19 @@ func (f *fullClient) markActive(b []byte) {
 
 // focusSource says where a focus change to pane came from (see above); client is the full client's id for "persona"
 // (who asked) and "client" (who acted), else empty.
-func (n *Node) focusSource(pane string, now time.Time) (source, client string) {
-	n.focus.mu.Lock()
-	m, ok := n.focus.self[pane]
+func (v *Views) focusSource(pane string, now time.Time) (source, clientID string) {
+	v.focus.mu.Lock()
+	m, ok := v.focus.self[pane]
 	if ok {
-		delete(n.focus.self, pane)
+		delete(v.focus.self, pane)
 	}
-	n.focus.mu.Unlock()
+	v.focus.mu.Unlock()
 	if ok && now.Before(m.until) {
 		return "persona", m.client
 	}
-	n.mu.Lock()
-	fulls := make([]*fullClient, 0, len(n.fulls))
-	for _, f := range n.fulls {
-		fulls = append(fulls, f)
-	}
-	n.mu.Unlock()
-	var best *fullClient
+	var best *client
 	var bestAt time.Time
-	for _, f := range fulls {
+	for _, f := range v.all() {
 		f.mu.Lock()
 		at := f.activeAt
 		f.mu.Unlock()
@@ -116,17 +110,17 @@ func (n *Node) focusSource(pane string, now time.Time) (source, client string) {
 	return "other", ""
 }
 
-// watchFocus keeps the focus stream of the host that has one open, reopening it with a backoff, and reports each
-// change to the hub. Only a host that is a host.Focuser has it (herdr).
-func (n *Node) watchFocus(ctx context.Context) {
-	f, ok := n.hosts.Get(host.Herdr).(host.Focuser)
+// WatchFocus keeps the focus stream of the host that has one open, reopening it with a backoff, and reports each
+// change to the hub, until ctx ends. Only a host that is a host.Focuser has it (herdr).
+func (m *Manager) WatchFocus(ctx context.Context) {
+	f, ok := m.link.hosts.Get(host.Herdr).(host.Focuser)
 	if !ok {
 		return
 	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		n.focusStream(ctx, f)
+		m.focusStream(ctx, f)
 		if ctx.Err() != nil {
 			return
 		}
@@ -143,7 +137,7 @@ func (n *Node) watchFocus(ctx context.Context) {
 
 // focusStream is one subscription: a change (or the stream starting, to cover the gap before it) is read once the
 // burst of events is over.
-func (n *Node) focusStream(ctx context.Context, f host.Focuser) {
+func (m *Manager) focusStream(ctx context.Context, f host.Focuser) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	kick := make(chan struct{}, 1)
@@ -163,7 +157,7 @@ func (n *Node) focusStream(ctx context.Context, f host.Focuser) {
 			case <-kick:
 			default:
 			}
-			n.reportFocus(sctx, f)
+			m.reportFocus(sctx, f)
 		}
 	}()
 	_ = f.WatchFocus(sctx, func() {
@@ -174,50 +168,55 @@ func (n *Node) focusStream(ctx context.Context, f host.Focuser) {
 	})
 }
 
+// focusChange is herdr.focus.changed's payload. ClientID and SessionID are left out where there is none.
+type focusChange struct {
+	ClientID    string `json:"client_id,omitempty"`
+	PaneID      string `json:"pane_id"`
+	SessionID   string `json:"session_id,omitempty"`
+	Source      string `json:"source"`
+	TabID       string `json:"tab_id"`
+	WorkspaceID string `json:"workspace_id"`
+}
+
 // reportFocus reads the focus and tells the hub when it is not the one last reported. The first read only sets the
 // baseline: nothing changed yet.
-func (n *Node) reportFocus(ctx context.Context, f host.Focuser) {
+func (m *Manager) reportFocus(ctx context.Context, f host.Focuser) {
 	st, err := f.Focused(ctx)
 	if err != nil || st.Pane == "" {
 		return
 	}
-	n.focus.mu.Lock()
-	same := n.focus.known && n.focus.last == st
-	first := !n.focus.known
-	n.focus.last, n.focus.known = st, true
-	n.focus.mu.Unlock()
-	if same || first || n.peer == nil {
+	b := &m.views.focus
+	b.mu.Lock()
+	same := b.known && b.last == st
+	first := !b.known
+	b.last, b.known = st, true
+	b.mu.Unlock()
+	if same || first || m.link.peer == nil {
 		return
 	}
-	source, client := n.focusSource(st.Pane, time.Now())
-	p := map[string]any{"workspace_id": st.Space, "tab_id": st.Slot, "pane_id": st.Pane, "source": source}
-	if client != "" {
-		p["client_id"] = client
-	}
-	if sid := n.sessionOfPane(st.Pane); sid != "" {
-		p["session_id"] = sid
-	}
-	_ = n.peer.Notify("herdr.focus.changed", p)
+	source, id := m.views.focusSource(st.Pane, time.Now())
+	m.link.notify("herdr.focus.changed", focusChange{ClientID: id, PaneID: st.Pane, SessionID: m.site.SessionOfPane(st.Pane),
+		Source: source, TabID: st.Slot, WorkspaceID: st.Space})
 }
 
-// onFocusRequest queues a view's wish to show a session or pane (the hub's herdr.client.focus). Requests of one view
+// requestFocus queues a view's wish to show a session or pane (the hub's herdr.client.focus). Requests of one view
 // replace each other: when the user clicks through the sidebar quickly only the last one is worth focusing.
-func (n *Node) onFocusRequest(params json.RawMessage) {
+func (m *Manager) requestFocus(params json.RawMessage) {
 	var p struct {
 		ClientID  string `json:"client_id"`
 		SessionID string `json:"session_id"`
 	}
-	if json.Unmarshal(params, &p) != nil || p.SessionID == "" || len(p.SessionID) > 256 || n.fullOf(p.ClientID) == nil {
+	if json.Unmarshal(params, &p) != nil || p.SessionID == "" || len(p.SessionID) > 256 || m.views.of(p.ClientID) == nil {
 		return
 	}
-	q := &n.focus
+	q := &m.views.focus
 	q.mu.Lock()
 	if q.queue == nil {
 		q.queue, q.wake = map[string]string{}, make(chan struct{}, 1)
 	}
 	q.queue[p.ClientID] = p.SessionID
 	q.mu.Unlock()
-	q.run.Do(func() { go n.focusWorker() })
+	q.run.Do(func() { go m.focusWorker() })
 	select {
 	case q.wake <- struct{}{}:
 	default:
@@ -225,16 +224,16 @@ func (n *Node) onFocusRequest(params json.RawMessage) {
 }
 
 // focusWorker moves the focus for the queued requests, one at a time and in the order they came.
-func (n *Node) focusWorker() {
-	q := &n.focus
+func (m *Manager) focusWorker() {
+	q := &m.views.focus
 	for range q.wake {
 		q.mu.Lock()
 		todo := q.queue
 		q.queue = map[string]string{}
 		q.mu.Unlock()
-		for client, id := range todo {
-			if n.fullOf(client) != nil { // a view that ended meanwhile asks for nothing
-				n.focusSession(client, id)
+		for id, address := range todo {
+			if m.views.of(id) != nil { // a view that ended meanwhile asks for nothing
+				m.focusSession(id, address)
 			}
 		}
 	}
@@ -242,44 +241,41 @@ func (n *Node) focusWorker() {
 
 // focusSession focuses the pane of a session (or "pane:" address) for a view. The focus is remembered as Persona's own
 // until its echo has come back, so the hub tells the page that this is not a change to follow.
-func (n *Node) focusSession(client, id string) {
+func (m *Manager) focusSession(clientID, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pane, err := n.terminalPane(ctx, id)
+	pane, err := m.site.Pane(ctx, id)
 	if err != nil || strings.TrimSpace(pane) == "" {
 		return
 	}
-	h, ref, err := n.paneHost(pane)
-	if err != nil {
-		return
-	}
+	h, ref := m.link.hosts.Pane(pane)
 	f, ok := h.(host.Focuser)
 	if !ok {
 		return
 	}
-	if fc := n.fullOf(client); fc != nil && ref.Kind == host.Herdr {
-		// A view's client shows one herdr server (its session's): a pane of another cannot be shown there, and what
-		// the user types would go to a pane they do not see. The view ends; opening it again attaches to the pane's.
-		if session, _ := herdr.SplitID(ref.ID); session != fc.session {
-			go fc.stop("this pane is in another herdr session: open the full view again to show it", true)
-			return
-		}
+	session, _ := herdr.SplitID(ref.ID)
+	// A view's client shows one herdr server (its session's): a pane of another cannot be shown there, and what the
+	// user types would go to a pane they do not see. The view ends; opening it again attaches to the pane's.
+	if fc := m.views.of(clientID); fc != nil && ref.Kind == host.Herdr && session != fc.session {
+		go fc.stop("this pane is in another herdr session: open the full view again to show it", true)
+		return
 	}
-	// Focus comes back from the own herdr server only (herdrHost.WatchFocus): a pane of a named session (#2196) gets
-	// no echo to mark.
-	if session, _ := herdr.SplitID(ref.ID); session != "" && ref.Kind == host.Herdr {
+	// Focus comes back from the own herdr server only (host.Focuser's WatchFocus): a pane of a named session (#2196)
+	// gets no echo to mark.
+	if session != "" && ref.Kind == host.Herdr {
 		_ = f.FocusPane(ctx, ref)
 		return
 	}
-	n.focus.mu.Lock()
-	if n.focus.self == nil {
-		n.focus.self = map[string]selfMark{}
+	b := &m.views.focus
+	b.mu.Lock()
+	if b.self == nil {
+		b.self = map[string]selfMark{}
 	}
-	n.focus.self[ref.ID] = selfMark{client: client, until: time.Now().Add(focusSelfTTL)}
-	n.focus.mu.Unlock()
+	b.self[ref.ID] = selfMark{client: clientID, until: time.Now().Add(focusSelfTTL)}
+	b.mu.Unlock()
 	if err := f.FocusPane(ctx, ref); err != nil {
-		n.focus.mu.Lock()
-		delete(n.focus.self, ref.ID)
-		n.focus.mu.Unlock()
+		b.mu.Lock()
+		delete(b.self, ref.ID)
+		b.mu.Unlock()
 	}
 }

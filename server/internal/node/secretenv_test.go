@@ -212,7 +212,7 @@ func TestStagedValuesAreHidden(t *testing.T) {
 	if _, err := stageForTest(t, n, envVar("GITHUB_TOKEN", handoffTestValue)); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.scrubBytes([]byte("out: " + handoffTestValue)); string(got) != "out: "+proto.Redacted {
+	if got := n.handoffs().scrub.Bytes([]byte("out: " + handoffTestValue)); string(got) != "out: "+proto.Redacted {
 		t.Fatalf("terminal bytes: %q", got)
 	}
 	for _, lead := range []string{"", "a", "ab"} { // every base64 alignment

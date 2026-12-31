@@ -1081,7 +1081,7 @@ Browser xterm ◀──herdr_state / herdr_data (base64) / herdr_end────
 **Why not reuse `terminal_subscribe`**: that relay shares one stream per (machine, session), retaining full frames for reconnect replay (epoch/seq). A full client is one process per browser view, with no replayable frames (reconnect creates a new view),
 flow-controlled by browser ack. Forcing it into the same mechanism adds conditions everywhere; a separate `herdr_*` message family is clearer and doesn't affect old Apps (they never send it).
 
-### node (`server/internal/node/fullclient.go`, `server/internal/herdr/fullclient*.go`)
+### node (`server/internal/node/agentexec/termhost/fullclient/fullclient.go`, `server/internal/herdr/fullclient*.go`)
 
 - **Start**: `herdr session attach <session name>` in a new PTY (`github.com/creack/pty` v1.1.24, already in go.sum via tailscale; promoted to direct dependency, no new download).
   Users cannot supply session names. The node's herdr client has a socket path, matched against `socket_path` from `herdr session list --json` (default session `default`); unmatched socket returns `unsupported`.
@@ -1090,13 +1090,13 @@ flow-controlled by browser ack. Forcing it into the same mechanism adds conditio
   `SSH_CONNECTION=127.0.0.1 1 127.0.0.1 2` (loopback placeholder makes herdr consider itself remote, copying via OSC 52 instead of local tools; same as a moshi-hook systemd drop-in).
 - **Initial focus**: open carries `focus`; node focuses the pane first (herdr 0.9.5 socket `pane.focus {pane_id}`; older versions only `workspace.focus` / `tab.focus`, so focus its space/tab, with herdr's last-focused pane in that tab; section 28).
   **Focus is shared across the whole herdr session** (measured below), so the computer window jumps too, like clicking a tab in a full client; enabled by default. Moshi web doesn't select, showing current herdr focus.
-- **Limits**: 4 full clients per computer (`fullMaxClients`), fifth returns `too_many`; at most 4 views per browser connection on the hub.
-- **Flow control**: if bytes sent to hub but not browser-acked exceed 256 KB (`fullWindow`), stop reading PTY. herdr blocks on full terminal buffer, nothing accumulates in node. Acks are cumulative byte counts; values beyond sent bytes ignored.
+- **Limits**: 4 full clients per computer (`maxClients`), fifth returns `too_many`; at most 4 views per browser connection on the hub.
+- **Flow control**: if bytes sent to hub but not browser-acked exceed 256 KB (`window`), stop reading PTY. herdr blocks on full terminal buffer, nothing accumulates in node. Acks are cumulative byte counts; values beyond sent bytes ignored.
   No ack for 60 seconds while window stays full ends the view as unread. Hub additionally ends a view and closes its node client over 1 MiB unacked bytes, bounding misuse by node/browser; full browser send queue ends only that view, not the connection.
 - **Input**: separate goroutine writes hub keys to PTY in order (256-message queue). Unresponsive client input doesn't block node event loop; full queue ends client.
-- **No leftover processes**: every ending kills the client—hub close (`herdr.client.close`), hub disconnect (`closeFulls` when `Serve` returns), lease expiry (hub `herdr.client.keepalive` every 20 seconds, close after 75 seconds silent), unread browser, or client exit (`herdr client exited: N`, reported to hub).
+- **No leftover processes**: every ending kills the client—hub close (`herdr.client.close`), hub disconnect (`CloseAll` when `Serve` returns), lease expiry (hub `herdr.client.keepalive` every 20 seconds, close after 75 seconds silent), unread browser, or client exit (`herdr client exited: N`, reported to hub).
   Close PTY master first (HUP exits **only client, not herdr service/panes**, verified); after 2 seconds send TERM to its process group, after another 2 KILL. Windows returns `unsupported`.
-- **Tests**: `TestFullClient…` (node stream/resize/input/close, full-window stops reading, invalid ack doesn't open window, unread browser ends, lease, exit, limits, no process after `closeFulls`) and herdr PTY lifecycle (HUP/TERM-ignoring client gets KILL), using fake `herdr` scripts;
+- **Tests**: `TestFullClient…` (node stream/resize/input/close, full-window stops reading, invalid ack doesn't open window, unread browser ends, lease, exit, limits, no process after `CloseAll`) and herdr PTY lifecycle (HUP/TERM-ignoring client gets KILL), using fake `herdr` scripts;
   `-tags herdrlive` `TestLiveFullClient` / `TestLiveFocusPane` run real herdr in our own temporary session (`PERSONA_LIVE_FULL_SESSION=<session name>`, never default).
 
 ### hub (`server/internal/hub/herdrclient.go`)
@@ -1396,7 +1396,7 @@ herdr sidebar/tab pane changes didn't change Persona page/sidebar; choosing anot
 
 ### Design
 
-**node** (`server/internal/node/focus.go`, herdr host implements `host.Focuser`):
+**node** (`server/internal/node/agentexec/termhost/fullclient/focus.go`, herdr host implements `host.Focuser`):
 
 - Separate `events.subscribe` connection for these three events (only one subscription per connection, separate from lifecycle). Wait 30ms on arrival (three-event burst), read snapshot, emit only changes: `herdr.focus.changed {workspace_id, tab_id, pane_id, session_id?, source, client_id?}`. First snapshot only baseline. `session_id` is pane's Agent session, absent for shell.
 - **Source** (heuristic because herdr doesn't report it, priority order): ① requested this pane for a view within 3 seconds (`herdr.client.focus`) → `persona`, view client id; ② a local full client had **real keyboard/click input** within 1.5 seconds (bytes in `herdr.client.input` after removing SGR no-button mouse movement, `CSI I/O` focus, terminal replies for colors/kitty/DA1/size) → `client`, most recent id; ③ `other` (computer window, other tool).
@@ -1412,7 +1412,7 @@ herdr sidebar/tab pane changes didn't change Persona page/sidebar; choosing anot
 
 - **One client per computer** (`terminal/full-registry.ts`). Previously each session page/retained terminal had its own `FullFeed` (herdr client), switching sessions closed/opened clients. Now `FullFeed` is shared by computer: `FullTerminal` mounts `acquireFeed(mid)`; foreground instance `claim`s (moves xterm DOM into its box, sends `herdr_resize`/`herdr_focus` if needed), calls `yield` on leaving (release after 1.2 seconds without a new claimant; Single pane switch releases immediately), destroy 1.5 seconds after last page unmount.
   Thus session → session and session ⇄ terminal pages (whole-page navigation) retain **the same xterm and screen**, no client restart/flicker; only `herdr_focus`.
-- **Limits/retention**: four clients per computer (`fullMaxClients`) remains, but one browser page uses one per computer, independent of opened sessions. Last-two retained terminal policy adds no Full view clients (one active, other only holds position); Single pane still one stream each. Changing computers opens its client, releases previous after 1.2 seconds.
+- **Limits/retention**: four clients per computer (`maxClients`) remains, but one browser page uses one per computer, independent of opened sessions. Last-two retained terminal policy adds no Full view clients (one active, other only holds position); Single pane still one stream each. Changing computers opens its client, releases previous after 1.2 seconds.
 - **herdr → page** (`lib/herdr-focus.ts`, `decideFocus`): foreground connected view follows `source=client` and `mine` with **full-page navigation** (`replace`, no history pileup). Agent pane → session terminal (`terminalTarget`); unsupported session terminals and shells → `pane:` terminal page. Sidebar uses route highlight/visible scrolling.
   **External changes don't drag the page**: computer window (`other`), other browser client (`client`, not `mine`), other browser sidebar (`persona`, not mine), or background view only shows toolbar Focus moved (orange dot), followed on click.
 - **Page → herdr**: route changes to same-computer session/pane, with Full view shown, send `herdr_focus` in `claim`. Sidebar/palette/terminal-tree all navigate identically. If remembered session view is Chat, no Full view or focus request.
@@ -1426,7 +1426,7 @@ herdr sidebar/tab pane changes didn't change Persona page/sidebar; choosing anot
 
 ### Tests
 
-- Go: `node/focus_test.go` (input activity, all source attribution, most recent client, mouse motion excluded, request/echo, replaced requests, reject missing view/pane, old-herdr fallback), `hub/herdrclient_test.go` (full-only, own view, bad parameters not forwarded, `mine` per view, other-computer node rejected), `-tags herdrlive` `TestLiveFocusSync`.
+- Go: `node/agentexec/termhost/fullclient/focus_test.go` (input activity, all source attribution, most recent client, mouse motion excluded, request/echo, replaced requests, reject missing view/pane, old-herdr fallback), `node/integration/sessionops/full_view_unix_test.go` (a view through the node's own connection), `hub/herdrclient_test.go` (full-only, own view, bad parameters not forwarded, `mine` per view, other-computer node rejected), `-tags herdrlive` `TestLiveFocusSync`.
 - Web: `lib/herdr-focus.test.ts` (follow decisions, echoes, guards, routes), `terminal/full-registry.test.ts` (one per computer, retained on page change, destroyed only after last leaves).
 - End-to-end: `scripts/test/web_herdr_focus_e2e.py` (fake hub + browser, usage at script top); `TestLiveFocusSync` runs against a temporary session named by `PERSONA_LIVE_FULL_SESSION`. Their last runs are in `docs/archive/integrations/terminal-records.md`.
 

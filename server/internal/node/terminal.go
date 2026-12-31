@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/fullclient"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -90,15 +91,21 @@ func (n *Node) termManager() *termhost.Manager {
 	return termhost.NewManager(&n.terms, termhost.NewLink(n.peer, n.hosts, n.handoffs().scrub, n.dir, termLease), streamSite{n})
 }
 
-// streamSite is what the terminals ask this computer while they stream (termhost.Site).
+// fullViews runs this connection's full herdr views.
+func (n *Node) fullViews() *fullclient.Manager {
+	return fullclient.NewManager(&n.fulls, fullclient.NewLink(n.peer, n.hosts, n.handoffs().scrub), streamSite{n})
+}
+
+// streamSite is what the terminals and full views ask this computer (termhost.Site, fullclient.Site).
 type streamSite struct{ n *Node }
 
 func (s streamSite) Pane(ctx context.Context, id string) (string, error) {
 	return s.n.terminalPane(ctx, id)
 }
-func (streamSite) OrcaFitter() host.Fitter           { return newOrcaHost(orcahost.NewRuntime()) }
-func (s streamSite) OutputPaused() bool              { return s.n.reload.terminalOutputPaused() }
-func (s streamSite) Logf(format string, args ...any) { s.n.logf(format, args...) }
+func (s streamSite) SessionOfPane(pane string) string { return s.n.sessionOfPane(pane) }
+func (streamSite) OrcaFitter() host.Fitter            { return newOrcaHost(orcahost.NewRuntime()) }
+func (s streamSite) OutputPaused() bool               { return s.n.reload.terminalOutputPaused() }
+func (s streamSite) Logf(format string, args ...any)  { s.n.logf(format, args...) }
 
 // terminalOutputWatch negotiates local output for a watch on this connection; nil without it.
 func (n *Node) terminalOutputWatch(ctx context.Context, watchID devicewire.TerminalOutputWatchID) *termhost.OutputWatch {

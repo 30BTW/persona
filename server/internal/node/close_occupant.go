@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentdesc"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -84,7 +85,7 @@ func (n *Node) lookKeptHerdrPane(ctx context.Context, hh *herdrHost, target herd
 		return keptPaneLook{}, busy()
 	}
 	var look keptPaneLook
-	for _, a := range fromHerdrAgents(target.SessionName(), snap.Agents) {
+	for _, a := range classic.FromHerdrAgents(target.SessionName(), snap.Agents) {
 		if a.PaneID == pane {
 			if look.agent != nil {
 				return keptPaneLook{}, busy()
@@ -106,7 +107,7 @@ func (n *Node) lookKeptHerdrPane(ctx context.Context, hh *herdrHost, target herd
 	if running || bound && look.agent == nil {
 		return keptPaneLook{}, busy()
 	}
-	for _, p := range fromHerdrAgents(target.SessionName(), snap.Panes) {
+	for _, p := range classic.FromHerdrAgents(target.SessionName(), snap.Panes) {
 		if p.PaneID != pane {
 			continue
 		}

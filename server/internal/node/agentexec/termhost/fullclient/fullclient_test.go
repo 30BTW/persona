@@ -1,6 +1,6 @@
 //go:build !windows
 
-package node
+package fullclient
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,7 +18,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/secretref/scrub"
 )
 
 const fullTestSocket = "/x/lab/herdr.sock"
@@ -52,8 +53,9 @@ const (
 
 // fullHub plays the hub: it records what the node sends about full clients.
 type fullHub struct {
-	n  *Node
-	mu sync.Mutex
+	m    *Manager
+	hide *scrub.SecretScrubber
+	mu   sync.Mutex
 	// data by client id, the raw bytes; ends by client id
 	data  map[string][]byte
 	chunk map[string]int
@@ -62,14 +64,9 @@ type fullHub struct {
 
 func newFullHub(t *testing.T, tail string) *fullHub {
 	t.Helper()
-	n := &Node{state: newRecords(), hosts: herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, tail), Socket: fullTestSocket})}
-	ctx, cancel := context.WithCancel(context.Background())
-	n2hR, n2hW := io.Pipe()
-	h2nR, h2nW := io.Pipe()
-	n.peer = rpc.New("n", n2hW)
-	hub := rpc.New("h", h2nW)
-	f := &fullHub{n: n, data: map[string][]byte{}, chunk: map[string]int{}, ends: map[string]string{}}
-	hub.OnEvent = func(event string, params json.RawMessage) {
+	f := &fullHub{hide: scrub.NewSecretScrubber(), data: map[string][]byte{}, chunk: map[string]int{}, ends: map[string]string{}}
+	hosts := herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, tail), Socket: fullTestSocket})
+	f.m = connect(t, hosts, testSite{}, f.hide, func(event string, params json.RawMessage) {
 		var p struct {
 			ClientID string `json:"client_id"`
 			Data     string `json:"data"`
@@ -86,21 +83,18 @@ func newFullHub(t *testing.T, tail string) *fullHub {
 		case "herdr.client.end":
 			f.ends[p.ClientID] = p.Error
 		}
-	}
-	go func() { _ = hub.Serve(ctx, n2hR) }()
-	go func() { _ = n.peer.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { n.closeFulls(); cancel(); _ = n2hW.Close(); _ = h2nW.Close() })
+	})
 	return f
 }
 
 func (f *fullHub) open(id string, cols, rows int) error {
-	_, err := f.n.fullOpen(context.Background(), json.RawMessage(fmt.Sprintf(`{"client_id":%q,"cols":%d,"rows":%d}`, id, cols, rows)))
+	_, err := f.m.Open(context.Background(), json.RawMessage(fmt.Sprintf(`{"client_id":%q,"cols":%d,"rows":%d}`, id, cols, rows)))
 	return err
 }
 
 func (f *fullHub) event(name, id string, extra string) {
 	params := fmt.Sprintf(`{"client_id":%q%s}`, id, extra)
-	f.n.onFullEvent(name, json.RawMessage(params))
+	f.m.OnEvent(name, json.RawMessage(params))
 }
 
 func (f *fullHub) bytes(id string) int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.data[id]) }
@@ -119,17 +113,6 @@ func (f *fullHub) end(id string) (string, bool) {
 func (f *fullHub) waitText(t *testing.T, id, want string) {
 	t.Helper()
 	fullWait(t, 10*time.Second, fmt.Sprintf("%q from %s (got %q)", want, id, f.text(id)), func() bool { return strings.Contains(f.text(id), want) })
-}
-
-func fullWait(t *testing.T, d time.Duration, what string, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(d)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 func (f *fullHub) pid(t *testing.T, id string) int {
@@ -166,7 +149,7 @@ func TestFullClientStreamsResizesTypesAndStops(t *testing.T) {
 
 	h.event("herdr.client.close", "c1", ``)
 	fullWait(t, 15*time.Second, "the client process to go", func() bool { return gone(pid) })
-	if n := h.n.fullOf("c1"); n != nil {
+	if n := h.m.views.of("c1"); n != nil {
 		t.Fatal("the client is still registered after close")
 	}
 	if why, told := h.end("c1"); told {
@@ -181,40 +164,40 @@ func TestFullClientBackpressureStopsReadingUntilAcked(t *testing.T) {
 	}
 	pid := h.pid(t, "c1")
 	// With no ack the node reads at most a window and a chunk, however fast the client draws.
-	fullWait(t, 10*time.Second, "the window to fill", func() bool { return h.bytes("c1") >= fullWindow })
-	time.Sleep(500 * time.Millisecond)
+	fullWait(t, 10*time.Second, "the window to fill", func() bool { return h.bytes("c1") >= window })
+	time.Sleep(500 * time.Millisecond) // sleep-ok: a real process floods a PTY; nothing more may arrive meanwhile
 	got := h.bytes("c1")
-	if got > fullWindow+(32<<10) {
-		t.Fatalf("%d bytes went out with no ack; the window is %d", got, fullWindow)
+	if got > window+(32<<10) {
+		t.Fatalf("%d bytes went out with no ack; the window is %d", got, window)
 	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond) // sleep-ok: a real process floods a PTY; nothing more may arrive meanwhile
 	if again := h.bytes("c1"); again != got {
 		t.Fatalf("still flowing without acks: %d then %d", got, again)
 	}
 
 	// An ack for more than was sent counts for nothing (a browser cannot widen the window).
 	h.event("herdr.client.ack", "c1", `,"bytes":99999999999`)
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond) // sleep-ok: a real process floods a PTY; nothing more may arrive meanwhile
 	if again := h.bytes("c1"); again != got {
 		t.Fatalf("an impossible ack opened the window: %d then %d", got, again)
 	}
 
 	// A real ack lets it go on, up to the new limit.
 	h.event("herdr.client.ack", "c1", fmt.Sprintf(`,"bytes":%d`, got))
-	fullWait(t, 10*time.Second, "more after the ack", func() bool { return h.bytes("c1") > got+fullWindow/2 })
-	time.Sleep(300 * time.Millisecond)
-	if more := h.bytes("c1"); more > 2*fullWindow+(64<<10) {
+	fullWait(t, 10*time.Second, "more after the ack", func() bool { return h.bytes("c1") > got+window/2 })
+	time.Sleep(300 * time.Millisecond) // sleep-ok: a real process floods a PTY; nothing more may arrive meanwhile
+	if more := h.bytes("c1"); more > 2*window+(64<<10) {
 		t.Fatalf("%d bytes after one ack of %d", more, got)
 	}
 
-	h.n.closeFulls()
+	h.m.CloseAll()
 	fullWait(t, 15*time.Second, "the flooding client to go", func() bool { return gone(pid) })
 }
 
 func TestFullClientStalledBrowserEndsIt(t *testing.T) {
-	old := fullStall
-	fullStall = 300 * time.Millisecond
-	t.Cleanup(func() { fullStall = old })
+	old := stallAfter
+	stallAfter = 300 * time.Millisecond
+	t.Cleanup(func() { stallAfter = old })
 	h := newFullHub(t, fullFlood)
 	if err := h.open("c1", 100, 30); err != nil {
 		t.Fatal(err)
@@ -228,9 +211,9 @@ func TestFullClientStalledBrowserEndsIt(t *testing.T) {
 }
 
 func TestFullClientLeaseRunsOut(t *testing.T) {
-	old := fullLease
-	fullLease = 500 * time.Millisecond
-	t.Cleanup(func() { fullLease = old })
+	old := leaseTime
+	leaseTime = 500 * time.Millisecond
+	t.Cleanup(func() { leaseTime = old })
 	h := newFullHub(t, fullIdle)
 	if err := h.open("kept", 80, 24); err != nil {
 		t.Fatal(err)
@@ -248,7 +231,7 @@ func TestFullClientLeaseRunsOut(t *testing.T) {
 			case <-stop:
 				return
 			case <-time.After(100 * time.Millisecond):
-				h.n.onFullEvent("herdr.client.keepalive", json.RawMessage(`{"client_ids":["kept"]}`))
+				h.m.OnEvent("herdr.client.keepalive", json.RawMessage(`{"client_ids":["kept"]}`))
 			}
 		}
 	}()
@@ -257,7 +240,7 @@ func TestFullClientLeaseRunsOut(t *testing.T) {
 		t.Fatalf("end = %q", why)
 	}
 	fullWait(t, 15*time.Second, "the lost process to go", func() bool { return gone(lostPid) })
-	if _, ok := h.end("kept"); ok || h.n.fullOf("kept") == nil {
+	if _, ok := h.end("kept"); ok || h.m.views.of("kept") == nil {
 		t.Fatal("the client with a fresh lease was closed")
 	}
 }
@@ -271,7 +254,7 @@ func TestFullClientTheClientQuittingIsReported(t *testing.T) {
 	if why, _ := h.end("c1"); !strings.Contains(why, "exited") {
 		t.Fatalf("end = %q", why)
 	}
-	if h.n.fullOf("c1") != nil {
+	if h.m.views.of("c1") != nil {
 		t.Fatal("a client that quit is still registered")
 	}
 }
@@ -279,7 +262,7 @@ func TestFullClientTheClientQuittingIsReported(t *testing.T) {
 func TestFullClientCapAndBadRequests(t *testing.T) {
 	h := newFullHub(t, fullIdle)
 	var pids []int
-	for i := 0; i < fullMaxClients; i++ {
+	for i := 0; i < maxClients; i++ {
 		id := fmt.Sprintf("c%d", i)
 		if err := h.open(id, 80, 24); err != nil {
 			t.Fatalf("open %s: %v", id, err)
@@ -297,7 +280,7 @@ func TestFullClientCapAndBadRequests(t *testing.T) {
 	for _, bad := range []struct {
 		id         string
 		cols, rows int
-	}{{"", 80, 24}, {strings.Repeat("x", 65), 80, 24}, {"z", 0, 24}, {"z", 80, 0}, {"z", fullMaxCols + 1, 24}, {"z", 80, fullMaxRows + 1}} {
+	}{{"", 80, 24}, {strings.Repeat("x", 65), 80, 24}, {"z", 0, 24}, {"z", 80, 0}, {"z", maxCols + 1, 24}, {"z", 80, maxRows + 1}} {
 		if err := h.open(bad.id, bad.cols, bad.rows); err == nil {
 			t.Fatalf("opened %+v", bad)
 		}
@@ -308,29 +291,44 @@ func TestFullClientCapAndBadRequests(t *testing.T) {
 	h.pid(t, "again")
 
 	// The hub connection ending ends them all: none is left running.
-	h.n.closeFulls()
+	h.m.CloseAll()
 	for _, pid := range pids {
 		fullWait(t, 15*time.Second, "the process to go", func() bool { return gone(pid) })
 	}
-	if len(h.n.fulls) != 0 {
-		t.Fatalf("clients left after closeFulls: %d", len(h.n.fulls))
+	if len(h.m.views.all()) != 0 {
+		t.Fatalf("clients left after CloseAll: %d", len(h.m.views.all()))
 	}
 }
 
 func TestFullClientEventsForOtherClientsAreIgnored(t *testing.T) {
 	h := newFullHub(t, fullIdle)
-	if !h.n.onFullEvent("herdr.client.input", json.RawMessage(`{"client_id":"nobody","data":"x"}`)) {
+	if !h.m.OnEvent("herdr.client.input", json.RawMessage(`{"client_id":"nobody","data":"x"}`)) {
 		t.Fatal("a full client event was not recognised")
 	}
-	if h.n.onFullEvent("terminal.input", json.RawMessage(`{}`)) {
+	if h.m.OnEvent("terminal.input", json.RawMessage(`{}`)) {
 		t.Fatal("a terminal event was taken as a full client event")
 	}
 }
 
 func TestFullClientWithoutAHerdrSessionIsUnsupported(t *testing.T) {
-	n := &Node{state: newRecords(), hosts: herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, fullIdle), Socket: "/not/a/session.sock"})}
-	_, err := n.fullOpen(context.Background(), json.RawMessage(`{"client_id":"c","cols":80,"rows":24}`))
+	hosts := herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, fullIdle), Socket: "/not/a/session.sock"})
+	m := NewManager(&Views{}, NewLink(nil, hosts, scrub.NewSecretScrubber()), testSite{})
+	_, err := m.Open(context.Background(), json.RawMessage(`{"client_id":"c","cols":80,"rows":24}`))
 	if err == nil || !strings.HasPrefix(err.Error(), "unsupported") {
 		t.Fatalf("open = %v", err)
+	}
+}
+
+// The output goes as base64, which the connection's own hiding cannot see into.
+func TestFullClientOutputHidesHandedOverValues(t *testing.T) {
+	const value = "ghp_a-token-handed-to-an-agent"
+	h := newFullHub(t, "  echo \"out: "+value+"\"\n"+fullIdle)
+	h.hide.Add([]byte(value))
+	if err := h.open("c1", 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	h.waitText(t, "c1", "out: "+proto.Redacted)
+	if strings.Contains(h.text("c1"), value) {
+		t.Fatalf("the value went out: %q", h.text("c1"))
 	}
 }

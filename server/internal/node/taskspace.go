@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
@@ -189,7 +190,7 @@ func (n *Node) reopenWorktreeTab(ctx context.Context, h *herdrHost, staleID, cwd
 	if err != nil {
 		return nil, err
 	}
-	created := fromHerdrCreated(target.SessionName(), c)
+	created := classic.FromHerdrCreated(target.SessionName(), c)
 	if created.SlotID != "" {
 		_ = renameSlot(ctx, h, created.SlotID, tabLabel(tabName, nil))
 	}

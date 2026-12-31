@@ -50,6 +50,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/fullclient"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
@@ -324,8 +325,7 @@ type Node struct {
 	ultracodes          map[string]*ultracodeState              // independent Claude ultracode workflow book (ultracode.go)
 	heldSends           claude.HeldSends                        // messages outside Claudes held, by session
 	terms               termhost.Streams                        // the terminals streaming to the hub, and the local sockets reading along (terminal.go)
-	fulls               map[string]*fullClient                  // client id -> a full herdr client running for the web (fullclient.go)
-	focus               focusState                              // focus sync for the full views (focus.go)
+	fulls               fullclient.Views                        // the web's full herdr views, and their focus sync (terminal.go)
 	listPolicy          sessionlist.Book
 	localTranscripts    transcriptindex.LocalCache
 	transcriptMetaCache transcriptindex.MetaCache[quickMeta, *bgScan]
@@ -881,7 +881,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.streams.CloseAll()
 	defer n.mfUps.reg.AbortAll()
 	defer n.archiveStreams.closeAll()
-	defer n.closeFulls() // none of the web's full herdr clients outlives this hub connection (fullclient.go)
+	defer n.fullViews().CloseAll() // none of the web's full herdr clients outlives this hub connection
 	defer func() {
 		if n.handsOn == nil {
 			n.existingSourceProxy().Close()
@@ -893,7 +893,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 			return
 		}
 		if n.resident.ManagerEpochs().CheckRPC(ctx, &n.mgrEpoch, event) == nil &&
-			!n.receipts.Signal(event, params) && !n.mcpWaits.HandleEvent(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
+			!n.receipts.Signal(event, params) && !n.mcpWaits.HandleEvent(event, params) && !n.streams.Event(event, params) && !n.fullViews().OnEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
 			!n.onSessionsResync(event) && !n.stopLoss.HandleEvent(event, params, func() { n.stopLoss.ScheduleInterrupt(ctx, func() { _ = n.interruptStopLossMatches() }) }) {
 			n.onTerminalEvent(event, params)
 		}
@@ -2709,8 +2709,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "terminal.unwatch":
 		n.terms.Unwatch(p.SessionID)
 		return ok(nil)
-	case "herdr.client.open": // the web's full herdr view: herdr's own client in a PTY (fullclient.go)
-		return n.fullOpen(ctx, params)
+	case "herdr.client.open": // the web's full herdr view: herdr's own client in a PTY
+		return n.fullViews().Open(ctx, params)
 	case "session.image":
 		var a struct {
 			ItemID string `json:"item_id"`

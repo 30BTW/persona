@@ -231,7 +231,7 @@ func TestHerdrHostRoutesEachCallToItsSession(t *testing.T) {
 			t.Errorf("new tab in %s: %+v %v", q("w4"), created, err)
 		}
 		must("rename tab", h.RenameSlot(ctx, q("w4:t1"), "tab"))
-		must("rename space", h.RenameSpace(ctx, q("w4"), sessionLabel(session, "renamed")))
+		must("rename space", h.RenameSpace(ctx, q("w4"), classic.SessionLabel(session, "renamed")))
 		must("close", h.Close(ctx, pane, q("w4"), q("w4:t1")))
 		must("close tab", h.CloseSlot(ctx, q("w4:t1")))
 		must("resume", h.PaneReportResume(ctx, pane, termherdr.ResumeSource, "claude", sidA, []string{"claude", "--resume", sidA}))
@@ -966,47 +966,4 @@ func TestWatchEndsWithTheOwnStreamWhileTheListIsSlow(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("Watch ended %s after the own stream: the list held it up", took)
 	}
-}
-
-// A full herdr view shows one herdr server: asked to show a pane of another session it ends (opening it again
-// attaches to that session) instead of moving a focus it does not show.
-func TestFullViewEndsForAPaneOfAnotherSession(t *testing.T) {
-	n, f, _ := herdrNode(t)
-	h, fs := namedHerdr(t, f)
-	n.hosts = host.NewRegistry(h)
-	f.reply("session.snapshot", sessionSnapshot(sidA))
-	fs.build.reply("session.snapshot", sessionSnapshot(sidB))
-	fs.review.reply("session.snapshot", snapshot(nil, nil, nil, nil))
-	listSessions(t, n)
-	open := func(id, session string) *fullClient {
-		ctx, cancel := context.WithCancel(context.Background())
-		fc := &fullClient{n: n, id: id, ctx: ctx, end: cancel, gone: make(chan struct{}), session: session}
-		n.mu.Lock()
-		if n.fulls == nil {
-			n.fulls = map[string]*fullClient{}
-		}
-		n.fulls[id] = fc
-		n.mu.Unlock()
-		return fc
-	}
-	own, named := open("own-view", ""), open("build-view", "build")
-	n.focusSession("own-view", sidB) // build's agent in a view of the own server
-	select {
-	case <-own.gone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the own server's view was not ended for a pane of build")
-	}
-	if tr := fs.build.trace("pane.focus"); len(tr) != 0 {
-		t.Errorf("focus moved in build for a view that does not show it: %v", tr)
-	}
-	n.focusSession("build-view", sidB) // the view of build shows it
-	if tr := fs.build.trace("pane.focus"); len(tr) != 1 {
-		t.Errorf("build focus %v", tr)
-	}
-	select {
-	case <-named.gone:
-		t.Error("the view of build ended for one of its own panes")
-	default:
-	}
-	named.stop("", false)
 }

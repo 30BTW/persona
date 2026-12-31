@@ -1,6 +1,6 @@
 //go:build !windows
 
-package node
+package fullclient
 
 import (
 	"context"
@@ -14,31 +14,29 @@ func focusCalls(f *fakeHerdr) []string {
 }
 
 func TestFocusRequestMovesHerdrFocusAndIsRememberedAsOurs(t *testing.T) {
-	n, f, show, pushes := focusNode(t)
-	fo := focuserOf(t, n)
+	m, f, show, pushes := focusViews(t)
+	fo := focuserOf(t, m)
 	ctx := context.Background()
-	n.reportFocus(ctx, fo)
-	n.mu.Lock()
-	n.fulls = map[string]*fullClient{"hc_1": {id: "hc_1"}}
-	n.mu.Unlock()
+	m.reportFocus(ctx, fo)
+	m.views.show(&client{id: "hc_1"})
 	f.reset()
 
 	// A plain shell by its address.
-	n.onFocusRequest(json.RawMessage(`{"client_id":"hc_1","session_id":"pane:w2:p3"}`))
+	m.requestFocus(json.RawMessage(`{"client_id":"hc_1","session_id":"pane:w2:p3"}`))
 	fullWait(t, 3*time.Second, "pane.focus", func() bool { return len(focusCalls(f)) > 0 })
 	if got := focusCalls(f); len(got) != 1 || got[0] != `pane.focus {"pane_id":"w2:p3"}` {
 		t.Fatalf("herdr calls = %v", got)
 	}
 	// The echo of our own focus comes back as Persona's, naming the view that asked.
 	show("w2", "w2:t1", "w2:p3")
-	n.reportFocus(ctx, fo)
+	m.reportFocus(ctx, fo)
 	if p := nextFocus(t, pushes); p["source"] != "persona" || p["client_id"] != "hc_1" || p["pane_id"] != "w2:p3" {
 		t.Fatalf("the echo = %v", p)
 	}
 
 	// An agent by its session id.
 	f.reset()
-	n.onFocusRequest(json.RawMessage(`{"client_id":"hc_1","session_id":"` + sidA + `"}`))
+	m.requestFocus(json.RawMessage(`{"client_id":"hc_1","session_id":"` + sidA + `"}`))
 	fullWait(t, 3*time.Second, "pane.focus", func() bool { return len(focusCalls(f)) > 0 })
 	if got := focusCalls(f); len(got) != 1 || got[0] != `pane.focus {"pane_id":"w1:p1"}` {
 		t.Fatalf("herdr calls = %v", got)
@@ -46,28 +44,24 @@ func TestFocusRequestMovesHerdrFocusAndIsRememberedAsOurs(t *testing.T) {
 }
 
 func TestFocusRequestIsRefusedWithoutAViewOrForAPaneThatIsNotThere(t *testing.T) {
-	n, f, _, _ := focusNode(t)
+	m, f, _, _ := focusViews(t)
 	f.reset()
-	n.onFocusRequest(json.RawMessage(`{"client_id":"hc_nobody","session_id":"pane:w2:p3"}`))
-	n.mu.Lock()
-	n.fulls = map[string]*fullClient{"hc_1": {id: "hc_1"}}
-	n.mu.Unlock()
-	n.onFocusRequest(json.RawMessage(`{"client_id":"hc_1","session_id":"pane:w9:p9"}`))
-	n.onFocusRequest(json.RawMessage(`{"client_id":"hc_1","session_id":""}`))
-	time.Sleep(300 * time.Millisecond)
+	m.requestFocus(json.RawMessage(`{"client_id":"hc_nobody","session_id":"pane:w2:p3"}`))
+	m.views.show(&client{id: "hc_1"})
+	m.requestFocus(json.RawMessage(`{"client_id":"hc_1","session_id":"pane:w9:p9"}`))
+	m.requestFocus(json.RawMessage(`{"client_id":"hc_1","session_id":""}`))
+	time.Sleep(300 * time.Millisecond) // sleep-ok: the queue runs on its own; herdr must not be asked meanwhile
 	if got := focusCalls(f); len(got) != 0 {
 		t.Fatalf("herdr was asked to focus: %v", got)
 	}
 }
 
 func TestFocusRequestsOfOneViewReplaceEachOther(t *testing.T) {
-	n, f, _, _ := focusNode(t)
-	n.mu.Lock()
-	n.fulls = map[string]*fullClient{"hc_1": {id: "hc_1"}}
-	n.mu.Unlock()
+	m, f, _, _ := focusViews(t)
+	m.views.show(&client{id: "hc_1"})
 	f.reset()
 	for _, id := range []string{"pane:w1:p2", "pane:w2:p3", sidA} {
-		n.onFocusRequest(json.RawMessage(`{"client_id":"hc_1","session_id":"` + id + `"}`))
+		m.requestFocus(json.RawMessage(`{"client_id":"hc_1","session_id":"` + id + `"}`))
 	}
 	fullWait(t, 3*time.Second, "the last focus", func() bool {
 		got := focusCalls(f)
@@ -76,16 +70,12 @@ func TestFocusRequestsOfOneViewReplaceEachOther(t *testing.T) {
 }
 
 func TestFocusFallsBackToWorkspaceAndTabOnAnOlderHerdr(t *testing.T) {
-	n, f, _, _ := focusNode(t)
-	n.mu.Lock()
-	n.fulls = map[string]*fullClient{"hc_1": {id: "hc_1"}}
-	n.mu.Unlock()
-	f.handle("pane.focus", func(map[string]any) any {
-		return herdrFail{Code: "invalid_request", Message: "unknown variant `pane.focus`"}
-	})
+	m, f, _, _ := focusViews(t)
+	m.views.show(&client{id: "hc_1"})
+	f.reply("pane.focus", herdrFail{Code: "invalid_request", Message: "unknown variant `pane.focus`"})
 	f.reply("pane.get", map[string]any{"pane": map[string]any{"pane_id": "w2:p3", "tab_id": "w2:t1", "workspace_id": "w2"}})
 	f.reset()
-	n.onFocusRequest(json.RawMessage(`{"client_id":"hc_1","session_id":"pane:w2:p3"}`))
+	m.requestFocus(json.RawMessage(`{"client_id":"hc_1","session_id":"pane:w2:p3"}`))
 	want := []string{`pane.focus {"pane_id":"w2:p3"}`, `pane.get {"pane_id":"w2:p3"}`, `workspace.focus {"workspace_id":"w2"}`, `tab.focus {"tab_id":"w2:t1"}`}
 	fullWait(t, 3*time.Second, "the fallback", func() bool { return len(focusCalls(f)) >= len(want) })
 	got := focusCalls(f)

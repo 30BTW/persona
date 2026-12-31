@@ -417,7 +417,7 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 var engineDrivers = engineRegistry{
 	proto.EngineHerdr: {newHost: openHerdrHost, watch: func(node *Node, ctx context.Context) {
 		go node.watchHerdr(ctx)
-		go node.watchFocus(ctx)
+		go node.fullViews().WatchFocus(ctx)
 	}},
 	proto.EngineHerdrCore: {newHost: func(logf engineLog) host.Host {
 		client := herdrcore.New()
