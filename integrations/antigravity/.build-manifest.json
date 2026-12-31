@@ -165,9 +165,9 @@
       "outSha256": "425d579fd99f28f81fe40513d1a3ffa6302688b224ba6cf25783519a07d47717"
     },
     "src/runtime.js": {
-      "srcSha256": "c5f6f248f443053927cd127ed87f24d2e8f6cf330cc22a6ee5aeadbdbe4e741b",
+      "srcSha256": "942915b9ed4d937c1a505abed521c25db512436019e5d47af47ba0f4d960e4de",
       "out": "lib/runtime.js",
-      "outSha256": "f36fda8a91f27ef78484978afbe64e729ed551bdde192a72faff779d836f3fe7"
+      "outSha256": "3330a089ad089a0e534c18acf380cc97a082d8d3bbe716f1d8b2085f43eb33f8"
     },
     "src/session-state.ts": {
       "srcSha256": "53ffcfec6da210eb2450d47540fac6b049fdb825d6675c21020f27636790ba32",

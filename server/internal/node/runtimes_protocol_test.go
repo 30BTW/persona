@@ -283,6 +283,68 @@ func TestRuntimeDeltaWaitsForPendingDelta(t *testing.T) {
 	})
 }
 
+func TestRuntimeItemsCommittedWatermarkCapsCursor(t *testing.T) {
+	n, hub := runtimeNode(t)
+	rt, _ := listedRuntime(t, n, "committed")
+	if _, err := nodeCall(t, n, "session.watch", map[string]any{"session_id": "committed", "since_seq": 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.peer.Notify("session.items", json.RawMessage(`{"session_id":"committed","items":[],"to_seq":5,"committed_to_seq":4}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "committed push forwarded", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.items) == 1
+	})
+	if got := n.hubWatches().Cursor("committed"); got != 4 {
+		t.Fatalf("cursor after committed push = %d, want 4", got)
+	}
+	_ = rt.conn.Close()
+	waitFor(t, "runtime gone", func() bool { return n.runtimes.ownerOf("committed") == nil })
+	next, _ := listedRuntime(t, n, "committed")
+	waitFor(t, "runtime rewatched", func() bool { return len(next.got("session.watch")) == 1 })
+	var watch struct {
+		SinceSeq int `json:"since_seq"`
+	}
+	if err := json.Unmarshal(next.got("session.watch")[0], &watch); err != nil {
+		t.Fatal(err)
+	}
+	if watch.SinceSeq != 4 {
+		t.Fatalf("rewatch since_seq = %d, want 4", watch.SinceSeq)
+	}
+	if err := next.peer.Notify("session.items", json.RawMessage(`{"session_id":"committed","items":[],"to_seq":5}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "persisted push forwarded", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.items) == 2
+	})
+	if got := n.hubWatches().Cursor("committed"); got != 5 {
+		t.Fatalf("cursor after persisted push = %d, want 5", got)
+	}
+}
+
+func TestRuntimeItemsCommittedWatermarkZero(t *testing.T) {
+	n, hub := runtimeNode(t)
+	rt, _ := listedRuntime(t, n, "zero")
+	if _, err := nodeCall(t, n, "session.watch", map[string]any{"session_id": "zero", "since_seq": 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.peer.Notify("session.items", json.RawMessage(`{"session_id":"zero","items":[],"to_seq":5,"committed_to_seq":0}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "zero-watermark push forwarded", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.items) == 1
+	})
+	if got := n.hubWatches().Cursor("zero"); got != 0 {
+		t.Fatalf("cursor after committed_to_seq 0 = %d, want 0", got)
+	}
+}
+
 // A push read before another connection took the session over must not move the cursor its successor is asked from.
 func TestRuntimeWatchReplacedConnectionCannotMoveTheCursor(t *testing.T) {
 	n, _ := runtimeNode(t)

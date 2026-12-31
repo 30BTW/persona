@@ -116,6 +116,63 @@ func TestRuntimeItemsHistoryPrunedWithCursor(t *testing.T) {
 	}
 }
 
+func TestRuntimeItemsCommittedWatermarkCapsCursor(t *testing.T) {
+	n, m := newWatchNode(t)
+	m.addWatcher(context.Background(), "s1")
+	m.onEvent("session.items", json.RawMessage(`{"session_id":"s1","items":[],"to_seq":5,"committed_to_seq":4}`))
+	m.mu.Lock()
+	seq := m.lastSeq["s1"]
+	m.mu.Unlock()
+	if seq != 4 {
+		t.Fatalf("lastSeq after committed push = %d, want 4", seq)
+	}
+	m.mu.Lock()
+	delete(m.nodeWatch, "s1")
+	m.mu.Unlock()
+	if _, err := m.syncWatchOnce(context.Background(), "s1"); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	since := n.since["s1"]
+	n.mu.Unlock()
+	if since != 4 {
+		t.Fatalf("syncWatchOnce since_seq = %d, want 4", since)
+	}
+	m.watchAgainFresh(context.Background(), "s1")
+	n.mu.Lock()
+	since = n.since["s1"]
+	n.mu.Unlock()
+	if since != 4 {
+		t.Fatalf("watchAgainFresh since_seq = %d, want 4", since)
+	}
+	m.onEvent("session.items", json.RawMessage(`{"session_id":"s1","items":[],"to_seq":5}`))
+	m.mu.Lock()
+	seq = m.lastSeq["s1"]
+	m.mu.Unlock()
+	if seq != 5 {
+		t.Fatalf("lastSeq after persisted push = %d, want 5", seq)
+	}
+}
+
+func TestRuntimeItemsCommittedWatermarkZero(t *testing.T) {
+	n, m := newWatchNode(t)
+	m.addWatcher(context.Background(), "s1")
+	m.onEvent("session.items", json.RawMessage(`{"session_id":"s1","items":[],"to_seq":5,"committed_to_seq":0}`))
+	m.mu.Lock()
+	seq := m.lastSeq["s1"]
+	m.mu.Unlock()
+	if seq != 0 {
+		t.Fatalf("lastSeq after committed_to_seq 0 = %d, want 0", seq)
+	}
+	m.watchAgainFresh(context.Background(), "s1")
+	n.mu.Lock()
+	since := n.since["s1"]
+	n.mu.Unlock()
+	if since != 0 {
+		t.Fatalf("watchAgainFresh since_seq = %d, want 0", since)
+	}
+}
+
 func TestRuntimeWatchSendsKnownHistory(t *testing.T) {
 	n, m := newWatchNode(t)
 	m.addWatcher(context.Background(), "s1")

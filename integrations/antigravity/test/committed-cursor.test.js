@@ -144,3 +144,64 @@ test('AGY session.items exposes committed_to_seq during active synthetic turns a
   assert.equal(pastInflated.to_seq, 6)
   assert.notEqual(pastInflated.history, liveTail.history)
 })
+
+test('AGY live session.items pushes carry committed_to_seq and settle without it on same-seq export', { timeout: 20_000 }, async (t) => {
+  const { node, directory, update, promptCount } = await fixture(t)
+  const logs = join(directory, 'config', 'brain', RAW, '.system_generated', 'logs')
+  mkdirSync(logs, { recursive: true })
+  const file = join(logs, 'transcript_full.jsonl')
+  const writeExport = (steps) => writeFileSync(file, `${steps.map((s) => JSON.stringify(s)).join('\n')}\n`)
+  const t1 = '2026-11-30T10:00:00.000Z'
+  const t2 = '2026-11-30T10:01:00.000Z'
+
+  // Seed Turn 1 as committed transcript (steps 0..1 -> to_seq = 2).
+  const turn1 = [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: t1, content: 'first prompt' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: t1, content: 'first reply' },
+  ]
+  writeExport(turn1)
+  const idleTail = await node.peer.call('session.items', { session_id: SESSION, limit: 1, lazy_images: true })
+  assert.equal(idleTail.to_seq, 2)
+  assert.equal(idleTail.committed_to_seq, undefined, 'idle exported transcript omits committed_to_seq')
+
+  const baseCount = node.all('session.items').length
+
+  // Start Turn 2 with no tool calls: thinking then text on the same planner step (seq 4).
+  await node.peer.call('session.send', { session_id: SESSION, text: 'plain turn', client_msg_id: 'app-plain-1' })
+  await promptCount(1)
+  update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'planning answer' } })
+
+  const thoughtFrame = await until('live thinking push reaches seq 4', () =>
+    node.all('session.items').slice(baseCount).find((frame) =>
+      (frame.items ?? []).some((it) => it.kind === 'thinking' && it.seq === 4 && it.text.includes('planning answer'))),
+  5_000)
+  assert.equal(thoughtFrame.to_seq, 4)
+  assert.equal(thoughtFrame.committed_to_seq, 2, 'live push anchors the watermark at the exported prefix')
+
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'final answer body' } })
+
+  // Live reply text streams via session.delta while seq 4 stays synthetic with thinking only.
+  await until('live reply delta emitted', () =>
+    node.all('session.delta').some((delta) => delta.text === 'final answer body'),
+  5_000)
+
+  // Turn 2 exports to the same steps 0..3 (thinking + text on step 3), so to_seq stays 4 and history does not rotate.
+  writeExport([
+    ...turn1,
+    { step_index: 2, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: t2, content: 'plain turn' },
+    { step_index: 3, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: t2, thinking: 'planning answer', content: 'final answer body' },
+  ])
+  update({ end: true })
+
+  const settledFrame = await until('export settles at seq 4 without a watermark', () =>
+    node.all('session.items').slice(baseCount).find((frame) =>
+      frame.to_seq === 4 && !('committed_to_seq' in frame) &&
+      (frame.items ?? []).some((it) => it.role === 'assistant' && it.kind === 'text' && it.seq === 4 && it.text === 'final answer body')),
+  5_000)
+  assert.equal(settledFrame.history, thoughtFrame.history, 'same-seq export does not rotate history')
+  assert.equal('committed_to_seq' in settledFrame, false)
+
+  const finalPage = await node.peer.call('session.items', { session_id: SESSION, limit: 10, lazy_images: true })
+  assert.ok(finalPage.items.some((it) => it.role === 'assistant' && it.kind === 'text' && it.text === 'final answer body'))
+  assert.equal(finalPage.committed_to_seq, undefined, 'settled transcript query omits committed_to_seq')
+})
