@@ -114,6 +114,10 @@ func (o settingsObject) object(key string) settingsObject {
 	if raw, ok := o[key]; ok {
 		_ = json.Unmarshal(raw, &object)
 	}
+	// A JSON null decodes to a nil map; callers write into it, so keep it usable.
+	if object == nil {
+		object = settingsObject{}
+	}
 	return object
 }
 
