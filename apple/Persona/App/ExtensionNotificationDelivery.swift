@@ -15,7 +15,11 @@ import UIKit
             }
         }
         delivery.work = Task {
-            await ExtensionNotificationHandler.handle(event, deps: ExtensionNotificationHandler.live(AppModel.shared))
+            let deps = ExtensionNotificationHandler.live(AppModel.shared) {
+                // The foreground form can outlive the notification delegate's time budget.
+                delivery.finish(cancel: false)
+            }
+            await ExtensionNotificationHandler.handle(event, deps: deps)
             delivery.finish(cancel: false)
         }
     }

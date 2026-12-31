@@ -31,6 +31,7 @@ nonisolated struct WatchIntakeReading: Codable, Equatable, Sendable {
     var items: [String]?
     /// Quick snapshots are authoritative only until the hub's bounded expiry; legacy answers leave this nil.
     var validUntil: Date?
+    var proteinValidUntil: Date?
 
     func contains(_ kind: WatchIntakeKind) -> Bool { items?.contains(kind.rawValue) ?? true }
 
@@ -41,6 +42,7 @@ nonisolated struct WatchIntakeReading: Codable, Equatable, Sendable {
     func portion(_ kind: WatchIntakeKind, at date: Date) -> Portion? {
         // A new day or an expired snapshot has no confirmed total. Never turn that uncertainty into "0 today".
         guard !isExpired(at: date) else { return nil }
+        if kind == .protein, let proteinValidUntil, date >= proteinValidUntil { return nil }
         return kind == .water ? water : protein
     }
 
@@ -271,22 +273,9 @@ nonisolated enum WatchIntakeTimeline {
             let place = try await quick.discover(extension: "health", shortcut: "water_today",
                                                  source: source, occurrenceRef: nil)
             let answer = try await quick.snapshot(place: place)
-            var protein: WatchIntakeReading.Portion?
-            var items: [String]?
-            // The bounded quick snapshot carries water only. Preserve the existing protein complication when the
-            // legacy summary is available for the same authoritative day; its failure never substitutes water data.
-            if features.contains("health_intake") {
-                let client = ExtensionSurfaceClient(credential: state.credential, transport: transport)
-                let legacyAnswer: WatchIntakeReading.Answer? = try? await client.request(
-                    "/api/v1/assistant/health/intake",
-                    query: [.init(name: "space", value: "health"), .init(name: "days", value: "1")])
-                if let legacyAnswer, let legacy = try? WatchIntakeReading(legacyAnswer, at: now),
-                   legacy.nextDay == JSON.parseDate(answer.dayEnd ?? ""), legacy.zone == answer.timezone {
-                    protein = legacy.protein
-                    items = legacy.items
-                }
-            }
-            let reading = try quickReading(answer, at: now, protein: protein, items: items)
+            var reading = try quickReading(answer, at: now)
+            // A missing or unreadable protein snapshot must never invalidate fresh water.
+            try? await addProtein(to: &reading, quick: quick, source: source, features: features, now: now)
             try Task.checkCancellation()
             let current = surfaces.read()
             guard current.groups[id]?.generation == state.generation,
@@ -364,14 +353,49 @@ nonisolated enum WatchIntakeTimeline {
         return entry
     }
 
-    private static func quickReading(_ snapshot: ExtensionQuickSnapshot, at now: Date,
-                                     protein: WatchIntakeReading.Portion? = nil,
-                                     items: [String]? = nil) throws -> WatchIntakeReading {
+    private static func addProtein(to reading: inout WatchIntakeReading, quick: ExtensionQuickActionClient,
+                                   source: String, features: Set<String>, now: Date) async throws {
+        let place: ExtensionShortcutPlace
+        do {
+            place = try await quick.discover(extension: "health", shortcut: "protein_today",
+                                             source: source, occurrenceRef: nil)
+        } catch let error as ExtensionQuickError where error.kind == .notFound && features.contains("health_intake") {
+            let answer: WatchIntakeReading.Answer = try await quick.api.request(
+                "/api/v1/assistant/health/intake",
+                query: [.init(name: "space", value: "health"), .init(name: "days", value: "1")])
+            let legacy = try WatchIntakeReading(answer, at: now)
+            guard legacy.nextDay == reading.nextDay, legacy.zone == reading.zone else { return }
+            reading.items = legacy.items
+            reading.protein = legacy.contains(.protein) ? legacy.protein : nil
+            return
+        }
+        let snapshot = try await quick.snapshot(place: place)
+        guard let expiry = JSON.parseDate(snapshot.validUntil), expiry > now, expiry <= reading.nextDay,
+              snapshot.dayEnd.flatMap(JSON.parseDate) == reading.nextDay,
+              snapshot.timezone == reading.zone else { return }
+        let metrics = snapshot.metrics.filter { $0.id == "protein_today" }
+        if let metric = metrics.first {
+            guard metrics.count == 1, metric.unit == "g" else { return }
+            reading.protein = try portion(metric)
+            reading.items = ["water", "protein"]
+        } else {
+            reading.items = ["water"]
+        }
+        reading.proteinValidUntil = expiry
+    }
+
+    private static func quickReading(_ snapshot: ExtensionQuickSnapshot, at now: Date) throws -> WatchIntakeReading {
         guard let metric = snapshot.metrics.first(where: { $0.id == "water_today" }),
-              (0...8).contains(metric.scale), let goal = metric.goal,
               let validUntil = JSON.parseDate(snapshot.validUntil), validUntil > now,
               let dayEnd = snapshot.dayEnd.flatMap(JSON.parseDate), dayEnd > now,
               let zone = snapshot.timezone, TimeZone(identifier: zone) != nil else {
+            throw ExtensionQuickError(kind: .malformed)
+        }
+        return try .init(water: portion(metric), nextDay: dayEnd, zone: zone, validUntil: min(validUntil, dayEnd))
+    }
+
+    private static func portion(_ metric: ExtensionQuickMetric) throws -> WatchIntakeReading.Portion {
+        guard (0...8).contains(metric.scale), let goal = metric.goal else {
             throw ExtensionQuickError(kind: .malformed)
         }
         let divisor = pow(10.0, Double(metric.scale))
@@ -380,8 +404,7 @@ nonisolated enum WatchIntakeTimeline {
         guard today.isFinite, today >= 0, goalValue.isFinite, goalValue >= 0 else {
             throw ExtensionQuickError(kind: .malformed)
         }
-        return .init(water: .init(today: today, goal: goalValue), protein: protein,
-                     nextDay: dayEnd, zone: zone, items: items, validUntil: min(validUntil, dayEnd))
+        return .init(today: today, goal: goalValue)
     }
 
     static func timeline(_ entry: WatchIntakeEntry) -> Timeline<WatchIntakeEntry> {
@@ -404,6 +427,12 @@ nonisolated enum WatchIntakeTimeline {
             var next = entry; next.date = boundary; next.cached = true; next.expired = true
             entries.append(next)
             nextRefresh = min(nextRefresh, boundary)
+        }
+        if let expiry = entry.reading?.proteinValidUntil, expiry > entry.date, expiry < nextRefresh {
+            var expiredProtein = entry
+            expiredProtein.date = expiry
+            entries.insert(expiredProtein, at: 1)
+            nextRefresh = expiry
         }
         return Timeline(entries: entries, policy: .after(nextRefresh))
     }

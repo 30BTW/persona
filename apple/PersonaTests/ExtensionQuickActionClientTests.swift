@@ -46,6 +46,23 @@ import PersonaExtensionWire
             ticket: nil, ticketExpiresAt: nil, receipt: receipt, failure: nil, retriedNotFound: false)
     }
 
+    @Test func discoveredNotificationRejectsInvalidInputBeforeSavingOrPreparing() async throws {
+        let hub = QuickHub(now: now)
+        let fixture = try fixture(hub: hub)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let occurrence = "occurrence-123456"
+        let place = try await fixture.client.discover(extension: "health", shortcut: "reminder_log",
+                                                       source: "notification", occurrenceRef: occurrence)
+        #expect(place.quick?.inputKind == "integer")
+        for input in [ExtensionQuickInput(integer: 0), .init(integer: 3001), .init(text: "250")] {
+            await #expect(throws: ExtensionQuickError.self) {
+                try await fixture.client.perform(place: place, source: "notification", input: input, occurrenceRef: occurrence)
+            }
+        }
+        #expect(fixture.store.savedOperations().isEmpty)
+        #expect(await hub.snapshot().modes == ["discovery"])
+    }
+
     @Test func lostExecuteQueriesTheSameOperationAndOccurrenceWithoutANewPrepare() async throws {
         let hub = QuickHub(now: now)
         let fixture = try fixture(hub: hub)
@@ -295,7 +312,9 @@ actor QuickHub {
                                                 quick: spec(input: "integer", min: 1, max: 3000))
             let today = ExtensionShortcutPlace(extension: "health", id: "water_today", title: "Today",
                                                quick: spec(input: "none", requiresOccurrence: false))
-            let answer = ExtensionShortcutPlaces(shortcuts: [place, tell, drink, amount, today])
+            let log = ExtensionShortcutPlace(extension: "health", id: "reminder_log", title: "Log water",
+                                              quick: spec(input: "integer", min: 1, max: 3000, requiresOccurrence: true))
+            let answer = ExtensionShortcutPlaces(shortcuts: [place, tell, drink, amount, today, log])
             return (try JSONEncoder().encode(answer), response)
         }
         let body = try #require(request.httpBody)

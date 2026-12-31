@@ -553,6 +553,12 @@ final class AppModel {
     }
     /// The extension page opened from a notification, widget or shortcut; not written to UserDefaults.
     var extensionOpen: ExtensionSystemOpen?
+    var extensionQuickPrompt: ExtensionQuickPrompt? {
+        didSet {
+            // Swipe dismissal and replacement both release the original notification for another tap.
+            if oldValue !== extensionQuickPrompt { oldValue?.finish(nil) }
+        }
+    }
     /// What a chat's model last did on each Mac (`ComputerActivity`), kept by the open chat: the live screen shows it
     /// over the picture.
     var computerActivities: [MachineRef: ComputerActivity] = [:]

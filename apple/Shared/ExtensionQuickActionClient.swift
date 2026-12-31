@@ -233,13 +233,19 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
         .init(group: group, credential: credential, manager: manager, installation: installation, generation: generation)
     }
 
-    func discover(extension extensionID: String, shortcut shortcutID: String, source: String,
+    @concurrent func discover(extension extensionID: String, shortcut shortcutID: String, source: String,
                   occurrenceRef: String?) async throws -> ExtensionShortcutPlace {
         try authorizationUnchanged()
         let places = try await api.shortcutCatalog(enabled: true, includeQuick: true).shortcuts
         try authorizationUnchanged()
-        guard let place = places.first(where: { $0.extension == extensionID && $0.id == shortcutID }),
-              let spec = place.quick else { throw ExtensionQuickError(kind: .denied) }
+        // Only a successful catalog without this shortcut signals an older hub. A rejected declaration is not absence.
+        guard let place = places.first(where: { $0.extension == extensionID && $0.id == shortcutID }) else {
+            // A lossy decode, empty catalog or revoked extension is not evidence of a missing sibling.
+            guard places.contains(where: { $0.extension == extensionID && $0.quick != nil }) else {
+                throw ExtensionQuickError(kind: .denied)
+            }
+            throw ExtensionQuickError(kind: .notFound)
+        }
         guard valid(place: place, source: source, occurrenceRef: occurrenceRef) else {
             throw ExtensionQuickError(kind: .denied)
         }
@@ -254,7 +260,7 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
         return try await snapshot(place: place)
     }
 
-    func snapshot(place: ExtensionShortcutPlace) async throws -> ExtensionQuickSnapshot {
+    @concurrent func snapshot(place: ExtensionShortcutPlace) async throws -> ExtensionQuickSnapshot {
         let result = try await call(place: place, mode: ExtensionQuickMode.snapshot, operationID: nil,
                                     occurrenceRef: nil, input: nil, ticket: nil)
         guard let snapshot = result.snapshot else {
@@ -272,7 +278,23 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
         let resolvedSource = source ?? ExtensionQuickSource.resolve(credential: credential, occurrenceRef: occurrenceRef)
         let place = try await discover(extension: extensionID, shortcut: shortcutID,
                                        source: resolvedSource, occurrenceRef: occurrenceRef)
-        let declaration = Self.fingerprint(place.quick!)
+        return try await perform(place: place, source: resolvedSource, input: input, occurrenceRef: occurrenceRef,
+                                 operationID: requestedID, now: now)
+    }
+
+    /// Use the exact declaration presented to the user. Check the pairing again after the sheet closes.
+    @concurrent func perform(place: ExtensionShortcutPlace, source resolvedSource: String,
+                             input: ExtensionQuickInput?, occurrenceRef: String?,
+                             operationID requestedID: String? = nil, now: Date? = nil) async throws -> ExtensionQuickReceipt {
+        try Task.checkCancellation()
+        try authorizationUnchanged()
+        guard valid(place: place, source: resolvedSource, occurrenceRef: occurrenceRef), let spec = place.quick else {
+            throw ExtensionQuickError(kind: .denied)
+        }
+        let extensionID = place.extension
+        let shortcutID = place.id
+        let now = now ?? clock()
+        let declaration = Self.fingerprint(spec)
         let operationID: String
         if let requestedID {
             guard Self.validOperation(requestedID) else { throw ExtensionQuickError(kind: .invalid) }
@@ -321,7 +343,7 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
             }
             guard old.declaration == declaration else { throw ExtensionQuickError(kind: .conflict) }
         } else {
-            guard validInput(input, spec: place.quick!) else { throw ExtensionQuickError(kind: .invalid) }
+            guard Self.validInput(input, spec: spec) else { throw ExtensionQuickError(kind: .invalid) }
             operation = base(operationID: operationID, extensionID: extensionID, shortcutID: shortcutID,
                              source: resolvedSource, occurrenceRef: occurrenceRef, input: input,
                              declaration: declaration, now: now)
@@ -463,6 +485,28 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
               createdAt: now, updatedAt: now, phase: .preparing)
     }
 
+    /// The wire decoder tolerates older payloads by supplying zero for missing or ill-typed numbers.
+    /// A snapshot must distinguish an explicit zero from a damaged metric before applying those defaults.
+    private struct SnapshotResponse: Decodable {
+        let result: ExtensionQuickResult
+        private enum Key: CodingKey { case quick, snapshot, metrics, id, value, scale, unit }
+
+        init(from decoder: Decoder) throws {
+            let root = try decoder.container(keyedBy: Key.self)
+            let quick = try root.nestedContainer(keyedBy: Key.self, forKey: .quick)
+            let snapshot = try quick.nestedContainer(keyedBy: Key.self, forKey: .snapshot)
+            var metrics = try snapshot.nestedUnkeyedContainer(forKey: .metrics)
+            while !metrics.isAtEnd {
+                let metric = try metrics.nestedContainer(keyedBy: Key.self)
+                _ = try metric.decode(String.self, forKey: .id)
+                _ = try metric.decode(Int64.self, forKey: .value)
+                _ = try metric.decode(Int.self, forKey: .scale)
+                _ = try metric.decode(String.self, forKey: .unit)
+            }
+            result = try root.decode(ExtensionQuickResult.self, forKey: .quick)
+        }
+    }
+
     private func call(place: ExtensionShortcutPlace, mode: String, operationID: String?,
                       occurrenceRef: String?, input: ExtensionQuickInput?, ticket: String?) async throws -> ExtensionQuickResult {
         var quick = ExtensionQuickRequest(mode: mode,
@@ -471,6 +515,10 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
         quick.caller = nil
         let body = ExtensionShortcutRequest(quick: quick, context: .here())
         let path = "/api/v1/extensions/\(place.extension)/-/shortcut/\(place.id)"
+        if mode == ExtensionQuickMode.snapshot {
+            let response: SnapshotResponse = try await api.request(path, body: body, method: "POST")
+            return response.result
+        }
         let result: ExtensionShortcutResult = try await api.request(path, body: body, method: "POST")
         guard let result = result.quick else { throw ExtensionQuickError(kind: .malformed) }
         return result
@@ -504,19 +552,17 @@ nonisolated struct ExtensionQuickActionClient: Sendable {
         return true
     }
 
-    private func validInput(_ input: ExtensionQuickInput?, spec: ExtensionQuickActionSpec) -> Bool {
+    static func validInput(_ input: ExtensionQuickInput?, spec: ExtensionQuickActionSpec) -> Bool {
         switch spec.inputKind {
         case ExtensionQuickInputKind.none:
             return input == nil
         case ExtensionQuickInputKind.option:
             guard let input, let option = input.optionId, !option.isEmpty, input.integer == nil, input.text == nil,
                   (1...64).contains(option.utf8.count) else { return false }
-            return option.allSatisfy { $0.isLetter || $0.isNumber || "._:-".contains($0) }
+            return option.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._:-".contains($0)) }
         case ExtensionQuickInputKind.integer:
             guard let input, let value = input.integer, input.optionId == nil, input.text == nil else { return false }
-            if let min = spec.min, value < Int64(min) { return false }
-            if let max = spec.max, value > Int64(max) { return false }
-            return true
+            return value >= Int64(spec.min ?? -1_000_000_000) && value <= Int64(spec.max ?? 1_000_000_000)
         case ExtensionQuickInputKind.text:
             guard let input, let text = input.text, !text.isEmpty, input.optionId == nil, input.integer == nil,
                   text.utf8.count <= (spec.maxTextBytes ?? 0), !text.contains("\0") else { return false }

@@ -1,11 +1,143 @@
 import Foundation
 import Testing
+import SwiftUI
 import UserNotifications
 @testable import Persona
 import PersonaWire
 import PersonaExtensionWire
 
 @MainActor struct ExtensionNotificationActionsTests {
+    @Test func typedInputChecksIntegerLimitsUTF8BytesAndListedOptions() {
+        func prompt(_ kind: String) -> ExtensionQuickPrompt {
+            ExtensionQuickPrompt(title: "Example", spec: .init(inputKind: kind, min: -2, max: 7, maxTextBytes: 4),
+                                 options: [.init(id: "first", label: "First")], reply: { _ in })
+        }
+        let integer = prompt("integer")
+        #expect(integer.input("-2")?.integer == -2 && integer.input("7")?.integer == 7)
+        for invalid in ["", "-3", "8", "1.5", "99999999999999999999"] {
+            #expect(integer.input(invalid) == nil)
+        }
+        let text = prompt("text")
+        #expect(text.input("🌿")?.text == "🌿")
+        #expect(text.input("🌿a") == nil && text.input("") == nil && text.input("a\0") == nil)
+        let option = prompt("option")
+        #expect(option.input("first")?.optionId == "first")
+        #expect(option.input("First") == nil && option.input("unknown") == nil)
+    }
+
+    @Test(arguments: ["reminder_log", "health_tell", "water_drink"])
+    func cancelledPromptCanReopenAndOnlyConfirmedInputReachesTheReceipt(_ shortcut: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let surfaces = ExtensionSurfaceStore(root: root)
+        let credential = ExtensionSurfaceCredential(url: URL(string: "https://hub.example.com")!,
+                                                    token: "fixture-token", deviceID: "phone", name: "Phone")
+        try surfaces.replaceCredentials(["": credential])
+        let state = try #require(surfaces.read().groups[""])
+        let now = Date.now
+        let hub = QuickHub(now: now)
+        let store = ExtensionQuickActionStore(root: nil)
+        let client = ExtensionQuickActionClient(group: "", state: state, surfaces: surfaces, store: store,
+                                                transport: { try await hub.handle($0) }, clock: { now })
+        let legacy = FakeHub()
+        let occurrence = "occurrence-123456"
+        let info: [AnyHashable: Any] = ["extension_notification": [
+            "extension": "health", "actions": [["id": "log", "title": "Log", "foreground": true,
+                "quick": ["shortcut": shortcut, "occurrence_ref": occurrence]]]]]
+        let event = try #require(ExtensionNotificationEvent(id: UUID().uuidString, info: info,
+                                                            category: "ext.health.hash", actionID: "log", text: nil))
+        let category = try #require(ExtensionNotificationActions.category(identifier: "ext.health.hash", payload: event.payload))
+        #expect(category.actions.first?.options.contains(.foreground) == true)
+        var reports: [String] = []
+        var prompts = 0
+        let expected: ExtensionQuickInput
+        let raw: String
+        switch shortcut {
+        case "reminder_log": raw = "250"; expected = .init(integer: 250)
+        case "health_tell": raw = "Example"; expected = .init(text: raw)
+        default: raw = "cup"; expected = .init(optionId: raw)
+        }
+        let deps = ExtensionNotificationHandler.Deps(group: { _ in "" }, api: { _ in legacy.client },
+            open: { _, _, _ in Issue.record("Unexpected page") }, report: { _, _, body in reports.append(body) },
+            quickClient: { _ in client }, present: { prompt in
+                prompts += 1
+                if shortcut == "reminder_log" {
+                    #expect(prompt.title == "Log water")
+                    prompt.finish("3001")
+                }
+                if shortcut == "water_drink" { #expect(prompt.options.map(\.id) == ["cup"]) }
+                prompt.finish(prompts == 1 ? nil : raw)
+                prompt.finish(nil)
+            })
+        await ExtensionNotificationHandler.handle(event, deps: deps)
+        #expect(prompts == 1 && reports.isEmpty && store.savedOperations().isEmpty)
+        let discovery = shortcut == "water_drink" ? ["discovery", "snapshot"] : ["discovery"]
+        #expect(await hub.snapshot().modes == discovery)
+        await ExtensionNotificationHandler.handle(event, deps: deps)
+        await ExtensionNotificationHandler.handle(event, deps: deps)
+        let sent = await hub.snapshot()
+        #expect(prompts == 2 && legacy.requests.isEmpty)
+        #expect(sent.modes == discovery + discovery + ["prepare", "execute", "receipt"])
+        #expect(sent.inputs.compactMap { $0 } == [expected, expected])
+        #expect(sent.occurrenceRefs.compactMap { $0 } == [occurrence, occurrence, occurrence])
+        #expect(store.savedOperations().first?.receipt?.receiptId == "receipt-1")
+        #expect(reports == [String(localized: "Confirming the action…"), String(localized: "Action received")])
+    }
+
+    @Test func replacingOrDismissingTheSheetCompletesEachRequestOnce() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = AppModel(stateFolder: folder)
+        var results: [ExtensionQuickInput?] = []
+        let first = ExtensionQuickPrompt(title: "Count", spec: .init(inputKind: "integer"), options: []) {
+            results.append($0)
+        }
+        let second = ExtensionQuickPrompt(title: "Note", spec: .init(inputKind: "text", maxTextBytes: 16), options: []) {
+            results.append($0)
+        }
+        let live = ExtensionNotificationHandler.live(app)
+        live.present?(first)
+        live.present?(second)
+        first.finish("3")
+        #expect(results == [nil])
+        app.extensionQuickPrompt = nil
+        #expect(results == [nil, nil])
+    }
+
+    #if os(iOS)
+    @Test(arguments: [DynamicTypeSize.large, .xxxLarge])
+    func inputSheetsFitThePhoneInBothAppearances(_ textSize: DynamicTypeSize) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = style
+            defer { window.isHidden = true }
+            for kind in ["integer", "text", "option"] {
+                let spec = ExtensionQuickActionSpec(inputKind: kind, min: 1, max: 3000,
+                                                    maxTextBytes: kind == "text" ? 80 : nil)
+                let prompt = ExtensionQuickPrompt(title: "Daily check-in", spec: spec,
+                    options: [.init(id: "a", label: "Morning"), .init(id: "b", label: "Evening")], reply: { _ in })
+                let sheet = ExtensionQuickInputSheet(prompt: prompt).environment(\.dynamicTypeSize, textSize)
+                let host = UIHostingController(rootView: sheet)
+                window.rootViewController = host
+                window.isHidden = false
+                window.layoutIfNeeded()
+                let size = host.sizeThatFits(in: window.bounds.size)
+                #expect(size.width <= window.bounds.width + 1 && size.height > 0)
+                if let directory = ProcessInfo.processInfo.environment["PERSONA_SHOTS"] {
+                    try await Task.sleep(for: .milliseconds(200))
+                    let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                        #expect(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+                    }
+                    let prefix = textSize == .large ? "input" : "largest"
+                    let name = "\(prefix)-\(kind)-\(style == .dark ? "dark" : "light").png"
+                    try #require(image.pngData()).write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
+                }
+            }
+        }
+    }
+    #endif
+
     @Test func aCategoryKeepsTextInputAndDestructiveForegroundOptions() throws {
         let payload = ExtensionNotification(extension: "sample", ui: "home", state: "range=day", actions: [
             .init(id: "reply", title: "回复", input: .init(placeholder: "说点什么")),

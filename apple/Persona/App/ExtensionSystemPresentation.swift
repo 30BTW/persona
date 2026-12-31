@@ -175,6 +175,14 @@ private struct ExtensionSystemPresentation: ViewModifier {
     @Environment(AppModel.self) private var app
 
     func body(content: Content) -> some View {
+        @Bindable var model = app
+        page(content)
+            .sheet(item: $model.extensionQuickPrompt) { prompt in
+                ExtensionQuickInputSheet(prompt: prompt).id(prompt.id)
+            }
+    }
+
+    @ViewBuilder private func page(_ content: Content) -> some View {
         if let route = app.extensionOpen {
             NavigationStack {
                 Group {
@@ -216,16 +224,18 @@ extension View {
         var action: String?
     }
     private static var handled: [DeliveryKey: Date] = [:]
+    private static var prompting = Set<DeliveryKey>()
 
     struct Deps {
         var group: (ExtensionNotificationEvent) -> String?
         var api: (String) -> APIClient?
         var open: (ExtensionSystemLink, ExtensionNotifyAction?, [String: String]) -> Void
         var report: (String, String, String) async -> Void
-        var quickClient: ((String) -> ExtensionQuickActionClient?)? = nil
+        var quickClient: ((String) async -> ExtensionQuickActionClient?)? = nil
+        var present: ((ExtensionQuickPrompt) -> Void)? = nil
     }
 
-    static func live(_ model: AppModel) -> Deps {
+    static func live(_ model: AppModel, onPresent: @escaping () -> Void = {}) -> Deps {
         Deps(group: { event in
             var mapping: [String: String] = [:]
             if let id = event.hubID, let group = model.registry.group(hubID: id) { mapping[id] = group }
@@ -239,9 +249,49 @@ extension View {
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "extension-result-" + id,
                                                                                    content: content, trigger: nil))
         }, quickClient: { group in
-            guard let state = ExtensionSurfaceStore.shared.read().groups[group] else { return nil }
-            return ExtensionQuickActionClient(group: group, state: state)
+            await notificationClient(group)
+        }, present: { prompt in
+            model.extensionQuickPrompt = prompt
+            onPresent()
         })
+    }
+
+    @concurrent nonisolated private static func notificationClient(_ group: String) async -> ExtensionQuickActionClient? {
+        guard let state = ExtensionSurfaceStore.shared.read().groups[group] else { return nil }
+        return ExtensionQuickActionClient(group: group, state: state)
+    }
+
+    private static func confirmation(_ receipt: ExtensionQuickReceipt) -> String {
+        if let message = receipt.message, !message.isEmpty { return message }
+        switch receipt.status {
+        case ExtensionQuickReceiptStatus.received: return String(localized: "Action received")
+        case ExtensionQuickReceiptStatus.delivered: return String(localized: "Action delivered")
+        case ExtensionQuickReceiptStatus.executed: return String(localized: "Action executed")
+        default: return String(localized: "Action confirmed")
+        }
+    }
+
+    private static func ask(_ place: ExtensionShortcutPlace, spec: ExtensionQuickActionSpec,
+                            client: ExtensionQuickActionClient, present: (ExtensionQuickPrompt) -> Void) async throws -> ExtensionQuickInput? {
+        var options: [ExtensionQuickOption] = []
+        var expires: Date?
+        if spec.inputKind == ExtensionQuickInputKind.option {
+            let snapshot = try await client.snapshot(place: place)
+            options = snapshot.options
+            guard let until = JSON.parseDate(snapshot.validUntil), until > client.clock(),
+                  !options.isEmpty, Set(options.map(\.id)).count == options.count,
+                  options.allSatisfy({ !$0.label.isEmpty && ExtensionQuickActionClient.validInput(.init(optionId: $0.id), spec: spec) })
+            else { throw ExtensionQuickError(kind: .malformed) }
+            expires = until
+        }
+        try Task.checkCancellation()
+        let input: ExtensionQuickInput? = await withCheckedContinuation { continuation in
+            present(ExtensionQuickPrompt(title: place.title, spec: spec, options: options) {
+                continuation.resume(returning: $0)
+            })
+        }
+        if input != nil, let expires, expires <= client.clock() { throw ExtensionQuickError(kind: .invalid) }
+        return input
     }
 
     static func handle(_ event: ExtensionNotificationEvent, deps: Deps, deduplicate: Bool = true) async {
@@ -253,31 +303,42 @@ extension View {
         let key = DeliveryKey(group: group, notification: event.notificationID, action: event.action?.id)
         if deduplicate {
             handled = handled.filter { $0.value > Date.now.addingTimeInterval(-300) }
-            guard handled[key] == nil else { return }
+            guard handled[key] == nil, !prompting.contains(key) else { return }
             handled[key] = .now
         }
         let route = ExtensionSystemLink(owner: event.payload.extension, ui: event.payload.ui,
                                         group: group, state: event.payload.state)
         if let quick = event.action?.quick {
-            guard !Task.isCancelled else { return }
-            guard let occurrence = quick.occurrenceRef,
-                  let client = deps.quickClient?(group) else {
-                await deps.report(event.notificationID, String(localized: "Extension Action Didn't Finish"),
-                                  ExtensionQuickError(kind: .ticketInvalid).localizedDescription)
-                return
-            }
-            await deps.report(event.notificationID, String(localized: "Extension Action Running"),
-                              String(localized: "Confirming the action…"))
             do {
-                let receipt = try await client.perform(extension: event.payload.extension, shortcut: quick.shortcut,
-                                                        occurrenceRef: occurrence)
+                guard let occurrence = quick.occurrenceRef, let client = await deps.quickClient?(group) else {
+                    throw ExtensionQuickError(kind: .ticketInvalid)
+                }
+                let source = ExtensionQuickSource.resolve(credential: client.credential, occurrenceRef: occurrence)
+                let place = try await client.discover(extension: event.payload.extension, shortcut: quick.shortcut,
+                                                      source: source, occurrenceRef: occurrence)
+                guard let spec = place.quick else { throw ExtensionQuickError(kind: .malformed) }
+                var input: ExtensionQuickInput?
+                if spec.inputKind != ExtensionQuickInputKind.none {
+                    guard let present = deps.present else { throw ExtensionQuickError(kind: .unavailable) }
+                    if deduplicate { prompting.insert(key) }
+                    defer { if deduplicate { prompting.remove(key) } }
+                    input = try await ask(place, spec: spec, client: client, present: present)
+                    guard input != nil, !Task.isCancelled else {
+                        if deduplicate { handled[key] = nil }
+                        return
+                    }
+                    if deduplicate { handled[key] = .now }
+                }
+                try Task.checkCancellation()
+                await deps.report(event.notificationID, String(localized: "Extension Action Running"),
+                                  String(localized: "Confirming the action…"))
+                let receipt = try await client.perform(place: place, source: source, input: input, occurrenceRef: occurrence)
                 guard !Task.isCancelled else { return }
-                await deps.report(event.notificationID, String(localized: "Extension Action Done"),
-                                  receipt.healthConfirmation)
+                await deps.report(event.notificationID, String(localized: "Extension Action"), confirmation(receipt))
             } catch {
                 if !error.isCancellation, !Task.isCancelled {
-                    let message = (error as? ExtensionQuickError)?.errorDescription ?? error.localizedDescription
-                    await deps.report(event.notificationID, String(localized: "Extension Action Didn't Finish"), message)
+                    await deps.report(event.notificationID, String(localized: "Extension Action Didn't Finish"),
+                                      String(localized: "Check the result in the extension before trying again."))
                 }
             }
             return
