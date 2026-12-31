@@ -59,7 +59,8 @@ type UsageHost interface {
 // the trash. Its concrete record is unexported and exposed by alias so the
 // package adds no app-exported-record.
 type usageService struct {
-	host UsageHost
+	host    UsageHost
+	workDir string
 
 	once sync.Once
 	m    *workspace.Map
@@ -90,6 +91,9 @@ func (s *UsageService) diskMap() *workspace.Map {
 		persona := []string{data}
 		if home != "" {
 			persona = append(persona, identity.DataDir(home))
+		}
+		if wd := filepath.Clean(s.workDir); s.workDir != "" && wd != "" {
+			persona = append(persona, wd)
 		}
 		s.m = workspace.New(workspace.Options{Home: home, Caches: netdiag.CacheFolders(runtime.GOOS, home, os.Getenv),
 			CachesInUse: netdiag.CachesInUse, AgentDirs: agents, PersonaDirs: persona})
@@ -322,6 +326,12 @@ type UsageServiceHolder struct {
 
 // Get returns the cached service, constructing it with host on first use.
 func (h *UsageServiceHolder) Get(host UsageHost) *UsageService {
-	h.once.Do(func() { h.svc = NewUsageService(host) })
+	return h.GetWithWorkDir(host, "")
+}
+
+// GetWithWorkDir returns the cached service, constructing it with host and the
+// node's effective work directory (counted as a Persona directory) on first use.
+func (h *UsageServiceHolder) GetWithWorkDir(host UsageHost, workDir string) *UsageService {
+	h.once.Do(func() { h.svc = &usageService{host: host, workDir: workDir} })
 	return h.svc
 }

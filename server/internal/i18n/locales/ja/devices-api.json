@@ -8,5 +8,19 @@
   "orca_chat_starts_read_only": "このデバイスでは、このコンピューターで新しい Agent を開始する方法を変更できません",
   "persona_session_filter_read_only": "このデバイスでは、この Persona サーバーのセッション表示設定を変更できません。",
   "machine_persona_session_filter_read_only": "このデバイスでは、このコンピューターのセッション表示設定を変更できません。",
-  "codex_dirs_read_only": "このデバイスでは、このコンピューターの Codex ホームフォルダーを表示・変更できません"
+  "codex_dirs_read_only": "このデバイスでは、このコンピューターの Codex ホームフォルダーを表示・変更できません",
+  "work_dir_read_only": "このデバイスでは、このコンピューターの作業フォルダーを変更できません。",
+  "work_dir_bad_request": "path は必須です（空文字列で既定値にリセットします）。",
+  "work_dir_offline": "{name} はオフラインです。",
+  "work_dir_node_outdated": "作業フォルダーを変更するには、このコンピューターの Persona ノードを更新してください。",
+  "work_dir_deadline": "{name} からの応答がタイムアウトしました。",
+  "work_dir_failed": "{name} の作業フォルダーを更新できませんでした。",
+  "work_dir_env_override": "作業フォルダーは PERSONA_WORK_DIR 環境変数で制御されているため読み取り専用です。",
+  "work_dir_unc_not_allowed": "作業フォルダー設定ではネットワーク共有（UNC）パスを使用できません。",
+  "work_dir_invalid_path": "ホーム・状態・システムディレクトリ以外の実在するローカル絶対パスを指定してください（シンボリックリンク、ジャンクション、短縮名、ストリーム、予約名は不可）。",
+  "work_dir_not_found": "指定されたフォルダーが存在しません。",
+  "work_dir_not_directory": "指定されたパスはフォルダーではありません。",
+  "work_dir_not_empty": "指定されたフォルダーは空ではなく、Persona 作業フォルダーのマーカーファイルもありません。",
+  "work_dir_invalid_config": "このコンピューターに保存された作業フォルダー設定を読み込めませんでした。",
+  "work_dir_write_failed": "このコンピューターの作業フォルダー設定を保存できませんでした。"
 }

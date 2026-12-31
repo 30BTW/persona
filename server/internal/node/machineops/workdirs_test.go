@@ -11,8 +11,18 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 )
 
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", dir, err)
+	}
+	return real
+}
+
 func TestWorkDirsUnset(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
 	_ = os.Unsetenv(identity.WorkDirEnv)
 	_ = os.Unsetenv("JARVIS_WORK_DIR")
@@ -31,9 +41,9 @@ func TestWorkDirsUnset(t *testing.T) {
 }
 
 func TestWorkDirsConfiguredGuards(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
-	work := filepath.Join(t.TempDir(), "persona-work")
+	work := filepath.Join(realTempDir(t), "persona-work")
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +137,7 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 }
 
 func TestWorkDirsInvalidFailsClosed(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
 
 	// Relative path: error cached, no scratch writability granted.
@@ -159,12 +169,12 @@ func TestWorkDirsInvalidFailsClosed(t *testing.T) {
 	}
 
 	// Symlink / NTFS junction fails closed.
-	realDir := filepath.Join(t.TempDir(), "real")
+	realDir := filepath.Join(realTempDir(t), "real")
 	if err := os.MkdirAll(realDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		junction := filepath.Join(t.TempDir(), "junction")
+		junction := filepath.Join(realTempDir(t), "junction")
 		if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, realDir).CombinedOutput(); err != nil {
 			t.Fatalf("mklink /J failed: %v: %s", err, out)
 		}
@@ -178,7 +188,7 @@ func TestWorkDirsInvalidFailsClosed(t *testing.T) {
 			t.Fatal("InWorkDirs must fail closed for NTFS junction PERSONA_WORK_DIR")
 		}
 	} else {
-		link := filepath.Join(t.TempDir(), "link")
+		link := filepath.Join(realTempDir(t), "link")
 		if err := os.Symlink(realDir, link); err == nil {
 			t.Setenv(identity.WorkDirEnv, link)
 			var wrLink WorkRoots

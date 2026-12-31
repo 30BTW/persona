@@ -57,10 +57,20 @@ func testRPCCode(err error) string {
 	return ""
 }
 
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", dir, err)
+	}
+	return real
+}
+
 func TestWorkDirOverrideRoutesManagedDirectories(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
-	work := filepath.Join(t.TempDir(), "persona-work")
+	work := filepath.Join(realTempDir(t), "persona-work")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -118,9 +128,9 @@ func TestWorkDirOverrideRoutesManagedDirectories(t *testing.T) {
 }
 
 func TestWorkDirLegacyScratchAndReceiptCompatibility(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
-	work := filepath.Join(t.TempDir(), "persona-work")
+	work := filepath.Join(realTempDir(t), "persona-work")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -182,9 +192,9 @@ func TestWorkDirLegacyScratchAndReceiptCompatibility(t *testing.T) {
 }
 
 func TestWorkDirLegacyWholeTreePinCleanupAndSharedLock(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
-	work := filepath.Join(t.TempDir(), "persona-work")
+	work := filepath.Join(realTempDir(t), "persona-work")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +327,7 @@ func jsonRaw(v any) ([]byte, error) {
 }
 
 func TestWorkDirFailsClosedOnUnsafeValuesAndLinks(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
@@ -335,7 +345,7 @@ func TestWorkDirFailsClosedOnUnsafeValuesAndLinks(t *testing.T) {
 	}
 
 	// OffLimits workDir rejected.
-	work := filepath.Join(t.TempDir(), "secret-work")
+	work := filepath.Join(realTempDir(t), "secret-work")
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -356,8 +366,8 @@ func TestWorkDirFailsClosedOnUnsafeValuesAndLinks(t *testing.T) {
 
 	// Windows NTFS junction at scratch target is rejected by CheckManagedContainer / NoLinks.
 	if runtime.GOOS == "windows" {
-		realWork := filepath.Join(t.TempDir(), "real-work")
-		other := filepath.Join(t.TempDir(), "other")
+		realWork := filepath.Join(realTempDir(t), "real-work")
+		other := filepath.Join(realTempDir(t), "other")
 		if err := os.MkdirAll(filepath.Join(realWork, ScratchDirName), 0o700); err != nil {
 			t.Fatal(err)
 		}

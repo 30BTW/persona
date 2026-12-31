@@ -8,5 +8,19 @@
   "orca_chat_starts_read_only": "This device can't change how this computer starts new Agents.",
   "persona_session_filter_read_only": "This device can't change session visibility for this Persona server.",
   "machine_persona_session_filter_read_only": "This device can't change session visibility for this computer.",
-  "codex_dirs_read_only": "This device can't view or change this computer's Codex home folders."
+  "codex_dirs_read_only": "This device can't view or change this computer's Codex home folders.",
+  "work_dir_read_only": "This device can't change this computer's work folder.",
+  "work_dir_bad_request": "path is required (use an empty string to reset to default).",
+  "work_dir_offline": "{name} is offline.",
+  "work_dir_node_outdated": "Update this computer's Persona Node to change its work folder.",
+  "work_dir_deadline": "{name} did not respond in time.",
+  "work_dir_failed": "Could not update the work folder on {name}.",
+  "work_dir_env_override": "The work folder is controlled by PERSONA_WORK_DIR and is read-only.",
+  "work_dir_unc_not_allowed": "Network share (UNC) paths are not allowed for the work folder setting.",
+  "work_dir_invalid_path": "Choose a real local absolute path outside the home, state, and system directories (no symlinks, junctions, short names, streams, or reserved names).",
+  "work_dir_not_found": "The selected folder does not exist.",
+  "work_dir_not_directory": "The selected path is not a folder.",
+  "work_dir_not_empty": "The selected folder is not empty and is not marked as a Persona work folder.",
+  "work_dir_invalid_config": "The saved work folder configuration on this computer could not be read.",
+  "work_dir_write_failed": "Could not save the work folder setting on this computer."
 }

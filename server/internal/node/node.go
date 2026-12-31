@@ -719,7 +719,7 @@ func New(version string, args ...any) (*Node, error) {
 		}
 	}
 	n.sessionScope = scope
-	if wd, werr := n.workRoots.Dir(home, dir); werr != nil {
+	if wd, werr := n.workRoots.DirForStartup(home, dir); werr != nil {
 		return nil, werr
 	} else if wd != "" {
 		if n.offLimitsResolved(wd) != nil {

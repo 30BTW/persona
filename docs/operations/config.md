@@ -16,7 +16,7 @@ Keep the build and deploy config outside the repository so a [clean release work
 
 ## Naming and configuration
 
-Use Persona names for new installs. The canonical binary is `personad`, the connector is `persona-link`, runtime state defaults to `~/.persona`, and build/deploy configuration defaults to `~/.config/persona/config.json`. Use `PERSONA_HOME` and `PERSONA_CONFIG` for explicit overrides. On multi-drive hosts, a node can also set `PERSONA_WORK_DIR` (see [Optional node work root](#optional-node-work-root-persona_work_dir)). Existing installs can keep the service names, state roots and configuration supported by the [rolling-upgrade compatibility matrix](../protocol/rolling-upgrade-compatibility.md).
+Use Persona names for new installs. The canonical binary is `personad`, the connector is `persona-link`, runtime state defaults to `~/.persona`, and build/deploy configuration defaults to `~/.config/persona/config.json`. Use `PERSONA_HOME` and `PERSONA_CONFIG` for explicit overrides. On multi-drive hosts, a node can also set `PERSONA_WORK_DIR` or `<state>/work-dir.json` (see [Optional node work root](#optional-node-work-root-persona_work_dir)). Existing installs can keep the service names, state roots and configuration supported by the [rolling-upgrade compatibility matrix](../protocol/rolling-upgrade-compatibility.md).
 
 The [in-place upgrade checklist](upgrade.md#in-place-upgrade-for-existing-installs) records the supported
 compatibility path and the checks to prepare for an existing install. It does not authorize a production
@@ -842,30 +842,52 @@ Boundaries of this version:
 
 <a id="ddnspublicddns"></a>
 
-## Optional node work root (`PERSONA_WORK_DIR`)
+<a id="optional-node-work-root-persona_work_dir"></a>
 
-Set `PERSONA_WORK_DIR` in a node's startup environment to relocate only its large, rebuildable managed work
-directories—`scratch/`, `task-workspaces/` (including `stores/`), and `repos/`—to a separate real directory
+## Optional node work root (`PERSONA_WORK_DIR` and `<state>/work-dir.json`)
+
+Set `PERSONA_WORK_DIR` in a node's startup environment, or configure the node-local `<state>/work-dir.json`
+setting via `GET`/`PUT /api/v1/machines/{mid}/work-dir` (node RPCs `machine.work_dir.get` and
+`machine.work_dir.set`, announced by capability `work_dir_v1`), to relocate only its large, rebuildable managed
+work directories—`scratch/`, `task-workspaces/` (including `stores/`), and `repos/`—to a separate real directory
 (for example, on a secondary data drive on multi-drive hosts). Credentials, configuration, sockets, and
 lightweight state stay under `~/.persona/` (or `PERSONA_HOME`).
 
-- **Default:** When `PERSONA_WORK_DIR` is unset, every path resolves identically to the node state root with no
-  migration required.
+- **Precedence and default:** `PERSONA_WORK_DIR` > `<state>/work-dir.json` > default state root. When neither
+  is set, every path resolves identically to the node state root with no migration required. When
+  `PERSONA_WORK_DIR` is set, the setting is read-only (`error_code: env_override`).
+- **Node-local persistence and restart semantics:** `<state>/work-dir.json` is written atomically with mode
+  `0600` (`{"path":"<absolute path>"}`). Sending `{"path":""}` resets to the default by removing
+  `work-dir.json`. Changes never switch live; they take effect on the next node restart, and `pending` reports
+  the saved path whenever it differs from the running process's `effective` path. The manager relays requests
+  without storing the setting. A missing `work-dir.json` uses the default. An invalid `PERSONA_WORK_DIR`
+  environment variable hard-fails node startup, whereas a corrupt, symlinked, group/world-writable (on POSIX),
+  missing-target, unmarked, or otherwise invalid `work-dir.json` starts the node degraded: it refuses to create
+  new managed work directories (`scratch/`, `task-workspaces/`, `repos/`) instead of falling back to the state
+  root, reports `effective: ""`, `pending: ""`, and `error_code`, and keeps `machine.work_dir.get` / `.set`
+  online so the setting can be reset or replaced remotely and recovered on the next restart.
 - **Validation (fail-closed):** Only a real absolute path is accepted (no empty or whitespace-only values,
   relative paths, `..` traversal, extended/device prefixes, filesystem/drive/share roots, home directory itself,
   OS system directories, or symlinks / Windows NTFS directory junctions anywhere along the path). Values equal to,
-  inside, or enclosing the Persona state directory (`~/.persona`, legacy state dir, or `PERSONA_HOME`), as well as
-  off-limits secret locations, are rejected.
-- **Security guards:** `task-workspaces/` and `repos/` under `PERSONA_WORK_DIR` remain off-limits to remote file
-  reads (`pathguard`). Phone write guards allow uploads inside `<PERSONA_WORK_DIR>/scratch/` while keeping the
-  work root itself, `task-workspaces/`, `repos/`, credentials, `manager.json*`, and subtree moves/deletes of the
-  work root or `scratch/` root refused. Read-only dispatch and OS-sandbox checks honor the configured root and fail
-  closed on invalid settings.
+  inside, or enclosing the Persona state directory (`~/.persona`, legacy state dir, or `PERSONA_HOME`)—including
+  symlinked/junctioned state/home prefixes and macOS case-insensitive aliases—as well as off-limits secret
+  locations, are rejected. The `<state>/work-dir.json` setting additionally rejects UNC paths
+  (`unc_not_allowed`), unknown or trailing JSON fields and group/world-writable file modes (`invalid_config`),
+  requires the target directory to already exist (`not_found` / `not_directory`), requires it to be empty or
+  already contain the regular marker file `.persona-work-root` when saving (mode `0600`, written when accepted;
+  otherwise `not_empty`), and requires `.persona-work-root` to be present on startup.
+- **Security guards:** `task-workspaces/` and `repos/` under the configured work root remain off-limits to remote
+  file reads (`pathguard`), and storage usage counts the active work root as a Persona directory. Phone write
+  guards allow uploads inside `<work-root>/scratch/` while keeping the work root itself, `task-workspaces/`,
+  `repos/`, credentials, `manager.json*`, and subtree moves/deletes of the work root or `scratch/` root refused.
+  Read-only dispatch and OS-sandbox checks honor the configured root and fail closed on invalid settings.
 - **Existing task compatibility:** Existing non-empty `task-workspaces/` or `repos/` directories under the state
-  root continue to be used in place so locks and receipts stay consistent; to move them to `PERSONA_WORK_DIR`,
+  root continue to be used in place so locks and receipts stay consistent; to move them to the work root,
   stop the node first and move the directory manually. Existing `scratch/` workspaces under `~/.persona/scratch/`
   remain recognized per task for continuation. `GuardBackendDeletion` continues to inspect both the new and legacy
   `task-workspaces/` locations.
+- **Manager route auth:** `PUT /api/v1/machines/{mid}/work-dir` requires full credentials (4 KiB body limit) and
+  is not exposed to Assistant settings tools. Older nodes without `work_dir_v1` return `node_outdated` (409).
 
 ## A dedicated assistant node on an existing computer
 

@@ -14,8 +14,17 @@ import (
 
 // WorkDirEnv optionally redirects large, rebuildable node-managed directories
 // (scratch/, task-workspaces/, repos/) away from the state root (~/.persona/).
-// When unset, every path resolves identically to the state root.
+// When unset, the node falls back to <state>/work-dir.json, then the state root.
 const WorkDirEnv = "PERSONA_WORK_DIR"
+
+// WorkDirSettingFile is the node-local JSON file inside the state directory
+// storing the user-selected work root (mode 0600, atomic write).
+const WorkDirSettingFile = "work-dir.json"
+
+// WorkDirMarkerFile marks a directory as an owned Persona work root so a
+// non-empty directory can be safely re-selected without accepting arbitrary
+// user folders.
+const WorkDirMarkerFile = ".persona-work-root"
 
 // ErrWorkDirInvalid is returned whenever PERSONA_WORK_DIR is set to an empty,
 // relative, linked, sensitive, system, or state-overlapping path.
@@ -45,7 +54,18 @@ func WorkDirForState(home, stateDir string) (dir string, configured bool, err er
 // ValidateWorkDirPath checks that raw is a safe, absolute, non-linked directory
 // path distinct from home, stateDir, ~/.persona, ~/.jarvis, and OS system roots.
 func ValidateWorkDirPath(raw, home, stateDir string) (string, error) {
-	clean, err := validateWorkDirPathForOS(runtime.GOOS, raw, home, stateDir, os.Getenv)
+	return ValidateWorkDirPathWithResolver(raw, home, stateDir, evalExistingPrefix)
+}
+
+// ValidateWorkDirPathWithResolver behaves like ValidateWorkDirPath, using resolve
+// (when non-nil) to expand existing symlink or junction prefixes before overlap
+// checks. Callers that can import internal/localpath pass localpath.EvalExistingPrefix
+// so Windows NTFS directory junctions are also resolved on Go 1.23+.
+func ValidateWorkDirPathWithResolver(raw, home, stateDir string, resolve func(string) string) (string, error) {
+	if resolve == nil {
+		resolve = evalExistingPrefix
+	}
+	clean, err := validateWorkDirPathForOS(runtime.GOOS, raw, home, stateDir, os.Getenv, resolve)
 	if err != nil {
 		return "", err
 	}
@@ -55,7 +75,16 @@ func ValidateWorkDirPath(raw, home, stateDir string) (string, error) {
 	return clean, nil
 }
 
-func validateWorkDirPathForOS(goos, raw, home, stateDir string, getenv func(string) string) (string, error) {
+// IsUNCWorkDirPath reports whether raw uses a UNC network share prefix
+// (\\server\share... or //server/share...).
+func IsUNCWorkDirPath(raw string) bool {
+	slashed := strings.ReplaceAll(strings.TrimSpace(raw), `\`, `/`)
+	return strings.HasPrefix(slashed, "//") &&
+		!strings.HasPrefix(slashed, "//?/") &&
+		!strings.HasPrefix(slashed, "//./")
+}
+
+func validateWorkDirPathForOS(goos, raw, home, stateDir string, getenv func(string) string, resolve func(string) string) (string, error) {
 	if strings.ContainsRune(raw, 0) {
 		return "", fmt.Errorf("%w: contains NUL byte", ErrWorkDirInvalid)
 	}
@@ -66,12 +95,12 @@ func validateWorkDirPathForOS(goos, raw, home, stateDir string, getenv func(stri
 		return "", fmt.Errorf("%w: must not have leading or trailing whitespace", ErrWorkDirInvalid)
 	}
 	if goos == "windows" {
-		return validateWindowsWorkDir(raw, home, stateDir, getenv)
+		return validateWindowsWorkDir(raw, home, stateDir, getenv, resolve)
 	}
-	return validatePOSIXWorkDir(raw, home, stateDir)
+	return validatePOSIXWorkDir(goos, raw, home, stateDir, resolve)
 }
 
-func validatePOSIXWorkDir(raw, home, stateDir string) (string, error) {
+func validatePOSIXWorkDir(goos, raw, home, stateDir string, resolve func(string) string) (string, error) {
 	if !strings.HasPrefix(raw, "/") {
 		return "", fmt.Errorf("%w: must be an absolute path", ErrWorkDirInvalid)
 	}
@@ -84,7 +113,8 @@ func validatePOSIXWorkDir(raw, home, stateDir string) (string, error) {
 	if clean == "/" {
 		return "", fmt.Errorf("%w: must not be filesystem root", ErrWorkDirInvalid)
 	}
-	if err := checkWorkDirOverlaps(clean, home, stateDir, false); err != nil {
+	foldCase := goos == "darwin"
+	if err := checkWorkDirOverlaps(clean, home, stateDir, false, foldCase, resolve); err != nil {
 		return "", err
 	}
 	systemRoots := []string{
@@ -94,18 +124,36 @@ func validatePOSIXWorkDir(raw, home, stateDir string) (string, error) {
 		"/private/var/run", "/private/var/root", "/var/db", "/var/log", "/var/lib",
 		"/var/run", "/var/root",
 	}
-	if clean == "/var" || clean == "/private" || clean == "/private/var" {
-		return "", fmt.Errorf("%w: must not be a system directory", ErrWorkDirInvalid)
+	candidates := []string{clean}
+	if resolve != nil {
+		if real := resolve(clean); real != "" && real != clean {
+			candidates = append(candidates, real)
+		}
 	}
-	for _, sysRoot := range systemRoots {
-		if pathWithin(clean, sysRoot, false) {
-			return "", fmt.Errorf("%w: must not point inside system directory %s", ErrWorkDirInvalid, sysRoot)
+	for _, cand := range candidates {
+		normCand := posixClean(cand)
+		if foldCase {
+			normCand = FoldName(normCand)
+		}
+		for _, exact := range []string{"/var", "/private", "/private/var"} {
+			ex := exact
+			if foldCase {
+				ex = FoldName(ex)
+			}
+			if normCand == ex {
+				return "", fmt.Errorf("%w: must not be a system directory", ErrWorkDirInvalid)
+			}
+		}
+		for _, sysRoot := range systemRoots {
+			if pathWithin(cand, sysRoot, false, foldCase) {
+				return "", fmt.Errorf("%w: must not point inside system directory %s", ErrWorkDirInvalid, sysRoot)
+			}
 		}
 	}
 	return clean, nil
 }
 
-func validateWindowsWorkDir(raw, home, stateDir string, getenv func(string) string) (string, error) {
+func validateWindowsWorkDir(raw, home, stateDir string, getenv func(string) string, resolve func(string) string) (string, error) {
 	slashed := strings.ReplaceAll(raw, `\`, `/`)
 	for _, pref := range []string{"//?/", "//./", "/??/"} {
 		if strings.HasPrefix(slashed, pref) {
@@ -164,8 +212,14 @@ func validateWindowsWorkDir(raw, home, stateDir string, getenv func(string) stri
 	} else {
 		clean = rootPrefix + `\` + strings.Join(cleanParts, `\`)
 	}
-	if err := checkWorkDirOverlaps(clean, home, stateDir, true); err != nil {
+	if err := checkWorkDirOverlaps(clean, home, stateDir, true, true, resolve); err != nil {
 		return "", err
+	}
+	candidates := []string{clean}
+	if resolve != nil {
+		if real := resolve(clean); real != "" && real != clean {
+			candidates = append(candidates, real)
+		}
 	}
 	for _, envKey := range []string{"SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"} {
 		if getenv == nil {
@@ -175,14 +229,16 @@ func validateWindowsWorkDir(raw, home, stateDir string, getenv func(string) stri
 		if val == "" {
 			continue
 		}
-		if pathWithin(clean, val, true) {
-			return "", fmt.Errorf("%w: must not point inside system directory %s", ErrWorkDirInvalid, envKey)
+		for _, cand := range candidates {
+			if pathWithin(cand, val, true, true) {
+				return "", fmt.Errorf("%w: must not point inside system directory %s", ErrWorkDirInvalid, envKey)
+			}
 		}
 	}
 	return clean, nil
 }
 
-func checkWorkDirOverlaps(clean, home, stateDir string, win bool) error {
+func checkWorkDirOverlaps(clean, home, stateDir string, win, foldCase bool, resolve func(string) string) error {
 	norm := func(p string) string {
 		p = strings.TrimSpace(p)
 		if p == "" {
@@ -193,15 +249,38 @@ func checkWorkDirOverlaps(clean, home, stateDir string, win bool) error {
 			for len(p) > 3 && strings.HasSuffix(p, `\`) {
 				p = strings.TrimSuffix(p, `\`)
 			}
-			return strings.ToLower(p)
+			return FoldName(p)
 		}
-		return posixClean(p)
+		p = posixClean(p)
+		if foldCase {
+			return FoldName(p)
+		}
+		return p
 	}
-	normClean := norm(clean)
+	expand := func(p string) []string {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return nil
+		}
+		out := []string{p}
+		if resolve != nil {
+			if real := resolve(p); real != "" && norm(real) != norm(p) {
+				out = append(out, real)
+			}
+		}
+		return out
+	}
+
+	cleanVariants := expand(clean)
 	if home != "" {
-		normHome := norm(home)
-		if normClean == normHome {
-			return fmt.Errorf("%w: must not be the user home directory", ErrWorkDirInvalid)
+		homeVariants := expand(home)
+		for _, cv := range cleanVariants {
+			nc := norm(cv)
+			for _, hv := range homeVariants {
+				if nc == norm(hv) {
+					return fmt.Errorf("%w: must not be the user home directory", ErrWorkDirInvalid)
+				}
+			}
 		}
 	}
 	var protectedStates []string
@@ -213,27 +292,30 @@ func checkWorkDirOverlaps(clean, home, stateDir string, win bool) error {
 		if win {
 			sep = `\`
 		}
-		h := strings.TrimRight(home, `/\`)
-		protectedStates = append(protectedStates, h+sep+".persona", h+sep+compat.StateDir)
+		for _, hv := range expand(home) {
+			h := strings.TrimRight(hv, `/\`)
+			protectedStates = append(protectedStates, h+sep+".persona", h+sep+compat.StateDir)
+		}
 	}
 	for _, state := range protectedStates {
-		if state == "" {
-			continue
-		}
-		if pathWithin(clean, state, win) {
-			return fmt.Errorf("%w: must not be inside or equal to the Persona state directory", ErrWorkDirInvalid)
-		}
-		if pathWithin(state, clean, win) {
-			return fmt.Errorf("%w: must not be an ancestor of the Persona state directory", ErrWorkDirInvalid)
+		for _, sv := range expand(state) {
+			for _, cv := range cleanVariants {
+				if pathWithin(cv, sv, win, foldCase) {
+					return fmt.Errorf("%w: must not be inside or equal to the Persona state directory", ErrWorkDirInvalid)
+				}
+				if pathWithin(sv, cv, win, foldCase) {
+					return fmt.Errorf("%w: must not be an ancestor of the Persona state directory", ErrWorkDirInvalid)
+				}
+			}
 		}
 	}
 	return nil
 }
 
-func pathWithin(target, root string, win bool) bool {
+func pathWithin(target, root string, win, foldCase bool) bool {
 	if win {
-		t := strings.ToLower(strings.TrimRight(strings.ReplaceAll(target, "/", `\`), `\`))
-		r := strings.ToLower(strings.TrimRight(strings.ReplaceAll(root, "/", `\`), `\`))
+		t := FoldName(strings.TrimRight(strings.ReplaceAll(target, "/", `\`), `\`))
+		r := FoldName(strings.TrimRight(strings.ReplaceAll(root, "/", `\`), `\`))
 		if t == "" || r == "" {
 			return false
 		}
@@ -241,10 +323,42 @@ func pathWithin(target, root string, win bool) bool {
 	}
 	t := posixClean(target)
 	r := posixClean(root)
+	if foldCase {
+		t = FoldName(t)
+		r = FoldName(r)
+	}
 	if r == "/" {
 		return strings.HasPrefix(t, "/")
 	}
 	return t == r || strings.HasPrefix(t, r+"/")
+}
+
+// evalExistingPrefix resolves symlinks on the longest existing prefix of path
+// and rejoins any non-existent tail. Local copy avoids an import cycle with
+// internal/localpath; note that filepath.EvalSymlinks does not follow Windows
+// NTFS directory junctions on Go 1.23+, so callers with access to localpath
+// should pass localpath.EvalExistingPrefix via ValidateWorkDirPathWithResolver.
+func evalExistingPrefix(path string) string {
+	path = filepath.Clean(path)
+	if !filepath.IsAbs(path) {
+		return ""
+	}
+	var tail []string
+	cur := path
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return real
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func posixClean(p string) string {

@@ -11,15 +11,20 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// WorkRoots caches this node's optional PERSONA_WORK_DIR resolution and
+// WorkRoots caches this node's optional work root resolution (from
+// PERSONA_WORK_DIR env or <state>/work-dir.json, env taking precedence) and
 // startup-pinned legacy control-directory decisions once per node, matching
 // DataDirs so path guards never hit the filesystem or re-validate on hot paths.
 type WorkRoots struct {
 	once         sync.Once
+	mu           sync.Mutex
 	raw          string
 	rawSet       bool
+	source       proto.WorkDirSource
+	errCode      proto.WorkDirErrorCode
 	dir          string
 	dirs         []string
 	stateAndWork []string
@@ -33,40 +38,67 @@ func (r *WorkRoots) init(home, stateDir string) {
 		dataDir := identity.DataDir(home)
 		effState := effectiveStateDir(stateDir, dataDir)
 		base := []string{stateDir, dataDir}
-		raw, ok := identity.LookupEnv(identity.WorkDirEnv)
-		if !ok {
+		if raw, ok := identity.LookupEnv(identity.WorkDirEnv); ok {
+			r.rawSet = true
+			r.raw = raw
+			r.source = proto.WorkDirSourceEnvironment
+			clean, err := identity.ValidateWorkDirPathWithResolver(raw, home, effState, localpath.EvalExistingPrefix)
+			if err != nil {
+				r.setFailed(base, raw, proto.WorkDirErrInvalidPath, err)
+				return
+			}
+			r.setValid(base, effState, clean)
+			return
+		}
+		saved, exists, errCode, err := readWorkDirSettingFile(effState)
+		if err != nil {
+			r.source = proto.WorkDirSourceSetting
+			r.setFailed(base, "", errCode, err)
+			return
+		}
+		if !exists || saved == "" {
+			r.source = proto.WorkDirSourceDefault
 			r.stateAndWork = base
 			return
 		}
-		r.rawSet = true
-		r.raw = raw
-		clean, err := identity.ValidateWorkDirPath(raw, home, effState)
+		r.raw = saved
+		r.source = proto.WorkDirSourceSetting
+		clean, errCode, err := validateSettingWorkDir(saved, home, effState, false, true, nil)
 		if err != nil {
-			r.err = err
-			// Fail closed: keep any usable raw absolute spelling in r.dirs so
-			// pathguard/writeguard/read-outside guards still block paths under it,
-			// while leaving r.dir empty so scratch writability is never granted.
-			if cand := strings.TrimSpace(raw); cand != "" && filepath.IsAbs(cand) {
-				folded := foldPath(filepath.Clean(cand))
-				r.dirs = []string{folded}
-				r.stateAndWork = append(base, filepath.Clean(cand))
-			} else {
-				r.stateAndWork = base
-			}
+			r.setFailed(base, saved, errCode, err)
 			return
 		}
-		r.dir = clean
-		first := foldPath(clean)
-		r.dirs = []string{first}
-		if real := localpath.EvalExistingPrefix(clean); real != "" {
-			if folded := foldPath(real); folded != first {
-				r.dirs = append(r.dirs, folded)
-			}
-		}
-		r.stateAndWork = append(base, clean)
-		r.legacyTW = DirNonEmpty(filepath.Join(effState, "task-workspaces"))
-		r.legacyRepos = DirNonEmpty(filepath.Join(effState, "repos"))
+		r.setValid(base, effState, clean)
 	})
+}
+
+func (r *WorkRoots) setValid(base []string, effState, clean string) {
+	r.dir = clean
+	first := foldPath(clean)
+	r.dirs = []string{first}
+	if real := localpath.EvalExistingPrefix(clean); real != "" {
+		if folded := foldPath(real); folded != first {
+			r.dirs = append(r.dirs, folded)
+		}
+	}
+	r.stateAndWork = append(base, clean)
+	r.legacyTW = DirNonEmpty(filepath.Join(effState, "task-workspaces"))
+	r.legacyRepos = DirNonEmpty(filepath.Join(effState, "repos"))
+}
+
+func (r *WorkRoots) setFailed(base []string, raw string, errCode proto.WorkDirErrorCode, err error) {
+	r.errCode = errCode
+	r.err = err
+	// Fail closed: keep any usable raw absolute spelling in r.dirs so
+	// pathguard/writeguard/read-outside guards still block paths under it,
+	// while leaving r.dir empty so scratch writability is never granted.
+	if cand := strings.TrimSpace(raw); cand != "" && filepath.IsAbs(cand) {
+		folded := foldPath(filepath.Clean(cand))
+		r.dirs = []string{folded}
+		r.stateAndWork = append(base, filepath.Clean(cand))
+	} else {
+		r.stateAndWork = base
+	}
 }
 
 // DirNonEmpty reports whether path exists and either holds at least one entry
@@ -83,6 +115,18 @@ func DirNonEmpty(path string) bool {
 func (r *WorkRoots) Dir(home, stateDir string) (string, error) {
 	r.init(home, stateDir)
 	return r.dir, r.err
+}
+
+// DirForStartup returns the validated work root for node.New. Invalid
+// PERSONA_WORK_DIR env values hard-fail startup; invalid <state>/work-dir.json
+// values return nil error so the node starts degraded, blocks new managed work
+// directories via Dir/Err, reports error_code, and stays remotely recoverable.
+func (r *WorkRoots) DirForStartup(home, stateDir string) (string, error) {
+	r.init(home, stateDir)
+	if r.source == proto.WorkDirSourceEnvironment {
+		return r.dir, r.err
+	}
+	return r.dir, nil
 }
 
 // Err returns the cached validation error, if any.

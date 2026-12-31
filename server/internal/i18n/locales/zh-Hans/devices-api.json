@@ -8,5 +8,19 @@
   "orca_chat_starts_read_only": "这台设备不能更改这台电脑启动新 Agent 的方式",
   "persona_session_filter_read_only": "这台设备没有权限更改此 Persona 服务器的会话显示设置。",
   "machine_persona_session_filter_read_only": "这台设备没有权限更改这台电脑的会话显示设置。",
-  "codex_dirs_read_only": "这台设备不能查看或更改这台电脑的 Codex 主目录"
+  "codex_dirs_read_only": "这台设备不能查看或更改这台电脑的 Codex 主目录",
+  "work_dir_read_only": "这台设备没有权限更改这台电脑的工作目录。",
+  "work_dir_bad_request": "需要提供 path 字段（空字符串表示重置为默认目录）。",
+  "work_dir_offline": "{name} 当前离线。",
+  "work_dir_node_outdated": "请更新这台电脑的 Persona 节点后再设置工作目录。",
+  "work_dir_deadline": "{name} 响应超时。",
+  "work_dir_failed": "无法更新 {name} 的工作目录。",
+  "work_dir_env_override": "工作目录由 PERSONA_WORK_DIR 环境变量控制，当前只读。",
+  "work_dir_unc_not_allowed": "工作目录设置不支持网络共享（UNC）路径。",
+  "work_dir_invalid_path": "请选择真实的本地绝对路径，且不能位于主目录、状态目录或系统目录内（禁止符号链接、Junction、短名、数据流和保留设备名）。",
+  "work_dir_not_found": "所选目录不存在。",
+  "work_dir_not_directory": "所选路径不是目录。",
+  "work_dir_not_empty": "所选目录非空，且未包含 Persona 工作目录标记文件。",
+  "work_dir_invalid_config": "无法读取这台电脑上已保存的工作目录配置。",
+  "work_dir_write_failed": "无法保存这台电脑的工作目录设置。"
 }
