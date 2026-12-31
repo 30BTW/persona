@@ -480,7 +480,7 @@ function Bubble({ id, m, head, group, lit, onQuote, onReply }: {
       <div className={cx("flex min-w-0 flex-col", larkCard ? "w-full max-w-full" : "max-w-[78%]", mine ? "items-end" : "items-start")}>
         {(head || larkCard) && (group || id === "larkcli") && !mine && <span className="mb-0.5 px-1 text-submeta font-medium text-ink-2">{m.sender.name || t("inbox-connectorthread.unknown_sender")}</span>}
         {pictures.map((x, i) => <Picture key={i} id={id} media={x} />)}
-        {larkCard ? <div className="w-full min-w-0">
+        {larkCard ? <div className="w-full min-w-0 text-meta">
           {m.reply_to &&
             // jumps to the quoted message in the thread
             <button type="button" onClick={onQuote} className="mb-2 block w-full truncate border-l-2 border-line-strong pl-2 text-left text-xs text-ink-3" aria-label={t("inbox-connectorthread.quote_jump", { text: m.reply_to.text || t("inbox-connectorthread.a_message") })}>{m.reply_to.from || m.reply_to.text || t("inbox-connectorthread.a_message")}</button>}

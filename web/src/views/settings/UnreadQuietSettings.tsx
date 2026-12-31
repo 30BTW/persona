@@ -96,7 +96,7 @@ export function UnreadQuietSettings({ value, saving }: { value: AgentsDisplay; s
       {prefixes !== undefined && (
         <div data-settings-row="quiet-unread-prefixes" className="px-4 py-3">
           <div className="min-w-0">
-            <div className="text-body font-medium text-ink">{t("settings-agents.unread_quiet_prefixes")}</div>
+            <div className="text-meta font-medium text-ink">{t("settings-agents.unread_quiet_prefixes")}</div>
             <p className="mt-0.5 text-meta leading-relaxed text-ink-3">{t("settings-agents.unread_quiet_prefixes_hint")}</p>
           </div>
           {prefixes.length > 0 ? (

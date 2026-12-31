@@ -546,7 +546,7 @@ export function PaneTerminal({
             v?.dropping && "ring-2 ring-inset ring-accent",
           )}
         >
-          {snapshot?.unavailable && <p role="status" className="p-4 text-center text-ink-2">{t("chat-chatview.terminal_unsupported")}</p>}
+          {snapshot?.unavailable && <p role="status" className="p-4 text-center text-meta text-ink-2">{t("chat-chatview.terminal_unsupported")}</p>}
           {v && older.length > 0 && (
             <div className={cx("font-mono", !drawn && "w-max min-w-full")} style={rowsStyle(v.palette, v.fontFamily, v.fontSize)}>
               <DrawnRows rows={older} fold={drawn} fromEnd marks={v.marks} />

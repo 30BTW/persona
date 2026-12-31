@@ -164,7 +164,7 @@ function AssistantPageInner({
           }
         />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-body font-semibold text-ink">{persona.name}</div>
+          <div className="truncate text-card-title font-semibold text-ink">{persona.name}</div>
           <div className="truncate text-label text-ink-3">
             {machineName
               ? t("settings-assistantsettings.subtitle_on", { machine: machineName })

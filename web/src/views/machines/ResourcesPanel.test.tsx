@@ -294,3 +294,17 @@ it.each(["en", "zh-Hans", "ja"])("renders every structured editor string in %s",
   expect(host.querySelector("[data-testid=resources-form]")?.textContent).not.toContain("resources.");
   expect(host.querySelector("[data-testid=resources-form]")?.textContent).not.toContain("undefined");
 });
+
+it("applies semantic typography classes across ResourcesPanel and ResourceCard", async () => {
+  await renderRegistry([resource]);
+  expect(host.querySelector("h2")?.classList.contains("text-card-title")).toBe(true);
+  const article = host.querySelector("article")!;
+  expect(article.classList.contains("text-meta")).toBe(true);
+  expect(article.querySelector("h3")?.classList.contains("text-card-title")).toBe(true);
+  expect(article.querySelector("table")?.classList.contains("text-label")).toBe(true);
+  expect(article.querySelector("thead")?.classList.contains("text-submeta")).toBe(true);
+
+  act(() => root.render(null));
+  await renderRegistry([]);
+  expect(host.querySelector("section > div.space-y-1")?.classList.contains("text-meta")).toBe(true);
+});

@@ -231,7 +231,7 @@ export function FileOpenPage({ route }: { route: FileOpenRoute }) {
   }, [resolved]);
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-bg p-6">
+    <main className="flex min-h-dvh items-center justify-center bg-page p-6">
       <div className="w-full max-w-md rounded-card bg-surface p-6 text-center shadow-card">
         {phase.kind === "loading" && (
           <div className="flex flex-col items-center gap-3 py-4">
@@ -243,7 +243,7 @@ export function FileOpenPage({ route }: { route: FileOpenRoute }) {
             <span className="flex size-10 items-center justify-center rounded-full bg-inset text-accent-ink">
               <Icon name="download" size={18} />
             </span>
-            <h1 className="max-w-full truncate text-title font-semibold text-ink" title={label}>
+            <h1 className="max-w-full truncate text-card-title font-semibold text-ink" title={label}>
               {label || t("file-open.download_started")}
             </h1>
             <p className="text-meta text-ink-2">{t("file-open.download_started")}</p>

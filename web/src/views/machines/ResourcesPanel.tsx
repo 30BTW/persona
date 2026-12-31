@@ -434,12 +434,12 @@ export function ResourcesPanel() {
   };
   return <section className="space-y-4" aria-label={t("resources.title")}>
     <div className="flex flex-wrap items-center gap-3">
-      <h2 className="font-semibold text-ink">{t("resources.title")}</h2>
+      <h2 className="text-card-title font-semibold text-ink">{t("resources.title")}</h2>
       <Button disabled={saving} onClick={configure}>{t("resources.configure")}</Button>
     </div>
-    {error && <p role="alert" className="text-red">{error}</p>}
+    {error && <p role="alert" className="text-meta text-red">{error}</p>}
     {resources === null && !error && <Loading />}
-    {resources?.length === 0 && <div className="space-y-1 text-ink-2"><p>{t("resources.empty")}</p><p className="text-submeta text-ink-3">{t("resources.empty_help")}</p></div>}
+    {resources?.length === 0 && <div className="space-y-1 text-meta text-ink-2"><p>{t("resources.empty")}</p><p className="text-submeta text-ink-3">{t("resources.empty_help")}</p></div>}
     {editing && <RegistryEditor key={editorGeneration} initial={editorDefinitions} saving={saving} onSave={save} onCancel={() => setEditing(false)} />}
     {resources?.map((resource) => <ResourceCard key={resource.id} resource={resource} now={now} />)}
   </section>;
@@ -451,25 +451,25 @@ export function ResourceCard({ resource, now }: { resource: ResourceStatus; now:
   const stale = mirror.unknown || age === null || age > 30;
   const queue = mirror.queue;
   const jobs = [...(queue?.running ?? []), ...(queue?.waiting ?? [])];
-  return <article className="space-y-3 rounded-control border border-line bg-surface p-4">
-    <h3 className="font-semibold text-ink">{resource.id}</h3>
-    <p className="text-ink-2">{t("resources.capacity", { used: queue?.running.length ?? t("resources.unknown"), capacity: queue?.slots ?? resource.capacity })}</p>
-    <p role={stale ? "status" : undefined} className={stale ? "text-attention" : "text-ink-2"}>
+  return <article className="space-y-3 rounded-control border border-line bg-surface p-4 text-meta">
+    <h3 className="text-card-title font-semibold text-ink">{resource.id}</h3>
+    <p className="text-meta text-ink-2">{t("resources.capacity", { used: queue?.running.length ?? t("resources.unknown"), capacity: queue?.slots ?? resource.capacity })}</p>
+    <p role={stale ? "status" : undefined} className={stale ? "text-meta text-attention" : "text-meta text-ink-2"}>
       {age === null ? t("resources.never") : t(stale ? "resources.stale" : "resources.fresh", { seconds: age })}
     </p>
-    {jobs.length > 0 && <div className="overflow-x-auto"><table className="w-full text-left">
+    {jobs.length > 0 && <div className="overflow-x-auto"><table className="w-full text-left text-label">
       <caption className="sr-only">{t("resources.queue")}</caption>
-      <thead className="text-ink-2"><tr>{["ticket", "project", "commit", "groups", "waiting", "start"].map((key) => <th key={key} className="p-2 font-medium">{t(`resources.${key}`)}</th>)}</tr></thead>
+      <thead className="text-submeta text-ink-2"><tr>{["ticket", "project", "commit", "groups", "waiting", "start"].map((key) => <th key={key} className="p-2 font-medium">{t(`resources.${key}`)}</th>)}</tr></thead>
       <tbody>{jobs.map((job, index) => <tr key={job.ticket || job.run || `${job.slot ?? "q"}-${job.position ?? index}`} className="border-t border-line">
-        <td className="p-2">{job.ticket || job.run || t("resources.unknown")}{job.duplicate_of && <span className="block text-attention">{t("resources.duplicate", { ticket: job.duplicate_of })}</span>}</td>
+        <td className="p-2">{job.ticket || job.run || t("resources.unknown")}{job.duplicate_of && <span className="block text-submeta text-attention">{t("resources.duplicate", { ticket: job.duplicate_of })}</span>}</td>
         <td className="p-2">{job.project}</td><td className="p-2 font-mono">{job.commit || t("resources.unknown")}</td>
         <td className="p-2">{job.groups.join(", ")}</td>
         <td className="p-2">{jobAgeSeconds(job, now) === null ? t("resources.unknown") : t("resources.seconds", { seconds: jobAgeSeconds(job, now)! })}</td>
         <td className="p-2">{job.position ? t("resources.position", { position: job.position }) : t("resources.running")}</td>
       </tr>)}</tbody>
     </table></div>}
-    {!queue && <p className="text-ink-2">{t("resources.unknown")}</p>}
-    {resource.leases.filter((lease) => lease.state === "queued" || lease.state === "granted").map((lease) => <p key={lease.id} className="text-ink-2">
+    {!queue && <p className="text-meta text-ink-2">{t("resources.unknown")}</p>}
+    {resource.leases.filter((lease) => lease.state === "queued" || lease.state === "granted").map((lease) => <p key={lease.id} className="text-meta text-ink-2">
       {lease.holder.label || lease.holder.machine} · {t(`resources.${lease.state}`)}
       {!!lease.joiners?.length && <> · {t("resources.joined", { count: lease.joiners.length })}</>}
     </p>)}

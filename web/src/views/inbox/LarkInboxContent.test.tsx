@@ -60,12 +60,22 @@ describe("Lark Inbox message presentation", () => {
  });
  it("preserves unsupported envelopes literally and does not execute source HTML", async () => {
   await act(async()=>root.render(<LarkInboxContent text={'<card title="Example" onclick="alert(1)"><script>unsafe()</script></card>'} markdown />));
-  expect(host.querySelector("pre")?.textContent).toContain("<script>");
+  const pre = host.querySelector("pre")!;
+  expect(pre.textContent).toContain("<script>");
+  expect(pre.classList.contains("text-meta")).toBe(true);
+  expect(pre.classList.contains("leading-relaxed")).toBe(true);
+  expect(pre.classList.contains("text-ink")).toBe(true);
   expect(host.querySelector("script")).toBeNull();
   expect(host.querySelector("[onclick]")).toBeNull();
   await act(async()=>root.render(<LarkInboxContent text={'<card title="Example">[unsafe](javascript:alert%281%29)\n<script>unsafe()</script></card>'} markdown />));
   expect(host.querySelector('a[href^="javascript:"]')).toBeNull();
   expect(host.querySelector("script")).toBeNull();
+  await act(async()=>root.render(<LarkInboxContent text="Plain fallback message" />));
+  const p = host.querySelector("p")!;
+  expect(p.textContent).toBe("Plain fallback message");
+  expect(p.classList.contains("text-meta")).toBe(true);
+  expect(p.classList.contains("leading-relaxed")).toBe(true);
+  expect(p.classList.contains("text-ink")).toBe(true);
  });
  it("shows a friendly reply destination without inventing a message preview", async () => {
   const item={source:"larkcli",title:"Example Assistant",connector:{reply_to:"om_example",can_reply:true}} as InboxItem;

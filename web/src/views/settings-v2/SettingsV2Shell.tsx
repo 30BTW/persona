@@ -1256,7 +1256,7 @@ function V2MobileList({
             >
               <Icon name="more" size={16} className="shrink-0 text-ink-2" />
               <div className="min-w-0 flex-1">
-                <div className="text-body-sm font-medium text-ink">{t("settings.more_settings")}</div>
+                <div className="text-meta font-medium text-ink">{t("settings.more_settings")}</div>
                 <div className="text-label text-ink-3">{t("settings.more_settings_hint", { count: hiddenCount })}</div>
               </div>
               <Icon name="chevronRight" size={14} className="shrink-0 text-ink-3" />

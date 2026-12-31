@@ -667,7 +667,7 @@ function ProposalCard({ proposal, readOnly, embedded = false, deciding, onApprov
   return (
     <div data-testid={`memory-dream-proposal-${proposal.id}`} className="space-y-2.5 rounded-card bg-inset p-3 shadow-hairline">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-body font-medium text-ink">{title}</span>
+        <span className="text-meta font-medium text-ink">{title}</span>
         <Pill tone={isGlobal ? "accent" : undefined}>
           {word(isGlobal ? "scope_global_boundary" : "scope_entity_style")}
         </Pill>
@@ -675,7 +675,7 @@ function ProposalCard({ proposal, readOnly, embedded = false, deciding, onApprov
       </div>
       {entitySummary && <p className="text-meta text-ink-2">{entitySummary}</p>}
       {globalGuidance && (
-        <p className="rounded-control bg-field px-2.5 py-2 text-body text-ink">{globalGuidance}</p>
+        <p className="rounded-control bg-field px-2.5 py-2 text-meta text-ink">{globalGuidance}</p>
       )}
       {hasBeforeStyle && (
         <div data-testid="memory-dream-proposal-replace-diff" className="space-y-1 rounded-control bg-field px-2.5 py-2 text-meta">
@@ -831,7 +831,7 @@ function DreamDiff({ change }: { change: MemoryDreamChange }) {
   const added = new Set(lines.flatMap((line) => line.type === "add" ? [line.newLine] : []));
   return (
     <>
-      {change.summary && <p className="text-body text-ink">{change.summary}</p>}
+      {change.summary && <p className="text-meta text-ink">{change.summary}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <MemoryVersion title={word("before")} content={change.before} changed={removed} tone="bg-red-tint" />
         <MemoryVersion title={word("after")} content={change.after} changed={added} tone="bg-green-tint" />
@@ -847,7 +847,7 @@ function MemoryVersion({ title, content, changed, tone }: {
   return (
     <div className="min-w-0 space-y-1.5">
       <h3 className="text-meta font-medium text-ink">{title}</h3>
-      <div className="whitespace-pre-wrap break-words rounded-control bg-field p-3 text-body leading-relaxed text-ink">
+      <div className="whitespace-pre-wrap break-words rounded-control bg-field p-3 text-meta leading-relaxed text-ink">
         {content ? lines.map((line, index) => (
           <span key={index} className={changed.has(index + 1) ? tone : undefined}>{line}{index + 1 < lines.length && "\n"}</span>
         )) : <span className="text-ink-3">{word("empty")}</span>}

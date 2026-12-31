@@ -74,9 +74,9 @@ export function GoalReturn({ todo, disabled, option, onBusyChange, onReturned }:
       <Button tone="primary" busy={busy} disabled={!reason.trim()} onClick={() => void submit()}>{t("criterion-review.acceptance_return_short")}</Button>
     </>}>
       <label className="block text-meta text-ink-2">{t("criterion-review.acceptance_reason")}
-        <textarea value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} maxLength={1000} className="mt-2 min-h-24 w-full rounded-control border border-line bg-field p-3 text-body text-ink" />
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} maxLength={1000} className="mt-2 min-h-24 w-full rounded-control border border-line bg-field p-3 text-meta text-ink" />
       </label>
-      {failure && <p role="alert" className="mt-2 text-meta text-danger">{failure}</p>}
+      {failure && <p role="alert" className="mt-2 text-meta text-red">{failure}</p>}
     </Dialog>
   </>;
 }

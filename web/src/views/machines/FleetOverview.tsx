@@ -190,7 +190,7 @@ export function FleetOverview({ machines, metrics, onMachine }: { machines: Mach
     <div className="fl-grid" data-fleet-overview>
       <section className="fl-card fl-rows" data-fleet-rows>
         <h3>{t("machines.fleet_title")}</h3>
-        {res === undefined && <p role="status">{t("machines-machinedetail.no_metrics")}</p>}
+        {res === undefined && <p role="status" className="text-label text-ink-3">{t("machines-machinedetail.no_metrics")}</p>}
         <div className="fl-table" role="table" aria-label={t("machines.fleet_title")} data-live-rate={showLive || undefined}>
           <div className="fl-head" role="row">
             <span role="columnheader" />

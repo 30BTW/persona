@@ -465,7 +465,7 @@ function MemoryQualityReportMetrics({
             <div className="text-submeta leading-snug text-ink-3">{metric.label}</div>
             <div
               className={cx(
-                "mt-0.5 text-body font-medium tabular-nums",
+                "mt-0.5 text-sm font-medium tabular-nums",
                 metric.tone === "danger" ? "text-red" : "text-ink",
               )}
             >

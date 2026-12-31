@@ -219,7 +219,7 @@ export function MemoryDialog({ scopedApi, entry, readOnly = false, onClose, onCh
             {saved.file.updated_at && <span className="text-label text-ink-3">{t("settings-assistantsettings.updated", { when: ago(saved.file.updated_at) })}</span>}
           </div>
           {saved.detail && <p className="text-meta text-ink-2">{saved.detail}</p>}
-          <div className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-control bg-field p-3 text-body leading-relaxed text-ink">
+          <div className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-control bg-field p-3 text-meta leading-relaxed text-ink">
             {saved.body || t("settings-assistantsettings.empty_body")}
           </div>
           {(readOnly || !editable) && <p className="text-label text-ink-3">{t("settings-assistantsettings.memory_read_only")}</p>}

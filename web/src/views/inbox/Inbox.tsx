@@ -282,7 +282,7 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
         </section>
         <section ref={detailBox} tabIndex={-1} aria-label={t("inbox-inbox.detail")} className={cx("relative min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @3xl:flex", id ? "flex" : "hidden")}>
           {id ? retryRouted ? (
-            <div role="status" className="m-auto flex flex-col items-center gap-3 text-muted">
+            <div role="status" className="m-auto flex flex-col items-center gap-3 text-meta text-ink-3">
               <p>{t("inbox-inboxlist.failed_title")}</p>
               <Button tone="secondary" icon="retry" className="touch-hit" onClick={handleRetry}>{t("inbox-inboxlist.retry")}</Button>
             </div>

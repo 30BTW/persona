@@ -1322,8 +1322,10 @@ describe("Settings v2 PermissionsPage", () => {
     await act(async () => {
       maxCharsInput.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
-    expect(host.querySelector('[data-settings-row="approval-inline-preview-max-chars"] [role="alert"]')?.textContent)
-      .toContain(t("settings-assistantsettings.approval_inline_preview_max_chars_invalid"));
+    const maxCharsAlert = host.querySelector('[data-settings-row="approval-inline-preview-max-chars"] [role="alert"]')!;
+    expect(maxCharsAlert.textContent).toContain(t("settings-assistantsettings.approval_inline_preview_max_chars_invalid"));
+    expect(maxCharsAlert.classList.contains("text-submeta")).toBe(true);
+    expect(maxCharsAlert.classList.contains("text-red")).toBe(true);
     expect(puts.some((p) => "approval_inline_preview_max_chars" in p)).toBe(false);
 
     await act(async () => {

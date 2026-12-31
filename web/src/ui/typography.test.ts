@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { existsSync, readFileSync } from "node:fs";
-import { parse, type ChildNode, type Container, type Rule } from "postcss";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import postcss, { parse, type ChildNode, type Container, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
+import { textScale } from "../lib/text-scale";
 import { FONT_FALLBACKS, SERIF_LATIN_RANGE, SERIF_PROSE_CSS } from "./font-preference";
 
 const initial = readFileSync("src/styles.css", "utf8");
@@ -52,6 +54,44 @@ function propertiesIn(root: ReturnType<typeof parse>, selector: string) {
 function properties(selector: string) {
   return propertiesIn(css, selector);
 }
+
+it("sets a scalable root typography baseline on body without touching html rem math", async () => {
+  expect(properties("html")["font-size"]).toBeUndefined();
+  expect(properties("body")).toMatchObject({
+    "font-size": "var(--text-meta)",
+    "line-height": "var(--text-meta--line-height)",
+  });
+  const scaled = await postcss([textScale()]).process(initial, { from: "src/styles.css" });
+  const scaledBody = propertiesIn(scaled.root, "body");
+  expect(scaledBody["font-size"]).toBe("calc(var(--text-meta) * var(--text-scale, 1))");
+  expect(scaledBody["line-height"]).toBe("var(--text-meta--line-height)");
+});
+
+it("keeps non-test web sources free of phantom Tailwind utility classes", () => {
+  const walk = (dir: string, out: string[] = []): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "__tests__") walk(full, out);
+      } else if (/\.(?:ts|tsx|css)$/.test(entry.name) && !/\.(?:test|spec)\./.test(entry.name)) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  const globalPhantom = /(?<![\w-])(text-body-sm|text-body|text-micro|text-title|text-muted|text-ok)(?![\w-])/;
+  const globalHits: string[] = [];
+  for (const file of walk("src")) {
+    const match = readFileSync(file, "utf8").match(globalPhantom);
+    if (match) globalHits.push(`${file}: ${match[1]}`);
+  }
+  expect(globalHits).toEqual([]);
+
+  const scopedPhantom = /(?<![\w-])(text-danger|bg-bg)(?![\w-])/;
+  for (const file of ["src/views/FileOpenPage.tsx", "src/views/assistant/TaskGoal.tsx"]) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(scopedPhantom);
+  }
+});
 
 it("keeps Inter variants out of code and preserves tabular digits", () => {
   expect(properties("html")).toMatchObject({ "text-autospace": "normal" });

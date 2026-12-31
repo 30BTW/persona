@@ -30,8 +30,8 @@ function Description({ text }: { text: string }) {
 export function LarkInboxContent({ text, markdown }: { text: string; markdown?: boolean }) {
   const card = larkInboxCard(text);
   if (!card) {
-    if (text.includes("<card")) return <pre className="whitespace-pre-wrap break-words font-sans select-text">{text}</pre>;
-    return markdown ? <Description text={text} /> : <p className="whitespace-pre-wrap select-text">{text}</p>;
+    if (text.includes("<card")) return <pre className="whitespace-pre-wrap break-words font-sans text-meta leading-relaxed text-ink select-text">{text}</pre>;
+    return markdown ? <Description text={text} /> : <p className="whitespace-pre-wrap text-meta leading-relaxed text-ink select-text">{text}</p>;
   }
   return <article className="min-w-0 overflow-clip rounded-card bg-surface shadow-card">
     <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-xs font-medium">

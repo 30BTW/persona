@@ -244,7 +244,7 @@ export function ReworkEscalationSettings({
           >
             {t("common.save")}
           </Button>
-          {savedTick > 0 && !dirty && <span className="text-xs text-ok">✓</span>}
+          {savedTick > 0 && !dirty && <span className="text-xs text-green">✓</span>}
         </div>
       ) : null}
     </div>

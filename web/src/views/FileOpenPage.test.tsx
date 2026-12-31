@@ -125,5 +125,7 @@ describe("FileOpenPage", () => {
     ]);
     expect(host.textContent).toContain("notes.txt");
     expect(host.textContent).toContain(t("file-open.download_started"));
+    expect(host.querySelector("main")?.classList.contains("bg-page")).toBe(true);
+    expect(host.querySelector("h1")?.classList.contains("text-card-title")).toBe(true);
   });
 });

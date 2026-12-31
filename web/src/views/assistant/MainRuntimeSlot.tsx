@@ -51,7 +51,7 @@ export function PersistentAssistantStatus({ sid, manager, direction, section, sh
     <>
       {inlineRuntime}
       {notice}
-      {!inlineMode && runtime && <span data-main-runtime>{runtime}</span>}
+      {!inlineMode && runtime && <span data-main-runtime className="text-label font-medium text-ink-2">{runtime}</span>}
     </>
   );
 }

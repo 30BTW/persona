@@ -222,7 +222,11 @@ describe("Back from an Inbox item (#3329)", () => {
     await act(async () => root.render(<Inbox id="folded" onToggleSidebar={() => {}} />));
     await act(async () => fail());
     const detail = host.querySelector('section[aria-label="' + t("inbox-inbox.detail") + '"]')!;
-    const button = detail.querySelector<HTMLButtonElement>('[role="status"] button')!;
+    const status = detail.querySelector('[role="status"]')!;
+    expect(status.classList.contains("text-meta")).toBe(true);
+    expect(status.classList.contains("text-ink-3")).toBe(true);
+    expect(status.classList.contains("text-muted")).toBe(false);
+    const button = status.querySelector<HTMLButtonElement>("button")!;
     expect(button.textContent).toContain(t("inbox-inboxlist.retry"));
     calls.items.push(item("folded"));
     calls.beforeFull = undefined;

@@ -537,6 +537,8 @@ body {
   background: var(--page);
   color: var(--ink);
   font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta--line-height);
   font-synthesis: style;
   line-break: strict;
   font-optical-sizing: auto;

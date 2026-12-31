@@ -419,4 +419,16 @@ describe("quiet supervision rendering", () => {
       reasons.map(([, reason], i) => "Task " + (i + 1) + "·" + reason),
     );
   });
+
+  it("applies explicit semantic heading sizes to TaskSummary in embedded and standalone modes", async () => {
+    await act(async () => {
+      root.render(<SupervisionInput items={[{ ...u, text: structured }]} mid="fictional-machine" sid="fictional-chat" embedded />);
+    });
+    expect(host.querySelector("[data-supervision-task] h3")?.classList.contains("text-meta")).toBe(true);
+
+    await act(async () => {
+      root.render(<SupervisionInput items={[{ ...u, text: structured }]} mid="fictional-machine" sid="fictional-chat" />);
+    });
+    expect(host.querySelector("[data-supervision-task] h3")?.classList.contains("text-card-title")).toBe(true);
+  });
 });

@@ -449,7 +449,7 @@ function PermissionsPageInner({ manager, owner }: { manager: string; owner: stri
                         }}
                       />
                       {inlinePreviewMaxCharsError && (
-                        <p role="alert" className="text-micro text-red">{inlinePreviewMaxCharsError}</p>
+                        <p role="alert" className="text-submeta text-red">{inlinePreviewMaxCharsError}</p>
                       )}
                     </div>
                   </Row>

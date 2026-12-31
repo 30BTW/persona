@@ -33,11 +33,29 @@ it("uses ordinary task feedback when no acceptance round is available and notifi
  await act(async()=>root.render(<GoalReturn todo={todo} onReturned={onReturned}/>));
  await act(async()=>host.querySelector("button")!.click());
  const input=document.querySelector("textarea")!;
+ expect(input.classList.contains("text-meta")).toBe(true);
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Fix the report");input.dispatchEvent(new Event("input",{bubbles:true}));});
  const dialog=document.querySelector('[role="dialog"]')!;
  const submit=[...dialog.querySelectorAll("button")].find(b=>b.textContent==="打回")!;
  await act(async()=>submit.click());
  expect(send).toHaveBeenCalledExactlyOnceWith("main",expect.stringContaining("Fix the report"),{todoId:"legacy-task",askedAt:"",manager:defaultManager(),verification:false,signal:expect.any(AbortSignal)});
  expect(onReturned).toHaveBeenCalledTimes(1);
+ await act(async()=>root.unmount());
+});
+
+it("renders GoalReturn failure alerts with semantic red error styling", async () => {
+ vi.spyOn(feed,"sendRouted").mockRejectedValue(new Error("Network error"));
+ const todo:Todo={id:"fail-task",title:"Read report",created_at:"",updated_at:"",origin:"main",supervision:{supervisor:"main",state:"user_check",done_when:[]}};
+ const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
+ await act(async()=>root.render(<GoalReturn todo={todo}/>));
+ await act(async()=>host.querySelector("button")!.click());
+ const input=document.querySelector("textarea")!;
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Please retry");input.dispatchEvent(new Event("input",{bubbles:true}));});
+ const dialog=document.querySelector('[role="dialog"]')!;
+ const submit=[...dialog.querySelectorAll("button")].find(b=>b.textContent==="打回")!;
+ await act(async()=>submit.click());
+ const alert=dialog.querySelector('[role="alert"]')!;
+ expect(alert.textContent).toContain("Network error");
+ expect(alert.classList.contains("text-red")).toBe(true);
  await act(async()=>root.unmount());
 });
