@@ -19,8 +19,8 @@ const formV18 = `{"model":{"show":true},"no_cache":true,"sections":[{"key":"form
 ]}]}`
 
 func TestUIVersion18Fit(t *testing.T) {
-	if UIVersion != 18 {
-		t.Fatalf("UIVersion = %d, want 18", UIVersion)
+	if UIVersion != 19 {
+		t.Fatalf("UIVersion = %d, want 19", UIVersion)
 	}
 	slot, _ := Slot("nav_page")
 	for version := 1; version <= UIVersion; version++ {

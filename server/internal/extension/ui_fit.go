@@ -46,10 +46,14 @@ func fit(v *View, slot UISlot, uiVersion int, extID string, unsupported []string
 	}
 	if slot.Beside {
 		dropped = wire.StripAssistantFieldsForConversationPanel(v, extID)
+		wire.StripPageLinksBefore19(v)
 	} else if StackPage(slot.Name) {
 		// A full page (or a side panel) may navigate to validated internal destinations: an existing Persona session or
 		// to-do, a computer's terminal, or its own extension terminal (#16741); compact cards and sections strip them all.
 		dropped = wire.StripAssistantFieldsForExtensionPage(v, extID)
+		if uiVersion < 19 || !FullPage(slot.Name) {
+			wire.StripPageLinksBefore19(v)
+		}
 	} else {
 		dropped = wire.StripAssistantFields(v)
 	}
@@ -231,6 +235,9 @@ func FitResultForExtension(res *ActionResult, extID string, slot UISlot, uiVersi
 	// a graph below 10, a scene below 11, a map below 12, a chart split into several below 17, or an unsupported
 	// component becomes other items, more or fewer: the app draws the whole page again
 	redraw := slices.ContainsFunc(res.Items, func(e UIElem) bool {
+		if uiVersion < 19 && (e.Type == "button" || e.Type == "segmented") && wire.RequiresPageNavigation19(e.Action) {
+			return true
+		}
 		return uiVersion < 18 && copyOnlyComponent(&e) ||
 			uiVersion < 17 && chartSplitsV17(&e) ||
 			uiVersion < 10 && e.Type == wire.ComponentGraph ||

@@ -10,10 +10,10 @@ const example = (rel: string) => JSON.parse(readFileSync(new URL(`../../../schem
 const itemOf = (raw: unknown): UIItem => readView({ sections: [{ items: [raw] }] }).sections[0].items[0];
 
 describe("UI 17: chart contract reading and version reporting", () => {
-  it("advertises UI v18 across HTTP and native stream views", () => {
-    expect(UI_VERSION).toBe(18);
-    expect(uiContext().ui_version).toBe(18);
-    expect(NATIVE_UI_VERSION).toBe(18);
+  it("advertises UI v19 across HTTP and native stream views", () => {
+    expect(UI_VERSION).toBe(19);
+    expect(uiContext().ui_version).toBe(19);
+    expect(NATIVE_UI_VERSION).toBe(19);
   });
 
   it("parses the official View.v17-chart-annotations.json example completely", () => {

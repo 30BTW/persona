@@ -13,7 +13,7 @@ export const VIEW_MAX_ENTRIES = 24;
 export const STATE_MAX_BYTES = 16 * 1024;
 export const STATE_MAX_ENTRIES = 48;
 /** The UI version a page drawn over the app socket asks for (views/settings/NativeExtensionUI.tsx). */
-export const NATIVE_UI_VERSION = 18;
+export const NATIVE_UI_VERSION = 19;
 
 /** Which page: an extension's page (`ui`) opened with its first state, drawn in a language. */
 export interface KeptPage {

@@ -39,7 +39,8 @@ export { TONES, toneOf } from "./extension-tone";
  * multi-column form fields with component spans, collapsible sections and sheet navigation, plus v17 chart
  * annotations, dual axes and missing points, v16 header thumbnails, v15 visibility and sortable tables.
  */
-export const UI_VERSION = 18;
+// UI 19 adds knowledge entry and conversation links.
+export const UI_VERSION = 19;
 
 export interface UIAction {
   id: string;
@@ -48,6 +49,7 @@ export interface UIAction {
   /** Send every field's value along. */
   submit?: boolean;
   /** A full extension page may open an https URL or a persona session/task target in the app (#14617). */
+  // The hub restricts extension destinations. UI 19 adds knowledge entries and conversations.
   open?: string;
   /** UI version 3: open another page of the extension on top of this one, without asking the extension first. */
   push?: UIPush;

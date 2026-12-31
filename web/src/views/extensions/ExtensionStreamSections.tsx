@@ -134,7 +134,7 @@ function AvailableSections(props: ExtensionStreamSectionsProps & { session: Exte
           finally { if (session.getState().snapshot?.root_key === before.root_key) local.set("confirming", false); }
           if (session.getState().snapshot !== before) throw new Error("Displayed version changed during confirmation");
         }
-        if (callback.push) { navigate?.(callback, displayed); return null; }
+        if (callback.open || callback.push) { navigate?.(callback, displayed); return null; }
         return await session.eventDisplayed(before, key, action.id, registered.event, value);
       } catch (error) { onError?.(error); return null; }
     };

@@ -13,10 +13,10 @@ vi.mock("../ui/atoms", async (original) => ({
 }));
 
 describe("UI 18: version advertisement and protocol parsing", () => {
-  it("advertises UI v18 consistently for HTTP and native stream views", () => {
-    expect(UI_VERSION).toBe(18);
-    expect(uiContext().ui_version).toBe(18);
-    expect(NATIVE_UI_VERSION).toBe(18);
+  it("advertises UI v19 consistently for HTTP and native stream views", () => {
+    expect(UI_VERSION).toBe(19);
+    expect(uiContext().ui_version).toBe(19);
+    expect(NATIVE_UI_VERSION).toBe(19);
   });
 
   it("parses Field.bind on non-secret fields and strips it from secret or invalid keys", () => {

@@ -10,10 +10,10 @@ const example = (rel: string) => JSON.parse(readFileSync(new URL(`../../../schem
 const HUB_PATH = "/api/v1/extensions/media/-/image/eyJhIjoxfQ.c2ln";
 
 describe("UI 16: header thumbnails", () => {
-  it("advertises UI v18 across HTTP and native stream views", () => {
-    expect(UI_VERSION).toBe(18);
-    expect(uiContext().ui_version).toBe(18);
-    expect(NATIVE_UI_VERSION).toBe(18);
+  it("advertises UI v19 across HTTP and native stream views", () => {
+    expect(UI_VERSION).toBe(19);
+    expect(uiContext().ui_version).toBe(19);
+    expect(NATIVE_UI_VERSION).toBe(19);
   });
 
   it("parses View.v16-header-thumbnail.json completely", () => {

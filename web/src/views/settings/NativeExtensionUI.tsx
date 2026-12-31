@@ -1,4 +1,5 @@
 // Actual extension-page navigation, with owner-bound socket sessions retained below the top of the stack.
+import { openPageDestination } from "./open-page-destination";
 import { ExtensionVisit } from "../../lib/extension-visit";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { LegacyExtensionUI } from "./ExtensionView";
@@ -269,7 +270,16 @@ function ConnectedPage(props: Props & {
   const finish = (allow: boolean) => { confirmation?.finish(allow); setConfirmation(undefined); };
   const fail = useCallback(() => setFallback(true), []);
   const error = useCallback((e: unknown) => toast(t("settings-extensionview.action_failed", { error: e instanceof Error ? e.message : String(e) }), "error"), []);
-  const jump = useCallback((action: { push?: UIPush }) => { if (action.push) callbacks.current.push(action.push); }, []);
+  const navigation = useRef(0);
+  useLayoutEffect(() => () => { navigation.current++; }, [adapter, props.active, fallback]);
+  const jump = useCallback((action: { push?: UIPush; open?: string }) => {
+    const selected = ++navigation.current;
+    const current = () => selected === navigation.current && callbacks.current.active && callbacks.current.isTop() && identity.owner === credentialOwner();
+    if (!current()) return;
+    if (action.open) {
+      void openPageDestination(action.open, current);
+    } else if (action.push) callbacks.current.push(action.push);
+  }, [identity]);
   const legacy = props.legacy({ ...props, onDepth: undefined, ui: props.page.ui, state: props.page.state, rememberedState: effectiveRemembered, title: props.page.title,
     active: props.active, history: false, navigation: { push: (p) => callbacks.current.push(p, true), pop: props.pop } });
   return <>

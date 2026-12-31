@@ -26,6 +26,7 @@ import {
 import { numberProblem } from "../../lib/extension-ui-presentation";
 import { captureReturnTarget, pageOutcome } from "../../lib/extension-conversation";
 import { takeOverlayEntry, withoutOverlayState } from "../../lib/back-close";
+import { openPageDestination } from "./open-page-destination";
 import { navigate } from "../../lib/router";
 import { navStateForInPage } from "../../lib/nav-stack";
 import { isResumed } from "../../lib/reconnect";
@@ -993,6 +994,17 @@ export function LegacyExtensionUI({
     // A full page may open an existing Persona session or to-do (#14617): route locally, like an assistant card.
     // The hub only keeps session and task targets on extension pages; other forms still go through ui.action.
     if (action.open) {
+      const visit = visitRef.current;
+      const opening = openPageDestination(action.open, () =>
+        selection.current === selected && isCurrentPage(pageKey, top.id, visit, targetKey));
+      if (opening) {
+        setBusy(action.id);
+        try {
+          return await opening;
+        } finally {
+          if (mountedRef.current) setBusy("");
+        }
+      }
       const to = openTarget(action.open);
       if (to?.kind === "ext-terminal" && to.extension !== extension) {
         toast(t("ui-assistantcard.cannot_open"), "error");
@@ -1069,6 +1081,7 @@ export function LegacyExtensionUI({
   const fetchQuiet = useCallback(
     async (action: UIAction, extra?: Record<string, string>) => {
       // it does not take a number (it does not make a draw on its way older), but its view is not drawn over a newer one
+      if (action.open) return null; // Background reads must never trigger navigation or send open actions.
       const at = asked.current;
       const expectedKey = pageKey;
       const expectedId = top.id;
@@ -1140,6 +1153,7 @@ export function LegacyExtensionUI({
     if (!r.push && !r.pop && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget) && (r.reload || (r.view && at !== asked.current && !inFlightRef.current))) load(true);
   };
   const applyControl = (c: UIRowControl, value: string) => {
+    if (c.action.open) { void run(c.action); return; }
     setControls((x) => ({ ...x, [c.name]: value }));
     const on = flight.current.get(c.name);
     if (on) on.queued = { c, value };

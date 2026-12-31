@@ -348,6 +348,9 @@ func CheckExtensionOpen(target string) error {
 // CheckExtensionOpenFor is CheckExtensionOpen bound to the owning extension: when extID is not empty, an
 // ext-terminal target must name extID, so one extension cannot open another extension's terminal.
 func CheckExtensionOpenFor(target, extID string) error {
+	if path, ok := extensionPagePath(target); ok {
+		return checkExtensionPagePath(path)
+	}
 	u, err := parseAssistantOpen(target)
 	if err != nil {
 		return err

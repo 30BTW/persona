@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Badge, BindableString, Component, ImageComponent, RowComponent, RowControl, Tile, View, UIStreamEvent } from "../../lib/extension-wire";
+import { extensionDestination } from "../../lib/extension-navigation";
 import { literalAction, literalString } from "../../lib/extension-wire-bindable";
 import type { UIAction, UIItem } from "../../lib/extension-ui";
 import { toneOf } from "../../lib/extension-ui";
@@ -26,6 +27,7 @@ export function nativeRenderGap(view: View, media?: NativeMedia, navigate?: Nati
       if (name === "values") continue; // scalar callback maps are data, not native component properties
       if (name === "visible") continue; // UI v18 native streams evaluate BindableBoolean visible locally
       if (name === "color" && "text" in value) return "badge.color";
+      if (name === "open" && typeof child === "string" && navigate && extensionDestination(child)) continue;
       if ((name === "reply" || name === "open") && typeof child === "string" || name === "pop" && child === true || name === "page" && typeof child === "string") return "assistant-only action navigation";
       if (name === "icon" && typeof child === "string" && !supportsIcon(iconOf(child))) return `icon.${child}`;
       if (name === "context" && child && !readResult) return "diff.context requires result adapter";

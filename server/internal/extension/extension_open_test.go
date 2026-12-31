@@ -182,3 +182,71 @@ func TestMachinesExecScopeSafetyAndI18n(t *testing.T) {
 		}
 	}
 }
+
+func TestPageNavigationCapability19(t *testing.T) {
+	page, _ := Slot("nav_page")
+	for _, target := range []string{"persona://open/persona/chat", "persona://open/kb/docs/a%2Fb", "persona://kb/docs/a/b", "persona://task/t", "persona://session/m/s"} {
+		for _, version := range []int{18, 19} {
+			button := UIElem{Key: "open", Type: "button", Title: "Open", Action: &UIAction{ID: "go", Open: target}}
+			row := UIElem{Type: "row", Title: "Entry", Action: &UIAction{ID: "read", Open: target}}
+			v := View{Sections: []Section{{Items: []UIElem{row, button}}}}
+			if _, err := Fit(&v, page, version); err != nil {
+				t.Fatal(err)
+			}
+			items := v.Sections[0].Items
+			hide := version < 19 && target != "persona://task/t" && target != "persona://session/m/s"
+			if hide {
+				if len(items) != 1 || items[0].Action != nil || items[0].Type != "row" {
+					t.Fatalf("old client received %q: %+v", target, items)
+				}
+			} else if len(items) != 2 || items[0].Action == nil || items[1].Action == nil || items[0].Action.Open != target || items[1].Action.Open != target {
+				t.Fatalf("v%d lost %q", version, target)
+			}
+			result := ActionResult{Items: []UIElem{button}}
+			if err := FitResult(&result, page, version); err != nil || (len(result.Items) == 0) != hide {
+				t.Fatalf("v%d patch for %q: %+v, %v", version, target, result.Items, err)
+			}
+		}
+	}
+}
+
+func TestNativePageNavigationCapability19(t *testing.T) {
+	raw := []byte(`{"sections":[{"key":"section","items":[
+		{"key":"row","type":"row","title":"Entry","action":{"id":"entry","open":"persona://kb/docs/folder%2Fentry"}},
+		{"key":"button","type":"button","title":"Read","action":{"id":"chat","open":"persona://open/persona/chat"}}
+	]}]}`)
+	page, _ := Slot("nav_page")
+	for _, version := range []int{18, 19} {
+		got, err := FitNative(raw, page, version, i18n.En)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := decodeVersionedView(t, string(got))
+		items := view.Sections[0].Items
+		if version == 18 && (len(items) != 1 || items[0].Action != nil) {
+			t.Fatalf("old stream retained navigation: %s", got)
+		}
+		if version == 19 && (len(items) != 2 || items[0].Action == nil || items[1].Action == nil) {
+			t.Fatalf("new stream lost navigation: %s", got)
+		}
+	}
+}
+
+func TestConversationPanelKeepsFileButNotFullPageLinks(t *testing.T) {
+	panel, _ := Slot("side_panel")
+	panel.Beside = true
+	for _, version := range []int{18, 19} {
+		view := decodeVersionedView(t, `{"sections":[{"items":[
+			{"type":"row","title":"File","action":{"id":"file","open":"persona://file/m1/%2Fwork%2Fnotes"}},
+			{"type":"row","title":"Entry","action":{"id":"entry","open":"persona://kb/docs/note"}},
+			{"type":"button","title":"Chat","action":{"id":"chat","open":"persona://open/persona/chat"}}
+		]}]}`)
+		if _, err := Fit(&view, panel, version); err != nil {
+			t.Fatal(err)
+		}
+		items := view.Sections[0].Items
+		if len(items) != 2 || items[0].Action == nil || items[0].Action.ID != "file" || items[1].Action != nil {
+			t.Fatalf("v%d: unexpected panel actions: %+v", version, items)
+		}
+	}
+}

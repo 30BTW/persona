@@ -29,13 +29,13 @@ const snapshot: UIStreamSnapshot = {
     { type: "button", key: "button", title: "Run", action: { id: "same" } },
   ] }, { key: "other", items: [] }] },
 };
-async function mount(confirm?: (action: { id: string }) => Promise<boolean>, initial = snapshot) {
+async function mount(confirm?: (action: { id: string }) => Promise<boolean>, initial = snapshot, navigate?: (action: { id: string }) => void) {
   const sent: UIStreamRequest[] = [];
   let n = 0;
   session = new ExtensionUIStreamSession({ identity, id: () => `id-${++n}`, context: { platform: "web", ui_version: 5, stream: { protocol: 1, components: ["text", "field", "composer", "button"] } }, transport: { send: async (r) => { sent.push(r); } } });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => {
-    root!.render(<ExtensionStreamSections identity={identity} availableAdapter={session} fallback={<p>HTTP fallback</p>} confirm={confirm} />);
+    root!.render(<ExtensionStreamSections identity={identity} availableAdapter={session} fallback={<p>HTTP fallback</p>} confirm={confirm} navigate={navigate} />);
   });
   await act(async () => { expect(session!.receiveSnapshot(initial)).toBe(true); });
   return { session: session!, host, sent };
@@ -227,4 +227,16 @@ describe("explicit available native renderer guard", () => {
     await act(async () => { session.receiveDelta({ ...d([{ op: "replace", key: "text", item: { type: "text", key: "text", text: "New version" } }]), base_version: 2, version: 3 }); answer(true); });
     expect(sent.filter((r) => r.request === "event")).toHaveLength(0);
   });
+});
+
+it("routes UI 19 page links locally without sending stream events", async () => {
+  const open = "persona://open/kb/docs/folder%2Fentry";
+  const initial: UIStreamSnapshot = { ...snapshot, view: { sections: [{ key: "main", items: [
+    { type: "button", key: "button", title: "Read", action: { id: "read", open } },
+  ] }] } };
+  const calls: { id: string }[] = [];
+  const { host, sent } = await mount(undefined, initial, action => calls.push(action));
+  await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Read")!.click(); });
+  expect(calls).toMatchObject([{ id: "read", open }]);
+  expect(sent.filter(r => r.request === "event")).toHaveLength(0);
 });

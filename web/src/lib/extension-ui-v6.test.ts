@@ -13,8 +13,8 @@ const PATH = "/api/v1/extensions/home/-/image/eyJhIjoxfQ.c2ln";
 
 describe("UI 6：版本", () => {
   it("asks for version 13, which has all of 6", () => {
-    expect(UI_VERSION).toBe(18);
-    expect(uiContext().ui_version).toBe(18);
+    expect(UI_VERSION).toBe(19);
+    expect(uiContext().ui_version).toBe(19);
   });
 });
 

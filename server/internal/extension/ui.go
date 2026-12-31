@@ -179,7 +179,8 @@ var UIIcons = wire.NavIcons
 // axis's unit and missing points (#30085); 18 local field bindings, copy actions, column spans, collapsible sections
 // and sheet navigation (#31301). An app says which it draws (context.ui_version, 1 when it says nothing);
 // the hub leaves out of a View what the app does not know, or draws it with what it knows (Fit).
-const UIVersion = 18
+// Version 19 adds full-page links to knowledge entries and Assistant conversations.
+const UIVersion = 19
 
 // PageSlot says whether placement is the extension's own page: extension_page, or plugin_page as it was called.
 func PageSlot(placement string) bool {
