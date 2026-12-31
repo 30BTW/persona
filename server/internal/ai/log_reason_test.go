@@ -66,3 +66,34 @@ func TestStreamFailureErrorKeepsItsText(t *testing.T) {
 		t.Fatalf("LogReason leaked the message: %q", got)
 	}
 }
+
+// A stream error's structured message stays available to matching and notices through GatewayErrorMessage while
+// LogReason keeps it out of the log (#51035).
+func TestGatewayErrorMessageReadsStreamFailureMessage(t *testing.T) {
+	const missing = "The model example-model does not exist"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"chat stream error", streamFailureError("stream error", "future_code", missing), missing},
+		{"responses stream error", streamFailureError("response.failed", "", missing), missing},
+		{"wrapped stream error", fmt.Errorf("model: %w", streamFailureError("stream error", "", missing)), missing},
+		{"messages stream failure", &streamFailure{status: 400, kind: "invalid_request_error", msg: missing}, missing},
+		{"sanitized", streamFailureError("stream error", "", missing+" sk-secret123456"), missing + " ***"},
+		{"clipped", streamFailureError("stream error", "", strings.Repeat("x", 200)), strings.Repeat("x", 119) + "…"},
+		{"limit keeps no message", streamFailureError("stream error", "rate_limit_exceeded", "private-instruction"), ""},
+		{"messages limit keeps no message", &streamLimit{reason: ReasonBusy, event: "error", code: "overloaded_error", msg: "private-instruction"}, ""},
+		{"other error", errors.New("ai: read response: unexpected EOF"), ""},
+		{"no error", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := GatewayErrorMessage(tc.err); got != tc.want {
+				t.Fatalf("GatewayErrorMessage = %q, want %q", got, tc.want)
+			}
+			if tc.want != "" && strings.Contains(LogReason(tc.err), missing) {
+				t.Fatalf("LogReason leaked the message: %q", LogReason(tc.err))
+			}
+		})
+	}
+}

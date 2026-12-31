@@ -50,10 +50,10 @@ func strictTerminalCooldownText(text string) bool {
 }
 
 // terminalCooldownMatchText is the evidence the strict predicate reads: the sanitized structured gateway message
-// plus the short machine identifier ai.LogReason already extracts (the error code/type, e.g. model_not_found). The
-// raw response body is never used, so an echoed request cannot broaden the match. For plain-text/non-envelope answers
-// LogReason is the error's own text. Matching only decides whether to cool; the owner notice is built separately from
-// the sanitized summary.
+// (from an HTTP answer or an in-stream error after the 200) plus the short machine identifier ai.LogReason already
+// extracts (the error code/type, e.g. model_not_found). The raw response body is never used, so an echoed request
+// cannot broaden the match. For plain-text/non-envelope answers LogReason is the error's own text. Matching only
+// decides whether to cool; the owner notice is built separately from the sanitized summary.
 func terminalCooldownMatchText(err error) string {
 	return strings.TrimSpace(ai.GatewayErrorMessage(err) + " " + ai.LogReason(err))
 }

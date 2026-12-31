@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/ai"
@@ -130,6 +131,51 @@ func TestTerminalCooldownTriggerAllowedModes(t *testing.T) {
 				t.Fatalf("allowed = %v, want %v", got, tc.allow)
 			}
 		})
+	}
+}
+
+// classifiedStreamCooldownError drives a real ai.Client against a mock gateway answering 200 with an in-stream
+// error event, so the returned error carries the production stream failure kind and structured message.
+func classifiedStreamCooldownError(t *testing.T, api, body string) error {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	client := ai.New(ai.Config{API: api, BaseURL: srv.URL, APIKey: "fixture-key", Model: "fixture-model"})
+	_, err := client.Complete(context.Background(), "", "hello", 16)
+	if err == nil {
+		t.Fatal("mock stream error event must produce an error")
+	}
+	if !ai.IsModelUnavailable(err) {
+		t.Fatalf("mock stream error %s classified as %v, want FailureModelUnavailable", body, ai.FailureKindOf(err))
+	}
+	return err
+}
+
+// A stream that reports a message-only missing-model error after the 200 keeps the strict cooldown trigger through
+// the structured stream message evidence, while the message stays out of ai.LogReason.
+func TestTerminalCooldownTriggerStreamFailureEvidence(t *testing.T) {
+	chatMissing := `data: {"error":{"code":"future_code","message":"The model example-model does not exist"}}` + "\n\n"
+	chatWeak := `data: {"error":{"code":"future_code","message":"model output was invalid"}}` + "\n\n"
+	messagesMissing := `data: {"type":"error","error":{"type":"invalid_request_error","message":"The model example-model does not exist"}}` + "\n\n"
+
+	strongChat := classifiedStreamCooldownError(t, "chat", chatMissing)
+	weakChat := classifiedStreamCooldownError(t, "chat", chatWeak)
+	strongMessages := classifiedStreamCooldownError(t, "", messagesMissing)
+
+	if !terminalCooldownTriggerAllowed(strongChat, terminalCooldownMatchStrict) {
+		t.Fatal("strict trigger must allow a chat stream missing-model failure")
+	}
+	if !terminalCooldownTriggerAllowed(strongMessages, terminalCooldownMatchStrict) {
+		t.Fatal("strict trigger must allow a Messages stream missing-model failure")
+	}
+	if terminalCooldownTriggerAllowed(weakChat, terminalCooldownMatchStrict) {
+		t.Fatal("strict trigger must not allow a weak chat stream wording")
+	}
+	if got := ai.LogReason(strongChat); strings.Contains(got, "does not exist") {
+		t.Fatalf("LogReason leaked the stream message: %q", got)
 	}
 }
 

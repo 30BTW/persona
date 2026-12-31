@@ -138,18 +138,35 @@ var (
 )
 
 // GatewayErrorMessage returns a sanitized, single-line summary (at most 120 runes) of the structured JSON
-// error.message field from a failed HTTP answer. Non-JSON response bodies and errors without a structured
-// JSON envelope return "" so raw provider bodies never leak (#18514). API keys and custom header values are
-// already redacted in newHTTPError/redactError; common credential patterns are additionally scrubbed here.
+// error.message field from a failed HTTP answer or from an in-stream error after the 200. Non-JSON response bodies
+// and errors without a structured JSON envelope return "" so raw provider bodies never leak (#18514). API keys and
+// custom header values are already redacted in newHTTPError/redactError; common credential patterns are
+// additionally scrubbed here. This is the evidence path for matching and notices; the log line stays ai.LogReason,
+// which never carries the message (#51035).
 func GatewayErrorMessage(err error) string {
 	if err == nil {
 		return ""
 	}
+	var message string
 	var h *httpError
-	if !errors.As(err, &h) || !h.envelope {
-		return ""
+	if errors.As(err, &h) {
+		if !h.envelope {
+			return ""
+		}
+		message = h.message
+	} else {
+		var text *streamFailureText
+		var failure *streamFailure
+		switch {
+		case errors.As(err, &text):
+			message = text.msg
+		case errors.As(err, &failure):
+			message = failure.msg
+		default:
+			return ""
+		}
 	}
-	msg := sanitizeGatewayMessage(h.message)
+	msg := sanitizeGatewayMessage(message)
 	if msg == "" {
 		return ""
 	}
