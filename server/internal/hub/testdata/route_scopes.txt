@@ -627,6 +627,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/machines/{mid}/storage/hotspots
 -                    GET /api/v1/machines/{mid}/storage/usage
 -                    GET /api/v1/machines/{mid}/toolchain
+-                    GET /api/v1/machines/{mid}/work-dir
 -                    GET /api/v1/managers
 -                    GET /api/v1/managers/{id}/navigation/placements
 -                    GET /api/v1/managers/{id}/navigation/placements/usage
@@ -1676,6 +1677,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/machines/{mid}/op-guard
 -                    PUT /api/v1/machines/{mid}/orca-chat-starts
 -                    PUT /api/v1/machines/{mid}/persona-session-filter
+-                    PUT /api/v1/machines/{mid}/work-dir
 -                    PUT /api/v1/meetings/rules
 -                    PUT /api/v1/model-config/direction-pins/{direction}
 -                    PUT /api/v1/model-config/purpose-fallbacks

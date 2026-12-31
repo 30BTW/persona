@@ -1079,7 +1079,7 @@ func isReadOnlyDeviceMethod(method string) bool {
 		"session.skills", "session.echo_status",
 		"herdr.server.status", "herdr.sessions.list",
 		"launchers.list", "launchers.models", "start.status",
-		"machine.diagnose", "machine.storage.usage",
+		"machine.diagnose", "machine.storage.usage", proto.MethodMachineWorkDirGet,
 		"fs.list", "fs.read", "fs.stat", "fs.task.list",
 		"task.workspace.capabilities", "update.inventory", "usage.windows",
 		"agentbot.roster", "agentbot.items", "agentbot.describe", "agentbot.history",

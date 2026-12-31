@@ -9,8 +9,18 @@ import (
 	"testing"
 )
 
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", dir, err)
+	}
+	return real
+}
+
 func TestResolveWorkDirUnsetMatchesDataDir(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	// Ensure PERSONA_WORK_DIR is absent.
 	if orig, ok := LookupEnv(WorkDirEnv); ok {
 		current, legacy := WorkDirEnv, "JARVIS_WORK_DIR"
@@ -38,8 +48,8 @@ func TestResolveWorkDirUnsetMatchesDataDir(t *testing.T) {
 }
 
 func TestResolveWorkDirValidAndRejectsInvalid(t *testing.T) {
-	home := t.TempDir()
-	work := filepath.Join(t.TempDir(), "persona-work")
+	home := realTempDir(t)
+	work := filepath.Join(realTempDir(t), "persona-work")
 	t.Setenv(WorkDirEnv, work)
 
 	dir, configured, err := ResolveWorkDir(home)
@@ -84,12 +94,12 @@ func TestResolveWorkDirValidAndRejectsInvalid(t *testing.T) {
 }
 
 func TestResolveWorkDirRejectsSymlinkAndJunction(t *testing.T) {
-	home := t.TempDir()
-	realDir := filepath.Join(t.TempDir(), "real-work")
+	home := realTempDir(t)
+	realDir := filepath.Join(realTempDir(t), "real-work")
 	if err := os.MkdirAll(realDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	linkPath := filepath.Join(t.TempDir(), "link-work")
+	linkPath := filepath.Join(realTempDir(t), "link-work")
 	if err := os.Symlink(realDir, linkPath); err == nil {
 		t.Setenv(WorkDirEnv, linkPath)
 		if _, _, err := ResolveWorkDir(home); !errors.Is(err, ErrWorkDirInvalid) {
@@ -105,7 +115,7 @@ func TestResolveWorkDirRejectsSymlinkAndJunction(t *testing.T) {
 	}
 
 	if runtime.GOOS == "windows" {
-		junction := filepath.Join(t.TempDir(), "junction-work")
+		junction := filepath.Join(realTempDir(t), "junction-work")
 		out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, realDir).CombinedOutput()
 		if err != nil {
 			t.Fatalf("mklink /J failed: %v: %s", err, out)
@@ -143,7 +153,7 @@ func TestValidateWorkDirPathCrossPlatformRules(t *testing.T) {
 		{`\\fileserver\share\persona-work`, `\\fileserver\share\persona-work`},
 	}
 	for _, tc := range winOK {
-		got, err := validateWorkDirPathForOS("windows", tc.in, `C:\Users\alice`, `C:\Users\alice\.persona`, winEnv)
+		got, err := validateWorkDirPathForOS("windows", tc.in, `C:\Users\alice`, `C:\Users\alice\.persona`, winEnv, nil)
 		if err != nil || got != tc.want {
 			t.Errorf("windows valid %q: got (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
 		}
@@ -187,8 +197,31 @@ func TestValidateWorkDirPathCrossPlatformRules(t *testing.T) {
 		`C:\Users`,
 	}
 	for _, bad := range winBad {
-		if _, err := validateWorkDirPathForOS("windows", bad, `C:\Users\alice`, `C:\Users\alice\.persona`, winEnv); !errors.Is(err, ErrWorkDirInvalid) {
+		if _, err := validateWorkDirPathForOS("windows", bad, `C:\Users\alice`, `C:\Users\alice\.persona`, winEnv, nil); !errors.Is(err, ErrWorkDirInvalid) {
 			t.Errorf("windows invalid %q: got err=%v, want ErrWorkDirInvalid", bad, err)
+		}
+	}
+
+	// macOS APFS case-insensitive overlap check (P2 #1).
+	for _, bad := range []string{"/Users/Alice", "/Users/Alice/.Persona", "/Users/Alice/.Persona/sub"} {
+		if _, err := validateWorkDirPathForOS("darwin", bad, "/Users/alice", "/Users/alice/.persona", nil, nil); !errors.Is(err, ErrWorkDirInvalid) {
+			t.Errorf("darwin case-alias overlap %q: got err=%v, want ErrWorkDirInvalid", bad, err)
+		}
+	}
+
+	// Symlinked state/home alias overlap check (P2 #2).
+	aliasResolve := func(p string) string {
+		if p == "/home/alice/.persona" {
+			return "/mnt/state"
+		}
+		if p == "/home/alice" {
+			return "/mnt/home"
+		}
+		return p
+	}
+	for _, bad := range []string{"/mnt/state", "/mnt/state/work", "/mnt/home", "/mnt"} {
+		if _, err := validateWorkDirPathForOS("linux", bad, "/home/alice", "/home/alice/.persona", nil, aliasResolve); !errors.Is(err, ErrWorkDirInvalid) {
+			t.Errorf("symlinked state/home overlap %q: got err=%v, want ErrWorkDirInvalid", bad, err)
 		}
 	}
 
@@ -198,7 +231,7 @@ func TestValidateWorkDirPathCrossPlatformRules(t *testing.T) {
 		{"/var/folders/ab/cd/persona-work", "/var/folders/ab/cd/persona-work"},
 	}
 	for _, tc := range posixOK {
-		got, err := validateWorkDirPathForOS("linux", tc.in, "/home/alice", "/home/alice/.persona", nil)
+		got, err := validateWorkDirPathForOS("linux", tc.in, "/home/alice", "/home/alice/.persona", nil, nil)
 		if err != nil || got != tc.want {
 			t.Errorf("posix valid %q: got (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
 		}
@@ -224,8 +257,39 @@ func TestValidateWorkDirPathCrossPlatformRules(t *testing.T) {
 		"/home",
 	}
 	for _, bad := range posixBad {
-		if _, err := validateWorkDirPathForOS("linux", bad, "/home/alice", "/home/alice/.persona", nil); !errors.Is(err, ErrWorkDirInvalid) {
+		if _, err := validateWorkDirPathForOS("linux", bad, "/home/alice", "/home/alice/.persona", nil, nil); !errors.Is(err, ErrWorkDirInvalid) {
 			t.Errorf("posix invalid %q: got err=%v, want ErrWorkDirInvalid", bad, err)
 		}
+	}
+
+	// UNC detection for remote setting validation.
+	for _, unc := range []string{`\\fileserver\share\work`, `//fileserver/share/work`} {
+		if !IsUNCWorkDirPath(unc) {
+			t.Errorf("IsUNCWorkDirPath(%q) = false, want true", unc)
+		}
+	}
+	for _, local := range []string{`D:\persona-work`, `/mnt/data/work`, `\\?\C:\work`} {
+		if IsUNCWorkDirPath(local) {
+			t.Errorf("IsUNCWorkDirPath(%q) = true, want false", local)
+		}
+	}
+}
+
+func TestValidateWorkDirPathRejectsRealSymlinkedStateAlias(t *testing.T) {
+	home := realTempDir(t)
+	realState := filepath.Join(realTempDir(t), "real-state")
+	if err := os.MkdirAll(realState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stateLink := filepath.Join(home, ".persona")
+	if err := os.Symlink(realState, stateLink); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable without privilege: %v", err)
+		}
+		t.Fatalf("symlink failed: %v", err)
+	}
+	nested := filepath.Join(realState, "work")
+	if _, err := ValidateWorkDirPath(nested, home, stateLink); !errors.Is(err, ErrWorkDirInvalid) {
+		t.Fatalf("ValidateWorkDirPath accepted path inside symlinked state target: %v", err)
 	}
 }

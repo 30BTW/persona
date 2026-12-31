@@ -9,10 +9,20 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 )
 
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", dir, err)
+	}
+	return real
+}
+
 func TestLocalScopeAndOSSandboxHonorWorkDir(t *testing.T) {
-	home := t.TempDir()
+	home := realTempDir(t)
 	state := filepath.Join(home, ".persona")
-	work := filepath.Join(t.TempDir(), "persona-work")
+	work := filepath.Join(realTempDir(t), "persona-work")
 	scratchTodo := filepath.Join(work, "scratch", "todo_alpha1")
 	reposDir := filepath.Join(work, "repos", "r1")
 	twDir := filepath.Join(work, "task-workspaces", "w1")

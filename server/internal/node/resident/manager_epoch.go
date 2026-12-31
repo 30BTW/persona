@@ -150,6 +150,7 @@ var readOnlyManagerEpochMethods = map[string]bool{
 	"node.doctor":                   true,
 	"machine.diagnose":              true,
 	"machine.storage.usage":         true,
+	"machine.work_dir.get":          true,
 	"fs.list":                       true,
 	"fs.read":                       true,
 	"fs.stat":                       true,
