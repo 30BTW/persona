@@ -354,7 +354,7 @@ func (n *Node) agySubagentCall(ctx context.Context, method, id string, raw json.
 	}
 	if method == "session.info" {
 		info := map[string]any{"session_id": id, "agent": agyAgent, "is_subagent": true, "parent_session_id": parent}
-		n.enrichUnlistedAgySubagentSessionInfo(id, parent, parentConv, sub, n.agyRootFor(sub), info)
+		n.describeUnlistedAgySubagent(id, parent, parentConv, sub, info)
 		return info, nil, true
 	}
 	return n.agyServeConversation(ctx, method, id, "", sub, raw)
@@ -393,16 +393,9 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 			info["title"] = a.Title
 		}
 	}
+	sink := agyInfoSink(info)
 	if st, ok := n.state.Get(id); ok {
-		if st.Launcher() != "" {
-			info["launcher"] = st.Launcher()
-		}
-		if st.Model() != "" {
-			info["model"] = st.Model()
-		}
-		if st.AppMode() != "" {
-			info["permission_mode"] = st.AppMode()
-		}
+		agy.ApplyPaneState(sink, st, true)
 	}
 	if conversation := n.agyConversation(id, pane); conversation != "" {
 		if workers, summary := n.agySwarmInfoFor(n.agyRootFor(conversation), conversation); len(workers) > 0 || summary != nil {
@@ -413,80 +406,27 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 				info["swarm"] = summary
 			}
 		}
-		var breakdown *proto.ContextBreakdown
 		if runtimeRow, _, ok := n.runtimes.rowOf(agyAgent + "-" + conversation); ok {
-			if runtimeRow.Model != "" {
-				info["model"] = runtimeRow.Model
-			}
-			if _, hasTitle := info["title"]; !hasTitle && runtimeRow.Title != "" {
-				info["title"] = runtimeRow.Title
-			}
-			if runtimeRow.Status != "" {
-				info["status"] = runtimeRow.Status
-			}
-			if runtimeRow.State != "" {
-				info["state"] = runtimeRow.State
-			}
-			if _, hasMode := info["permission_mode"]; !hasMode && runtimeRow.PermissionMode != "" {
-				info["permission_mode"] = runtimeRow.PermissionMode
-			}
-			if runtimeRow.Effort != "" {
-				info["effort"] = runtimeRow.Effort
-			}
-			if runtimeRow.ContextTokens > 0 || runtimeRow.OutputTokensValue() > 0 {
-				info["context_tokens"] = int(runtimeRow.ContextTokens)
-				info["output_tokens"] = int(runtimeRow.OutputTokensValue())
-				delete(info, "usage_unknown")
-			}
 			n.resolveAgyContextIn(&runtimeRow, conversation, nil)
-			breakdown = runtimeRow.ContextBreakdown()
+			agy.ApplyPaneRuntimeRow(sink, runtimeRow, runtimeRow.ContextBreakdown())
 		} else if u, ok := n.agyTranscriptMeta(conversation); ok {
-			if u.Model() != "" {
-				info["model"] = u.Model()
-			}
-			info["compactions"] = u.Compactions()
-			info["turns"] = u.Turns()
-			if u.HasUsage() {
-				info["context_tokens"] = u.ContextTokens()
-				info["output_tokens"] = u.OutputTokens()
-				delete(info, "usage_unknown")
-			}
 			row := proto.Session{SessionID: id, Model: u.Model()}
 			n.setAgyTranscriptContext(&row, u.agyTranscriptUsage)
-			breakdown = row.ContextBreakdown()
+			agy.ApplyPaneTranscriptMeta(sink, u.Model(), u.Compactions(), u.Turns(), u.ContextTokens(), u.OutputTokens(), u.HasUsage(), row.ContextBreakdown())
 		}
-		if breakdown != nil {
-			info["context_breakdown"] = breakdown
-		}
-	}
-	fromTranscript, _ := info["model"].(string)
-	if fromTranscript != "" {
-		if shown := n.shownModel(id, fromTranscript); shown != "" {
-			info["model"] = shown
-		}
-	} else if shown := n.shownModel(id, ""); shown != "" {
-		info["model"] = shown
-	}
-	shown, _ := info["model"].(string)
-	if shown != "" && !agySameModel(shown, fromTranscript) {
-		delete(info, "effort")
 	}
 	n.mu.Lock()
 	m, ok := n.settings.View(id)
 	n.mu.Unlock()
-	if ok {
-		if m.Mode() != "" {
-			info["permission_mode"] = m.Mode()
-		}
-		if e := agy.SwitchOrchShownEffort(m.Agy(), shown, fromTranscript, pendingModelTTL); e != "" {
-			info["effort"] = e
-		}
-	}
-	if info["effort"] == nil && shown != "" {
-		if e := agyModelEffort(shown); e != "" {
-			info["effort"] = e
-		}
-	}
+	agy.FinalizePaneSessionInfo(
+		sink,
+		func(fromTranscript string) string { return n.shownModel(id, fromTranscript) },
+		agySameModel, ok, m.Mode(),
+		func(shown, fromTranscript string) string {
+			return agy.SwitchOrchShownEffort(m.Agy(), shown, fromTranscript, pendingModelTTL)
+		},
+		agyModelEffort,
+	)
 	return info
 }
 
