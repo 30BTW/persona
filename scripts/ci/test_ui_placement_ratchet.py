@@ -161,6 +161,349 @@ class GuardTests(unittest.TestCase):
         self.assertIn("source still exists in the merge", output)
         self.assertIn("removed managed slot watchos / tools", output)
 
+    def _register_watch_slots(self, path, names):
+        data = json.loads((self.root / slots.PATH).read_bytes())
+        row = dict(client="watchos", surface="tools", adapter="swiftui",
+                   binding={path: {"builders": list(names)}})
+        data["slots"].append(row)
+        self.write(slots.PATH, json.dumps(data))
+        return data, row
+
+    def test_stale_name_cleanup_requires_ordinary_files_on_both_sides(self):
+        target = "apple/PersonaWatch/RealTools.swift"
+        path = "apple/PersonaWatch/Tools.swift"
+        self.write(target, "struct OtherView {}\n")
+        self.write(path, "struct Tools { func liveTool() {} }\n")
+        data, row = self._register_watch_slots(path, ["liveTool", "goneTool"])
+        self.git("init", "-qb", "main")
+        base = self.commit("Register live and stale watch tools")
+        self.git("switch", "-qc", "change")
+
+        # Stale name dropped while live name stays -> allowed when both sides are ordinary files.
+        row["binding"][path]["builders"] = ["liveTool"]
+        self.write(slots.PATH, json.dumps(data))
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 0, output)
+
+        # Dropping a live name is refused.
+        row["binding"][path]["builders"] = ["goneTool"]
+        self.write(slots.PATH, json.dumps(data))
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1)
+        self.assertIn("removed managed slot watchos / tools / swiftui / apple/PersonaWatch/Tools.swift / builders / liveTool",
+                      output)
+
+        # Working-tree missing file cannot prove a symbol is stale.
+        row["binding"][path]["builders"] = ["liveTool"]
+        self.write(slots.PATH, json.dumps(data))
+        (self.root / path).unlink()
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1)
+        self.assertIn("removed managed slot watchos / tools / swiftui / apple/PersonaWatch/Tools.swift / builders / goneTool",
+                      output)
+
+        # Working-tree symbolic link cannot prove a symbol is stale.
+        (self.root / path).symlink_to("RealTools.swift")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1)
+        self.assertIn("removed managed slot watchos / tools / swiftui / apple/PersonaWatch/Tools.swift / builders / goneTool",
+                      output)
+
+    def test_apple_conversation_tools_and_header_registrations_stay_intact(self):
+        from ui_governance import native_host_guard
+        catalog = slots.Catalog((ROOT / slots.PATH).read_bytes())
+        host_path = "apple/Persona/Views/Chat/ChatComposerHost.swift"
+        expected_tool_entries = {
+            ("apple", "conversation-tools", "swiftui", host_path, "builders", "moduleMenuItems"),
+            ("apple", "conversation-tools", "swiftui", host_path, "builders", "extensionPrompts"),
+            ("apple", "conversation-tools", "swiftui", host_path, "builders", "quickCommands"),
+            ("apple", "conversation-tools", "swiftui", host_path, "builders", "phoneEffort"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "voiceMenuItem"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "mentionMenuItem"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "composerNotes"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "StarterPhoneEffort"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "PhoneEffortMenu"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "PhoneEffortSource"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "phoneEffortSource"),
+            ("apple", "conversation-tools", "swiftui", host_path, "bindings", "applyPhoneEffort"),
+        }
+        actual_tool_entries = {e for e in catalog.entries if len(e) == 6 and e[3] == host_path}
+        self.assertEqual(actual_tool_entries, expected_tool_entries)
+        # Helper files hold 0 actions / 0 display_edges and stay unregistered as independent hosts.
+        for helper in (
+            "apple/Persona/Views/Chat/ComposerSupportingViews.swift",
+            "apple/Persona/Views/Chat/ComposerMenusAndPrompts.swift",
+        ):
+            self.assertNotIn(helper, catalog.roles)
+        # All 12 symbols are live in ChatComposerHost.swift and native action count stays 14.
+        host_bytes = (ROOT / host_path).read_bytes()
+        host_text = host_bytes.decode("utf-8")
+        src = native_host_guard.Source(host_text, "swift")
+        regs = list(native_host_guard.regions(host_path, src, catalog.builders[host_path]))
+        found_actions = [a for start, end, scope in regs
+                         for a in native_host_guard.actions(host_path, src, start, end, scope, strict=True)]
+        self.assertEqual(len(found_actions), 14)
+        # Dropping any of the 3 reference bindings while still live in ChatComposerHost.swift is caught.
+        raw_catalog = (ROOT / slots.PATH).read_text(encoding="utf-8")
+        for ref_symbol in ("PhoneEffortSource", "phoneEffortSource", "applyPhoneEffort"):
+            dropped = raw_catalog.replace(f', "{ref_symbol}"', "")
+            self.assertNotEqual(dropped, raw_catalog)
+            candidate = slots.Catalog(dropped.encode("utf-8"))
+            losses = catalog.losses(candidate, before={host_path: host_bytes}, after={host_path: host_bytes})
+            self.assertIn(f"{slots.PATH}: removed managed slot apple / conversation-tools / swiftui / {host_path} / bindings / {ref_symbol}", losses)
+        header_path = "apple/Persona/Views/Chat/ChatView.swift"
+        expected_header_entries = {
+            ("apple", "conversation-header", "swiftui", header_path, "containers", "devChrome"),
+            ("apple", "conversation-header", "swiftui", header_path, "containers", "headerRowOne"),
+            ("apple", "conversation-header", "swiftui", header_path, "containers", "sideHeader"),
+            ("apple", "conversation-header", "swiftui", header_path, "containers", "sideHeaderRows"),
+            ("apple", "conversation-header", "swiftui", header_path, "containers", "toolbar"),
+            ("apple", "conversation-header", "swiftui", header_path, "builders", "hostedMenuActions"),
+            ("apple", "conversation-header", "swiftui", header_path, "builders", "legacyMoreMenuItems"),
+            ("apple", "conversation-header", "swiftui", header_path, "builders", "moreMenuItems"),
+            ("apple", "conversation-header", "swiftui", header_path, "builders", "sideButtons"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "headerBack"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "headerBackButton"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "hostedMenuItems"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "infoTitleButton"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "moreMenu"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "pinnedAgentShortcut"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "sessionTitleControl"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "sideBarItems"),
+            ("apple", "conversation-header", "swiftui", header_path, "bindings", "workspaceShortcuts"),
+        }
+        actual_header_entries = {e for e in catalog.entries if len(e) == 6 and e[3] == header_path}
+        self.assertEqual(actual_header_entries, expected_header_entries)
+
+    def test_base_symlink_is_rejected_as_stale_move_and_retirement_evidence(self):
+        real = "apple/PersonaWatch/Target.swift"
+        old = "apple/PersonaWatch/LinkedTools.swift"
+        new = "apple/PersonaWatch/MovedTools.swift"
+        self.write(real, "struct Target {}\n")
+        (self.root / old).symlink_to("Target.swift")
+        data, row = self._register_watch_slots(old, ["goneTool"])
+        self.git("init", "-qb", "main")
+        base = self.commit("Register symlinked watch host")
+        self.git("switch", "-qc", "change")
+
+        # Replace worktree symlink with an ordinary file so only base is a symlink.
+        (self.root / old).unlink()
+        self.write(old, "struct LinkedTools {}\n")
+        data["slots"].remove(row)
+        self.write(slots.PATH, json.dumps(data))
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("removed managed slot watchos / tools / swiftui / apple/PersonaWatch/LinkedTools.swift / builders / goneTool",
+                      output)
+
+        # Retirement: base symlink must not prove an ordinary source existed at base.
+        data["retirements"] = [dict(
+            path=old, issue="#1", reason="Attempt to retire a symlink.",
+            slots=[dict(client="watchos", surface="tools", adapter="swiftui", role="builders", symbol="goneTool")])]
+        self.write(slots.PATH, json.dumps(data))
+        (self.root / old).unlink()
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("requires a non-empty source in the base tree", output)
+
+        # Move: base symlink must not prove a live source existed at base.
+        data.pop("retirements")
+        data["slots"].append(dict(client="watchos", surface="tools", adapter="swiftui",
+                                  binding={new: {"builders": ["goneTool"]}}))
+        data["migrations"] = [{"from": old, "to": new}]
+        self.write(slots.PATH, json.dumps(data))
+        self.write(new, "func goneTool() {}\n")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("requires both live sources", output)
+
+    def test_move_rejects_preexisting_base_symlink_destination(self):
+        real = "apple/PersonaWatch/RealDest.swift"
+        old = "apple/PersonaWatch/Panel.swift"
+        new = "apple/PersonaWatch/Shell/Panel.swift"
+        source = "struct Panel {}\n"
+        self.write(old, source)
+        self.write(real, "struct RealDest {}\n")
+        (self.root / new).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / new).symlink_to("../RealDest.swift")
+        data, _ = self._register_watch_slots(old, ["Panel"])
+        self.git("init", "-qb", "main")
+        base = self.commit("Register watch host and pre-existing symlink destination")
+        self.git("switch", "-qc", "change")
+        binding = data["slots"][-1]["binding"]
+        binding[new] = binding.pop(old)
+        data["migrations"] = [{"from": old, "to": new}]
+        self.write(slots.PATH, json.dumps(data))
+        (self.root / old).unlink()
+        (self.root / new).unlink()
+        self.write(new, source)
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("expected a source move to a new file", output)
+
+    def test_move_rejects_worktree_symlink_destination(self):
+        old, new = "apple/PersonaWatch/Panel.swift", "apple/PersonaWatch/Shell/Panel.swift"
+        real = "apple/PersonaWatch/Shell/RealPanel.swift"
+        source = "struct Panel {}\n"
+        self.write(old, source)
+        data = json.loads((self.root / slots.PATH).read_bytes())
+        data["slots"].append(dict(client="watchos", surface="tools", adapter="swiftui",
+                                  binding={old: {"containers": ["Panel"]}}))
+        self.write(slots.PATH, json.dumps(data))
+        self.git("init", "-qb", "main")
+        base = self.commit("Register the watch host")
+        self.git("switch", "-qc", "change")
+        binding = data["slots"][-1]["binding"]
+        binding[new] = binding.pop(old)
+        data["migrations"] = [{"from": old, "to": new}]
+        self.write(slots.PATH, json.dumps(data))
+        (self.root / old).unlink()
+        self.write(real, source)
+        (self.root / new).symlink_to("RealPanel.swift")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("requires both live sources", output)
+
+    def test_move_rejects_worktree_symlink_left_at_old_path(self):
+        old, new = "apple/PersonaWatch/Panel.swift", "apple/PersonaWatch/Shell/Panel.swift"
+        source = "struct Panel {}\n"
+        self.write(old, source)
+        data = json.loads((self.root / slots.PATH).read_bytes())
+        data["slots"].append(dict(client="watchos", surface="tools", adapter="swiftui",
+                                  binding={old: {"containers": ["Panel"]}}))
+        self.write(slots.PATH, json.dumps(data))
+        self.git("init", "-qb", "main")
+        base = self.commit("Register the watch host")
+        self.git("switch", "-qc", "change")
+        binding = data["slots"][-1]["binding"]
+        binding[new] = binding.pop(old)
+        data["migrations"] = [{"from": old, "to": new}]
+        self.write(slots.PATH, json.dumps(data))
+        (self.root / old).unlink()
+        self.write(new, source)
+        (self.root / old).symlink_to("Shell/Panel.swift")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("expected a source move to a new file", output)
+
+        # Dangling symlink left at old path must also be rejected.
+        (self.root / old).unlink()
+        (self.root / old).symlink_to("Missing.swift")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("expected a source move to a new file", output)
+
+    def test_retirement_rejects_directory_symlink_parent_and_unreadable_path(self):
+        path, base = self.retire_a_host()
+        target = self.root / path
+        target.unlink()
+        target.mkdir()
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("source still exists in the merge", output)
+
+        # Symlinked parent directory must also block retirement.
+        target.rmdir()
+        real_dir = self.root / "apple/RealWatch"
+        real_dir.mkdir(parents=True)
+        link_path = self.root / "apple/PersonaWatch"
+        backup_dir = self.root / "apple/PersonaWatchBackup"
+        link_path.rename(backup_dir)
+        link_path.symlink_to("RealWatch")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("source still exists in the merge", output)
+        link_path.unlink()
+        backup_dir.rename(link_path)
+
+        # Non-ENOENT OSError (e.g. EACCES) must fail closed (exit 2), never prove deletion.
+        import os
+        from unittest import mock
+        real_lstat = os.lstat
+
+        def deny_target(p, *args, **kwargs):
+            if Path(p) == target:
+                raise PermissionError(13, "Permission denied", str(p))
+            return real_lstat(p, *args, **kwargs)
+
+        with mock.patch("os.lstat", side_effect=deny_target):
+            with self.assertRaises(PermissionError):
+                ratchet.check(self.root, base)
+
+    def test_stale_name_cleanup_rejects_symlinked_parent_directory(self):
+        path = "apple/PersonaWatch/Dir/Tools.swift"
+        self.write(path, "struct Tools { func liveTool() {} }\n")
+        data, row = self._register_watch_slots(path, ["liveTool", "goneTool"])
+        self.git("init", "-qb", "main")
+        base = self.commit("Register host under ordinary directory")
+        self.git("switch", "-qc", "change")
+        # Replace ONLY the worktree parent directory with a symlink.
+        real_dir = self.root / "apple/PersonaWatch/RealDir"
+        real_dir.mkdir(parents=True)
+        (real_dir / "Tools.swift").write_text("struct Tools { func liveTool() {} }\n", encoding="utf-8")
+        link_dir = self.root / "apple/PersonaWatch/Dir"
+        (link_dir / "Tools.swift").unlink()
+        link_dir.rmdir()
+        link_dir.symlink_to("RealDir")
+        row["binding"][path]["builders"] = ["liveTool"]
+        self.write(slots.PATH, json.dumps(data))
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("removed managed slot watchos / tools / swiftui / apple/PersonaWatch/Dir/Tools.swift / builders / goneTool",
+                      output)
+
+    def test_directory_with_managed_child_and_file_parent_blocker_are_occupied(self):
+        old = "apple/PersonaWatch/Host.swift"
+        new = "apple/PersonaWatch/Shell/Host.swift"
+        self.write(old, "struct Host {}\n")
+        # Pre-existing directory containing a .swift file at base migration destination.
+        self.write(f"{new}/Child.swift", "struct Child {}\n")
+        data, row = self._register_watch_slots(old, ["Host"])
+        # Also register a path beneath an ordinary file at base.
+        blocker = "apple/PersonaWatch/Blocker.swift"
+        self.write(blocker, "struct Blocker {}\n")
+        self.git("init", "-qb", "main")
+        base = self.commit("Register watch host, dir destination, and file blocker")
+        self.git("switch", "-qc", "change")
+
+        # Move to pre-existing directory containing a child .swift file must fail.
+        move_data = json.loads(json.dumps(data))
+        move_data["slots"][-1]["binding"] = {new: {"builders": ["Host"]}}
+        move_data["migrations"] = [{"from": old, "to": new}]
+        self.write(slots.PATH, json.dumps(move_data))
+        (self.root / old).unlink()
+        (self.root / f"{new}/Child.swift").unlink()
+        (self.root / new).rmdir()
+        self.write(new, "struct Host {}\n")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("expected a source move to a new file", output)
+
+        # Move to a path blocked by an ordinary parent file at base must fail.
+        blocked_dest = f"{blocker}/Sub.swift"
+        move_data["slots"][-1]["binding"] = {blocked_dest: {"builders": ["Host"]}}
+        move_data["migrations"] = [{"from": old, "to": blocked_dest}]
+        self.write(slots.PATH, json.dumps(move_data))
+        (self.root / new).unlink()
+        (self.root / blocker).unlink()
+        self.write(blocked_dest, "struct Host {}\n")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("expected a source move to a new file", output)
+
+        # Retirement blocked by a directory containing a .swift child must fail.
+        ret_data = json.loads(json.dumps(data))
+        ret_data["slots"] = [s for s in ret_data["slots"] if old not in s.get("binding", {})]
+        ret_data["retirements"] = [dict(
+            path=old, issue="#1", reason="Remove host.",
+            slots=[dict(client="watchos", surface="tools", adapter="swiftui", role="builders", symbol="Host")])]
+        self.write(slots.PATH, json.dumps(ret_data))
+        (self.root / blocked_dest).unlink()
+        self.write(f"{old}/Child.swift", "struct Child {}\n")
+        status, output = self.run_guard("--base", base)
+        self.assertEqual(status, 1, output)
+        self.assertIn("source still exists in the merge", output)
+
     def test_page_controls_are_incremental_only(self):
         self.write("web/package-lock.json", (ROOT / "web/package-lock.json").read_text(encoding="utf-8"))
         self.git("init", "-qb", "main")

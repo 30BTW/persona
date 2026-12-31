@@ -334,6 +334,48 @@ class Repository:
                     self.symlinks.add((rev, path))
         return entries
 
+    def entry_modes(self, rev, paths):
+        """{path: mode} for paths present at rev, including directories, symlinks and non-directory parents.
+
+        Unlike blobs(), this distinguishes confirmed absence from occupied paths (trees, symlinks,
+        gitlinks, or paths beneath a symlinked/non-directory parent).
+        """
+        paths = list(dict.fromkeys(paths))
+        if not paths:
+            return {}
+        parents = {}
+        query = set(paths)
+        for path in paths:
+            parts = path.split("/")
+            for i in range(1, len(parts)):
+                parent = "/".join(parts[:i])
+                query.add(parent)
+                parents.setdefault(path, []).append(parent)
+        found = {}
+        ordered = sorted(query)
+        for start in range(0, len(ordered), LS_TREE_CHUNK):
+            chunk = ordered[start:start + LS_TREE_CHUNK]
+            out = self.run(["ls-tree", "-t", "-z", "--full-tree", rev, "--"] + chunk)
+            for record in out.decode("utf-8", "surrogateescape").split("\0"):
+                if not record:
+                    continue
+                meta, path = record.split("\t", 1)
+                mode, _, _ = meta.split(" ")
+                found[path] = mode
+                if mode == "120000":
+                    self.symlinks.add((rev, path))
+        modes = {}
+        for path in paths:
+            blocker = next((found[parent] for parent in parents.get(path, ())
+                            if parent in found and found[parent] != "040000"), None)
+            if blocker is not None:
+                modes[path] = "occupied"
+                if blocker == "120000":
+                    self.symlinks.add((rev, path))
+            elif path in found:
+                modes[path] = found[path]
+        return modes
+
     def tree_states(self, rev, paths):
         """{path: (mode, oid)} for the blob-kind entries among paths at rev, in chunks. Metadata only: no cat-file and
         no blob download, which lets merge survival and symlink mode be decided tree-level."""
@@ -796,11 +838,51 @@ def ui_governance_failures(change):
                 changed.update(ui_merged(change, sorted(retired_paths)))
             removed_paths = {entry[3] for entry in catalogs[0].entries - catalogs[1].entries
                              if len(entry) == 6 and entry[4] in slots.ROLES}
-            missing_snapshots = removed_paths - before.keys()
-            if missing_snapshots:
-                before.update(change.repo.blobs(change.base, sorted(missing_snapshots)))
-                changed.update(ui_merged(change, sorted(missing_snapshots)))
-            failures.extend(catalogs[0].losses(catalogs[1], before=before, after=changed))
+            missing_before = removed_paths - before.keys()
+            if missing_before:
+                before.update(change.repo.blobs(change.base, sorted(missing_before)))
+            missing_after = removed_paths - changed.keys()
+            if missing_after:
+                changed.update(ui_merged(change, sorted(missing_after)))
+            loss_paths = sorted(before.keys() | changed.keys() | removed_paths | retired_paths | set(moves.keys()) | set(moves.values()))
+            base_modes = change.repo.entry_modes(change.base, loss_paths)
+            head_modes = change.repo.entry_modes(change.head, loss_paths)
+            ancestor_paths = [p for p in loss_paths if p in change.moved_on]
+            ancestor_modes = change.repo.entry_modes(change.ancestor, ancestor_paths) if ancestor_paths else {}
+
+            def _merged_mode(path):
+                h_mode = head_modes.get(path)
+                if path not in change.moved_on:
+                    return h_mode
+                b_mode = base_modes.get(path)
+                a_mode = ancestor_modes.get(path)
+                if h_mode == a_mode:
+                    return b_mode
+                if b_mode == a_mode:
+                    return h_mode
+                return h_mode
+
+            ordinary = ("100644", "100755")
+            loss_before = {}
+            loss_after = {}
+            for path in loss_paths:
+                b_mode = base_modes.get(path)
+                if b_mode is None:
+                    if path in before:
+                        loss_before[path] = before[path]
+                elif b_mode in ordinary:
+                    if path in before:
+                        loss_before[path] = before[path]
+                else:
+                    loss_before[path] = b""
+                m_mode = _merged_mode(path)
+                if m_mode is None:
+                    loss_after[path] = None
+                elif m_mode in ordinary:
+                    loss_after[path] = changed.get(path)
+                else:
+                    loss_after[path] = b""
+            failures.extend(catalogs[0].losses(catalogs[1], before=loss_before, after=loss_after))
             failures.extend(ui_move_failures(change, moves, owners))
             if moves and failures:
                 return failures, notes

@@ -110,6 +110,46 @@ class MergeBase:
             raise BaseError("git ls-tree {0} failed{1}".format(self.label, _detail(result)))
         return [name for name in result.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
 
+    def entries(self, paths):
+        """{path: mode} for paths present at the merge base, including symlinks and directories.
+
+        Also checks every parent directory so a path beneath a symlinked or non-directory parent
+        is reported as occupied rather than absent.
+        """
+        paths = list(dict.fromkeys(paths))
+        if not paths:
+            return {}
+        parents = {}
+        query = set(paths)
+        for path in paths:
+            parts = path.split("/")
+            for i in range(1, len(parts)):
+                parent = "/".join(parts[:i])
+                query.add(parent)
+                parents.setdefault(path, []).append(parent)
+        found = {}
+        ordered = sorted(query)
+        for start in range(0, len(ordered), LS_TREE_CHUNK):
+            result = _git(self.root, ["ls-tree", "-t", "-z", "--full-tree", self.commit, "--"] + ordered[start:start + LS_TREE_CHUNK])
+            if result.returncode != 0:
+                raise BaseError("git ls-tree {0} failed{1}".format(self.label, _detail(result)))
+            for record in result.stdout.decode("utf-8", "surrogateescape").split("\0"):
+                if not record:
+                    continue
+                meta, _, name = record.partition("\t")
+                fields = meta.split()
+                if len(fields) == 3:
+                    found[name] = fields[0]
+        modes = {}
+        for path in paths:
+            blocker = next((found[parent] for parent in parents.get(path, ())
+                            if parent in found and found[parent] != "040000"), None)
+            if blocker is not None:
+                modes[path] = "occupied"
+            elif path in found:
+                modes[path] = found[path]
+        return modes
+
     def texts(self, paths, errors="replace"):
         """{path: text} for the paths that are files at the merge base; a path absent there is left out."""
         oids = {}
@@ -123,7 +163,7 @@ class MergeBase:
                     continue
                 meta, _, name = record.partition("\t")
                 fields = meta.split()  # mode, type, object id
-                if len(fields) == 3 and fields[1] == "blob":
+                if len(fields) == 3 and fields[0] in ("100644", "100755") and fields[1] == "blob":
                     oids[name] = fields[2]
         if not oids:
             return {}

@@ -651,7 +651,7 @@
         },
         "apple/Persona/Views/Chat/ChatComposerHost.swift": {
           "builders": ["moduleMenuItems", "extensionPrompts", "quickCommands", "phoneEffort"],
-          "bindings": ["voiceMenuItem", "mentionMenuItem", "composerNotes", "StarterPhoneEffort", "PhoneEffortMenu"]
+          "bindings": ["voiceMenuItem", "mentionMenuItem", "composerNotes", "StarterPhoneEffort", "PhoneEffortMenu", "PhoneEffortSource", "phoneEffortSource", "applyPhoneEffort"]
         },
         "apple/Persona/Views/Chat/ComposerParts.swift": {"containers": ["ComposerRow"]},
         "apple/Persona/Views/Chat/SessionReviewMenu.swift": {"containers": ["SessionReviewMenu"]}

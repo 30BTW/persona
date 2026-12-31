@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 import ratchet_base
@@ -173,6 +174,35 @@ def check_parity(root):
     return parity_failures({p: (root / p).read_text(encoding="utf-8") for p in sorted(parity_paths(root))})
 
 
+def worktree_state(root, rel):
+    """Return ('absent', None), ('occupied', None), or ('file', bytes) for rel under root.
+
+    Only FileNotFoundError proves absence. Symlinks (on the path or any parent), directories,
+    non-directory parents, and other non-regular entries are reported as 'occupied'.
+    Unexpected OSError values (such as EACCES or EIO) propagate so the guard fails closed.
+    """
+    if not rel or os.path.isabs(rel):
+        raise PlacementError(f"{rel!r}: invalid source path")
+    parts = Path(rel).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise PlacementError(f"{rel!r}: invalid source path")
+    current = root
+    info = None
+    for idx, part in enumerate(parts):
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            return "absent", None
+        if stat.S_ISLNK(info.st_mode):
+            return "occupied", None
+        if idx < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
+            return "occupied", None
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return "occupied", None
+    return "file", current.read_bytes()
+
+
 def check(root, base_ref=None, update=False):
     baseline = parse_baseline((root / BASELINE_REL).read_text(encoding="utf-8"))
     catalog = slots.Catalog((root / slots.PATH).read_bytes())
@@ -190,19 +220,41 @@ def check(root, base_ref=None, update=False):
             moves = catalog.moves_from(original)
             paths = {path for pair in moves.items() for path in pair if slots.valid_source(path)}
             before = {path: text.encode() for path, text in base.texts(paths).items()}
-            after = {path: (root / path).read_bytes() for path in paths
-                     if (root / path).is_file() and (root / path).resolve() == root.resolve() / path}
+            base_modes = base.entries(paths)
+            for path in paths:
+                if path not in before and path in base_modes:
+                    before[path] = b""
+            after = {}
+            for path in paths:
+                state, data = worktree_state(root, path)
+                if state == "file":
+                    after[path] = data
+                elif state == "occupied":
+                    after[path] = b""
             # losses() proves a retirement by its source at the base and None here, as changed_ratchets.py gives it.
             retired = catalog.retirements_from(original)
-            before.update({path: text.encode() for path, text in base.texts(retired).items()})
-            after.update({path: b"" if os.path.lexists(root / path) else None for path in retired})
+            if retired:
+                before.update({path: text.encode() for path, text in base.texts(retired).items()})
+                retired_base_modes = base.entries(retired)
+                for path in retired:
+                    if path not in before and path in retired_base_modes:
+                        before[path] = b""
+                for path in retired:
+                    state, _ = worktree_state(root, path)
+                    after[path] = None if state == "absent" else b""
             removed_paths = {entry[3] for entry in original.entries - catalog.entries
                              if len(entry) == 6 and entry[4] in slots.ROLES}
-            missing_snapshots = removed_paths - before.keys()
-            if missing_snapshots:
-                before.update({path: text.encode() for path, text in base.texts(missing_snapshots).items()})
-                after.update({path: (root / path).read_bytes() for path in missing_snapshots
-                              if (root / path).is_file() and (root / path).resolve() == root.resolve() / path})
+            missing_before = removed_paths - before.keys()
+            if missing_before:
+                before.update({path: text.encode() for path, text in base.texts(missing_before).items()})
+                removed_base_modes = base.entries(missing_before)
+                for path in missing_before:
+                    if path not in before and path in removed_base_modes:
+                        before[path] = b""
+            missing_after = removed_paths - after.keys()
+            for path in missing_after:
+                state, data = worktree_state(root, path)
+                after[path] = data if state == "file" else (b"" if state == "occupied" else None)
             problems.extend(original.losses(catalog, before=before, after=after))
         if BASELINE_REL in previous:
             problems.extend(baseline_raises(parse_baseline(previous[BASELINE_REL]), baseline))
