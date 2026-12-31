@@ -83,6 +83,8 @@ import { boardAgentPreset } from "../../lib/workspace-agent-preset";
 import { BotmuxSwitch } from "./BotmuxSwitch";
 import { PersonaSessionFilter } from "./PersonaSessionFilter";
 import { PersonaSessionFilterChip } from "./PersonaSessionFilterChip";
+import { WorkDirSetting } from "./WorkDirSetting";
+import { Disclosure } from "../settings/SettingsParts";
 import { ENGINE_HOSTS } from "../../lib/engines";
 import { NodeHealth } from "./NodeHealth";
 import { UsageSection } from "./UsageSection";
@@ -326,6 +328,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   // a hub that renames computers, and one of its own (a linked hub's is renamed there)
   const canRename = useStore((s) => s.features.includes(MACHINE_RENAME_FEATURE)) && m?.kind !== "hub" && ownHub;
   const [renaming, setRenaming] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const spatial = useSpatialActive();
 
   if (!m) {
@@ -601,6 +604,15 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
             className="mx-4 mb-3.5"
           />
           <HostedManagersList managers={hostedManagers} nodeVersion={m.node_version} className="border-t border-line px-4 py-3" />
+          <div className="mt-3">
+            <Disclosure
+              title={t("machines-machinedetail.advanced")}
+              open={advancedOpen}
+              onToggle={() => setAdvancedOpen((v) => !v)}
+            >
+              <WorkDirSetting key={`work-dir-${m.id}`} machineID={m.id} machineName={m.name} online={online} manager={m.manager} />
+            </Disclosure>
+          </div>
         </section>
 
         <Suspense fallback={null}>
