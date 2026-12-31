@@ -1002,8 +1002,8 @@ class OutboundPreviewU1FixtureTests(unittest.TestCase):
                 marks += 1
                 clients.add(mark["client"])
                 self.assertTrue(mark["replace"], f"{case['name']} {mark['decision']}")
-        self.assertGreaterEqual(marks, 24)
-        self.assertEqual(clients, set(KNOWN_DIFF_CLIENTS))
+        self.assertGreaterEqual(marks, 8)
+        self.assertEqual(clients, {"server", "apple", "harmony"})
 
     def test_tamper_broken_expectation_is_rejected(self):
         document = self.tampered()

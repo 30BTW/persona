@@ -61,53 +61,18 @@
         }
       ],
       "source": [
-        "web/src/views/chat/PermissionCard.tsx:434",
-        "web/src/views/chat/PermissionCard.tsx:459",
-        "server/internal/proto/interaction.go:410",
-        "server/internal/assistant/outboundvoice/compose_card.go:885"
+        "web/src/views/chat/PermissionCard.tsx:453",
+        "web/src/views/chat/PermissionCard.tsx:494",
+        "server/internal/proto/interaction.go:519",
+        "server/internal/assistant/outboundvoice/compose_card.go:946"
       ],
       "known_differences": [
         {
-          "client": "server",
-          "decision": "U1-V3-SERVER-MESSAGE-SEND-NO-PREVIEW",
-          "why": "BuildMessageSendInteraction carries summary and editable_text without a message_preview.",
-          "source": [
-            "server/internal/assistant/outboundvoice/compose_card.go:885",
-            "server/internal/assistant/outboundvoice/compose_card.go:905"
-          ],
-          "replace": {
-            "target_visible": false,
-            "mentions_visible": false
-          }
-        },
-        {
-          "client": "apple",
-          "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:443"
-          ],
-          "replace": {
-            "target_visible": false
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V3-ANDROID-NO-PREVIEW",
-          "why": "Android Interaction decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1764"
-          ],
-          "replace": {
-            "target_visible": false
-          }
-        },
-        {
           "client": "harmony",
           "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
+          "why": "Harmony InteractionDecision outbound body review exposes only body, subject and attachments; target, mentions, reply and sender preview metadata are dropped.",
           "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
+            "harmony/entry/src/main/ets/models/InteractionDecision.ets:838"
           ],
           "replace": {
             "target_visible": false
@@ -200,57 +165,11 @@
         }
       ],
       "source": [
-        "web/src/views/chat/PermissionCard.tsx:450",
+        "web/src/views/chat/PermissionCard.tsx:471",
         "web/src/views/chat/CardDetails.tsx:80",
         "web/src/views/chat/CardDetails.tsx:115"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-SERVER-MESSAGE-SEND-NO-PREVIEW",
-          "why": "BuildMessageSendInteraction carries summary and editable_text without a message_preview.",
-          "source": [
-            "server/internal/assistant/outboundvoice/compose_card.go:885",
-            "server/internal/assistant/outboundvoice/compose_card.go:905"
-          ],
-          "replace": {
-            "preview_source": "summary"
-          }
-        },
-        {
-          "client": "apple",
-          "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:443"
-          ],
-          "replace": {
-            "shown_full_body": false
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V3-ANDROID-NO-PREVIEW",
-          "why": "Android Interaction decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1764"
-          ],
-          "replace": {
-            "shown_full_body": false
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
-          "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
-          ],
-          "replace": {
-            "shown_full_body": false
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": true,
         "expanded": true,
@@ -346,8 +265,8 @@
       "source": [
         "server/internal/assistant/outboundvoice/gate.go:351",
         "server/internal/assistant/outboundvoice/gate.go:378",
-        "server/internal/proto/interaction.go:702",
-        "server/internal/assistant/outboundvoice/compose_card.go:909"
+        "server/internal/proto/interaction.go:811",
+        "server/internal/assistant/outboundvoice/compose_card.go:991"
       ],
       "known_differences": [],
       "expected": {
@@ -426,23 +345,10 @@
       "source": [
         "web/src/lib/quick-answers.ts:15",
         "web/src/lib/quick-answers.ts:62",
-        "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74",
-        "apple/Shared/InteractionModels.swift:257"
+        "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:76",
+        "apple/Shared/InteractionModels.swift:320"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-SERVER-Message-Send-Requires-Review",
-          "why": "BuildMessageSendInteraction does not set manager requires_review on the prepared message_send card.",
-          "source": [
-            "server/internal/assistant/outboundvoice/compose_card.go:885",
-            "server/internal/assistant/outboundvoice/compose_card.go:905"
-          ],
-          "replace": {
-            "requires_review": false
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -541,24 +447,11 @@
         }
       ],
       "source": [
-        "extensions/larkx/src/larkx_persona/connector.py:3113",
-        "extensions/larkx/src/larkx_persona/connector.py:3136",
-        "extensions/larkx/src/larkx_persona/connector.py:3156"
+        "extensions/larkx/src/larkx_persona/connector.py:5056",
+        "extensions/larkx/src/larkx_persona/connector.py:5109",
+        "extensions/larkx/src/larkx_persona/connector.py:5139"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-LARKX-SUMMARY-ONLY-8000",
-          "why": "The baseline larkx extension emits a plain summary string only; PR 3 unifies it to the 8000-rune canonical preview boundary.",
-          "source": [
-            "extensions/larkx/src/larkx_persona/connector.py:3156",
-            "extensions/larkx/src/larkx_persona/connector.py:3166"
-          ],
-          "replace": {
-            "preview_source": "summary"
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": true,
         "expanded": false,
@@ -636,24 +529,10 @@
         }
       ],
       "source": [
-        "extensions/larkx/src/larkx_persona/connector.py:3156",
-        "extensions/larkx/src/larkx_persona/connector.py:3166"
+        "extensions/larkx/src/larkx_persona/connector.py:5139",
+        "extensions/larkx/src/larkx_persona/connector.py:5155"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V5-LARKX-SUMMARY-ONLY-OVER-8000",
-          "why": "The baseline larkx extension emits a plain summary string only with no structured truncation metadata; PR 3 unifies it to the 8000-rune preview boundary.",
-          "source": [
-            "extensions/larkx/src/larkx_persona/connector.py:3156",
-            "extensions/larkx/src/larkx_persona/connector.py:3166"
-          ],
-          "replace": {
-            "truncation": null,
-            "truncation_notice": false
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -735,24 +614,10 @@
         }
       ],
       "source": [
-        "extensions/larkx/src/larkx_persona/connector.py:3120",
-        "extensions/larkx/src/larkx_persona/connector.py:3121"
+        "extensions/larkx/src/larkx_persona/connector.py:5065",
+        "extensions/larkx/src/larkx_persona/connector.py:5066"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V5-LARKX-EDIT-ORIGINAL-120",
-          "why": "The larkx_edit summary cuts the original text at 120 characters without truncation metadata.",
-          "source": [
-            "extensions/larkx/src/larkx_persona/connector.py:3120",
-            "extensions/larkx/src/larkx_persona/connector.py:3121"
-          ],
-          "replace": {
-            "truncation": null,
-            "truncation_notice": false
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -838,25 +703,11 @@
         }
       ],
       "source": [
-        "extensions/larkx/src/larkx_persona/connector.py:3203",
-        "extensions/larkx/src/larkx_persona/connector.py:3209",
-        "extensions/larkx/src/larkx_persona/connector.py:3210"
+        "extensions/larkx/src/larkx_persona/connector.py:5199",
+        "extensions/larkx/src/larkx_persona/connector.py:5205",
+        "extensions/larkx/src/larkx_persona/connector.py:5206"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V5-LARKX-REPLY-QUOTED-200",
-          "why": "The larkx quote line cuts the quoted text at 200 characters with an ellipsis but no structured truncation metadata.",
-          "source": [
-            "extensions/larkx/src/larkx_persona/connector.py:3209",
-            "extensions/larkx/src/larkx_persona/connector.py:3210"
-          ],
-          "replace": {
-            "truncation": null,
-            "truncation_notice": false
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -954,23 +805,11 @@
         }
       ],
       "source": [
-        "extensions/larkx/src/larkx_persona/connector.py:3148",
-        "server/internal/assistant/autonomy/sender_guard.go:22",
-        "server/internal/proto/interaction.go:443"
+        "extensions/larkx/src/larkx_persona/connector.py:5126",
+        "server/internal/assistant/autonomy/sender_guard.go:20",
+        "server/internal/proto/interaction.go:552"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-SERVER-LARKX-SUMMARY-ONLY",
-          "why": "The larkx extension returns a plain summary string instead of a canonical message_preview.",
-          "source": [
-            "extensions/larkx/src/larkx_persona/connector.py:3156"
-          ],
-          "replace": {
-            "preview_source": "summary"
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": true,
         "expanded": false,
@@ -1061,50 +900,12 @@
         }
       ],
       "source": [
-        "server/internal/extmgr/connectors.go:169",
-        "server/internal/extmgr/connectors.go:191",
+        "server/internal/extmgr/connectors.go:190",
+        "server/internal/extmgr/connectors.go:220",
         "server/internal/mailwire/service.go:75",
         "server/internal/visiblewrite/registry.go:61"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-MAIL-NO-REQUIRES-REVIEW",
-          "why": "The mail_send approval card path builds Summary from SendSummary and sets OutwardWrite without setting requires_review=true.",
-          "source": [
-            "server/internal/extmgr/connectors.go:189",
-            "server/internal/extmgr/connectors.go:191",
-            "server/internal/extmgr/connectors.go:193",
-            "server/internal/mailwire/service.go:75"
-          ],
-          "replace": {
-            "requires_review": false
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V2-ANDROID-MAIL-QUICK-ALLOW",
-          "why": "Android blocksQuickAllow stays false when requires_review is absent and mail_send has no fields or sender options.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        },
-        {
-          "client": "apple",
-          "decision": "U1-V2-APPLE-MAIL-QUICK-ALLOW",
-          "why": "Apple permissionPresentation offers quick Allow when requires_review is false and the mail card has no interactive outbound fields.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:245",
-            "apple/Shared/InteractionModels.swift:257"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -1195,22 +996,22 @@
         }
       ],
       "source": [
-        "server/internal/extmgr/assistant_tools_write.go:45",
-        "server/internal/extmgr/assistant_tools_write.go:99",
-        "server/internal/extmgr/assistant_tools_write.go:100",
-        "server/internal/extmgr/assistant_tools_write.go:123",
-        "server/internal/extmgr/mcp_tools_outward.go:479"
+        "server/internal/extmgr/assistant_tools_write.go:49",
+        "server/internal/extmgr/assistant_tools_write.go:104",
+        "server/internal/extmgr/assistant_tools_write.go:105",
+        "server/internal/extmgr/assistant_tools_write.go:130",
+        "server/internal/extmgr/assistant_tools_write.go:143"
       ],
       "known_differences": [
         {
           "client": "server",
           "decision": "U1-V5-MCP-SUMMARY-CAP-500",
-          "why": "The MCP write card cuts describe.Summary at 500 runes into Summary without setting MessagePreview or structured truncation metadata; outward editable_text comes from mcp_tools_outward.go.",
+          "why": "The MCP write card cuts describe.Summary at 500 runes into Summary without structured truncation metadata; the canonical preview is built separately from the outward args.",
           "source": [
-            "server/internal/extmgr/assistant_tools_write.go:99",
-            "server/internal/extmgr/assistant_tools_write.go:100",
-            "server/internal/extmgr/assistant_tools_write.go:123",
-            "server/internal/extmgr/mcp_tools_outward.go:479"
+            "server/internal/extmgr/assistant_tools_write.go:104",
+            "server/internal/extmgr/assistant_tools_write.go:105",
+            "server/internal/extmgr/assistant_tools_write.go:130",
+            "server/internal/extmgr/assistant_tools_write.go:143"
           ],
           "replace": {
             "truncation": null,
@@ -1315,9 +1116,9 @@
         }
       ],
       "source": [
-        "server/internal/extmgr/mcp_tools_outward.go:57",
-        "server/internal/extmgr/mcp_tools_outward.go:77",
-        "server/internal/extmgr/mcp_tools_outward.go:479"
+        "server/internal/extmgr/mcp_tools_outward.go:81",
+        "server/internal/extmgr/mcp_tools_outward.go:63",
+        "server/internal/extmgr/mcp_tools_outward.go:306"
       ],
       "known_differences": [],
       "expected": {
@@ -1405,40 +1206,16 @@
         }
       ],
       "source": [
-        "server/internal/extmgr/collab_executor.go:128",
-        "web/src/views/chat/PermissionCard.tsx:435"
+        "server/internal/extmgr/collab_executor.go:129",
+        "web/src/views/chat/PermissionCard.tsx:455"
       ],
       "known_differences": [
         {
-          "client": "apple",
-          "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:443"
-          ],
-          "replace": {
-            "target_visible": false,
-            "preview_source": "summary"
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V3-ANDROID-NO-PREVIEW",
-          "why": "Android Interaction decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1764"
-          ],
-          "replace": {
-            "target_visible": false,
-            "preview_source": "summary"
-          }
-        },
-        {
           "client": "harmony",
           "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
+          "why": "Harmony InteractionDecision outbound body review exposes only body, subject and attachments; target, mentions, reply and sender preview metadata are dropped.",
           "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
+            "harmony/entry/src/main/ets/models/InteractionDecision.ets:838"
           ],
           "replace": {
             "target_visible": false,
@@ -1535,39 +1312,15 @@
       "source": [
         "server/internal/node/larkgate/larkgate_message_preview.go:35",
         "server/internal/node/larkgate/larkgate_message_preview.go:62",
-        "server/internal/node/larkgate.go:460"
+        "server/internal/node/larkgate.go:462"
       ],
       "known_differences": [
         {
-          "client": "apple",
-          "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:443"
-          ],
-          "replace": {
-            "target_visible": false,
-            "preview_source": "summary"
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V3-ANDROID-NO-PREVIEW",
-          "why": "Android Interaction decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1764"
-          ],
-          "replace": {
-            "target_visible": false,
-            "preview_source": "summary"
-          }
-        },
-        {
           "client": "harmony",
           "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
+          "why": "Harmony InteractionDecision outbound body review exposes only body, subject and attachments; target, mentions, reply and sender preview metadata are dropped.",
           "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
+            "harmony/entry/src/main/ets/models/InteractionDecision.ets:838"
           ],
           "replace": {
             "target_visible": false,
@@ -1650,56 +1403,10 @@
       ],
       "source": [
         "server/internal/node/larkgate/larkgate_message_preview.go:62",
-        "server/internal/node/larkgate.go:381",
-        "server/internal/node/larkgate.go:460"
+        "server/internal/node/larkgate.go:382",
+        "server/internal/node/larkgate.go:462"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-LARKCLI-MULTI-NO-REQUIRES-REVIEW",
-          "why": "The larkgate card path leaves requires_review false when no preview is produced for a multi-call command.",
-          "source": [
-            "server/internal/node/larkgate.go:381",
-            "server/internal/node/larkgate.go:460"
-          ],
-          "replace": {
-            "requires_review": false
-          }
-        },
-        {
-          "client": "web",
-          "decision": "U1-V2-WEB-QUICK-ALLOW-NO-REVIEW-FLOOR",
-          "why": "Web quick Answers offer Allow when requires_review is absent and no fields or sender options are present.",
-          "source": [
-            "web/src/lib/quick-answers.ts:25"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        },
-        {
-          "client": "apple",
-          "decision": "U1-V2-APPLE-QUICK-ALLOW-NO-REVIEW-FLOOR",
-          "why": "Apple permissionPresentation offers quick Allow when requires_review is false and the card is not interactive.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:245"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V2-ANDROID-QUICK-ALLOW-NO-REVIEW-FLOOR",
-          "why": "Android blocksQuickAllow stays false when requires_review is false and no sender options or fields exist.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -1782,55 +1489,9 @@
       "source": [
         "server/internal/node/larkgate/larkgate_message_preview.go:41",
         "server/internal/node/larkgate/larkgate_message_preview.go:62",
-        "server/internal/node/larkgate.go:381"
+        "server/internal/node/larkgate.go:382"
       ],
-      "known_differences": [
-        {
-          "client": "server",
-          "decision": "U1-V3-LARKCLI-INLINE-OFF-NO-REQUIRES-REVIEW",
-          "why": "LarkPreviewEnabled being off makes LarkMessagePreviewForCalls return nil without setting requires_review.",
-          "source": [
-            "server/internal/node/larkgate/larkgate_message_preview.go:41",
-            "server/internal/node/larkgate.go:381"
-          ],
-          "replace": {
-            "requires_review": false
-          }
-        },
-        {
-          "client": "web",
-          "decision": "U1-V2-WEB-QUICK-ALLOW-INLINE-PREVIEW-OFF",
-          "why": "Web quick Answers offer Allow when requires_review is absent and the card has no field or sender gate.",
-          "source": [
-            "web/src/lib/quick-answers.ts:25"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        },
-        {
-          "client": "apple",
-          "decision": "U1-V2-APPLE-QUICK-ALLOW-INLINE-PREVIEW-OFF",
-          "why": "Apple permissionPresentation offers quick Allow when requires_review is false and the card is not interactive.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:245"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V2-ANDROID-QUICK-ALLOW-INLINE-PREVIEW-OFF",
-          "why": "Android blocksQuickAllow stays false when requires_review is false and no fields or sender options exist.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -1920,7 +1581,7 @@
         }
       ],
       "source": [
-        "server/internal/modules/lark/ask_cards.go:175",
+        "server/internal/modules/lark/ask_cards.go:176",
         "server/internal/modules/lark/chat.go:60",
         "sdk/go/textfmt/clip.go:9"
       ],
@@ -1928,11 +1589,9 @@
         {
           "client": "server",
           "decision": "U1-V5-FEISHU-ASK-CARDS-2500",
-          "why": "The Feishu ask card clips Interaction.Summary at 2500 runes through textfmt.Clip with no message_preview or structured truncation metadata.",
+          "why": "The Feishu ask card clips Interaction.Summary at 2500 runes without recording structured summary-cap truncation metadata on the canonical preview.",
           "source": [
-            "server/internal/modules/lark/ask_cards.go:175",
-            "server/internal/modules/lark/chat.go:60",
-            "sdk/go/textfmt/clip.go:9"
+            "server/internal/modules/lark/ask_cards.go:176"
           ],
           "replace": {
             "truncation": null,
@@ -2037,7 +1696,7 @@
         }
       ],
       "source": [
-        "server/internal/assistant/outboundvoice/compose_card.go:905",
+        "server/internal/assistant/outboundvoice/compose_card.go:987",
         "server/internal/assistant/outboundvoice/gate.go:239",
         "harmony/entry/src/main/ets/core/OutboundSenders.ts:343"
       ],
@@ -2116,24 +1775,11 @@
         }
       ],
       "source": [
-        "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74",
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentRequests.kt:162",
-        "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1820"
+        "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:76",
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentRequests.kt:169",
+        "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1889"
       ],
-      "known_differences": [
-        {
-          "client": "android",
-          "decision": "U1-V2-ANDROID-OUTWARD-EDITABLE-QUICK-ALLOW",
-          "why": "Android blocksQuickAllow omits outward_write and editable_text, so the row still offers quick Allow.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/answer/RequestPresentation.kt:74",
-            "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentRequests.kt:162"
-          ],
-          "replace": {
-            "quick_allow_offered": true
-          }
-        }
-      ],
+      "known_differences": [],
       "expected": {
         "shown_full_body": false,
         "expanded": false,
@@ -2220,9 +1866,9 @@
         }
       ],
       "source": [
-        "apple/Shared/InteractionModels.swift:245",
-        "apple/Shared/InteractionModels.swift:257",
-        "apple/Shared/InteractionModels.swift:443"
+        "apple/Shared/InteractionModels.swift:308",
+        "apple/Shared/InteractionModels.swift:320",
+        "apple/Shared/InteractionModels.swift:509"
       ],
       "known_differences": [],
       "expected": {
@@ -2325,28 +1971,17 @@
         }
       ],
       "source": [
-        "web/src/lib/assistant-entries.ts:240",
-        "server/internal/assistant/autonomy/sender_guard.go:199",
-        "server/internal/assistant/autonomy/gate.go:563"
+        "web/src/lib/assistant-entries.ts:243",
+        "server/internal/assistant/autonomy/sender_guard.go:219",
+        "server/internal/assistant/autonomy/gate.go:582"
       ],
       "known_differences": [
         {
-          "client": "server",
-          "decision": "U1-V3-SERVER-LARKX-SUMMARY-ONLY",
-          "why": "The larkx extension returns a plain summary string instead of a canonical message_preview.",
-          "source": [
-            "extensions/larkx/src/larkx_persona/connector.py:3156"
-          ],
-          "replace": {
-            "preview_source": "summary"
-          }
-        },
-        {
           "client": "apple",
           "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
+          "why": "Apple InboxDraftCard shows the AI twin draft folded at four lines and offers a one-tap Send without expand or full-body confirmation.",
           "source": [
-            "apple/Shared/InteractionModels.swift:443"
+            "apple/Persona/Views/Inbox/InboxRowViews.swift:251"
           ],
           "replace": {
             "preview_source": "summary"
@@ -2442,41 +2077,17 @@
         }
       ],
       "source": [
-        "web/src/views/chat/PermissionCard.tsx:459",
+        "web/src/views/chat/PermissionCard.tsx:494",
         "web/src/views/chat/CardDetails.tsx:115",
-        "server/internal/assistant/outboundvoice/compose_card.go:885"
+        "server/internal/assistant/outboundvoice/compose_card.go:946"
       ],
       "known_differences": [
         {
           "client": "apple",
           "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
+          "why": "Apple InboxDraftCard shows the AI twin draft folded at four lines and offers a one-tap Send without expand or full-body confirmation.",
           "source": [
-            "apple/Shared/InteractionModels.swift:443"
-          ],
-          "replace": {
-            "shown_full_body": false,
-            "preview_source": "summary"
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V3-ANDROID-NO-PREVIEW",
-          "why": "Android Interaction decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1764"
-          ],
-          "replace": {
-            "shown_full_body": false,
-            "preview_source": "summary"
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
-          "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
+            "apple/Persona/Views/Inbox/InboxRowViews.swift:251"
           ],
           "replace": {
             "shown_full_body": false,
@@ -2573,9 +2184,9 @@
         {
           "client": "harmony",
           "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
+          "why": "Harmony InteractionDecision outbound body review exposes only body, subject and attachments; target, mentions, reply and sender preview metadata are dropped.",
           "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
+            "harmony/entry/src/main/ets/models/InteractionDecision.ets:838"
           ],
           "replace": {
             "preview_source": "summary",
@@ -2686,55 +2297,17 @@
         }
       ],
       "source": [
-        "server/internal/proto/interaction.go:213",
-        "server/internal/assistant/autonomy/sender_guard.go:231",
-        "server/internal/assistant/autonomy/gate.go:562"
+        "server/internal/proto/interaction.go:223",
+        "server/internal/assistant/autonomy/sender_guard.go:248",
+        "server/internal/assistant/autonomy/gate.go:581"
       ],
       "known_differences": [
         {
-          "client": "server",
-          "decision": "U1-V5-LARKX-NO-TRUNCATION-METADATA",
-          "why": "ApprovalMessagePreview carries only truncated without truncation_reason or original_runes, and the baseline larkx path returns a plain summary.",
-          "source": [
-            "server/internal/proto/interaction.go:213",
-            "server/internal/node/larkgate/larkgate_message_preview.go:129",
-            "extensions/larkx/src/larkx_persona/connector.py:3156"
-          ],
-          "replace": {
-            "truncation": null,
-            "truncation_notice": false
-          }
-        },
-        {
-          "client": "apple",
-          "decision": "U1-V3-APPLE-NO-PREVIEW",
-          "why": "Apple decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "apple/Shared/InteractionModels.swift:443"
-          ],
-          "replace": {
-            "preview_source": "summary",
-            "target_visible": false
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U1-V3-ANDROID-NO-PREVIEW",
-          "why": "Android Interaction decodes no message_preview field and shows only summary/tool input.",
-          "source": [
-            "android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt:1764"
-          ],
-          "replace": {
-            "preview_source": "summary",
-            "target_visible": false
-          }
-        },
-        {
           "client": "harmony",
           "decision": "U1-V3-HARMONY-NO-PREVIEW",
-          "why": "Harmony InteractionDecision decodes sender and editable fields but no message_preview.",
+          "why": "Harmony InteractionDecision outbound body review exposes only body, subject and attachments; target, mentions, reply and sender preview metadata are dropped.",
           "source": [
-            "harmony/entry/src/main/ets/models/InteractionDecision.ets:313"
+            "harmony/entry/src/main/ets/models/InteractionDecision.ets:838"
           ],
           "replace": {
             "preview_source": "summary",
@@ -2838,10 +2411,10 @@
         }
       ],
       "source": [
-        "docs/review/ux-invariants.md:59",
-        "server/internal/proto/interaction.go:438",
-        "web/src/views/chat/PermissionCard.tsx:103",
-        "server/internal/assistant/outboundvoice/gate.go:379"
+        "docs/review/ux-invariants.md:53",
+        "server/internal/proto/interaction.go:547",
+        "web/src/views/chat/PermissionCard.tsx:124",
+        "server/internal/assistant/outboundvoice/gate.go:383"
       ],
       "known_differences": [],
       "expected": {
@@ -2942,10 +2515,10 @@
         }
       ],
       "source": [
-        "docs/review/ux-invariants.md:59",
-        "server/internal/proto/interaction.go:438",
-        "web/src/views/chat/PermissionCard.tsx:103",
-        "server/internal/assistant/outboundvoice/gate.go:379"
+        "docs/review/ux-invariants.md:53",
+        "server/internal/proto/interaction.go:547",
+        "web/src/views/chat/PermissionCard.tsx:124",
+        "server/internal/assistant/outboundvoice/gate.go:383"
       ],
       "known_differences": [],
       "expected": {
@@ -3037,10 +2610,10 @@
         }
       ],
       "source": [
-        "docs/review/ux-invariants.md:59",
-        "docs/review/ux-invariants.md:61",
-        "server/internal/assistant/autonomy/sender_guard.go:232",
-        "server/internal/proto/interaction.go:451"
+        "docs/review/ux-invariants.md:53",
+        "server/internal/proto/interaction.go:249",
+        "server/internal/assistant/autonomy/sender_guard.go:249",
+        "server/internal/proto/interaction.go:560"
       ],
       "known_differences": [],
       "expected": {
@@ -3160,10 +2733,10 @@
       ],
       "source": [
         "server/internal/assistant/outboundvoice/gate.go:378",
-        "server/internal/assistant/outboundvoice/gate.go:383",
-        "server/internal/proto/interaction.go:712",
-        "web/src/views/chat/PermissionCard.tsx:102",
-        "web/src/views/chat/PermissionCard.tsx:105"
+        "server/internal/assistant/outboundvoice/gate.go:387",
+        "server/internal/proto/interaction.go:821",
+        "web/src/views/chat/PermissionCard.tsx:122",
+        "web/src/views/chat/PermissionCard.tsx:126"
       ],
       "known_differences": [],
       "expected": {
@@ -3266,9 +2839,9 @@
         }
       ],
       "source": [
-        "server/internal/assistant/autonomy/sender_guard.go:224",
-        "server/internal/assistant/autonomy/sender_guard.go:243",
-        "server/internal/assistant/autonomy/sender_guard.go:247"
+        "server/internal/proto/interaction.go:266",
+        "server/internal/proto/interaction.go:295",
+        "server/internal/proto/interaction.go:304"
       ],
       "known_differences": [],
       "expected": {
@@ -3369,8 +2942,8 @@
         }
       ],
       "source": [
-        "server/internal/assistant/autonomy/sender_guard.go:242",
-        "server/internal/assistant/autonomy/sender_guard.go:250"
+        "server/internal/assistant/autonomy/sender_guard.go:274",
+        "server/internal/proto/interaction.go:307"
       ],
       "known_differences": [],
       "expected": {
@@ -3472,9 +3045,9 @@
         }
       ],
       "source": [
-        "server/internal/assistant/autonomy/sender_guard.go:224",
-        "server/internal/assistant/autonomy/sender_guard.go:242",
-        "server/internal/assistant/autonomy/sender_guard.go:243"
+        "server/internal/proto/interaction.go:266",
+        "server/internal/assistant/autonomy/sender_guard.go:274",
+        "server/internal/proto/interaction.go:298"
       ],
       "known_differences": [],
       "expected": {
