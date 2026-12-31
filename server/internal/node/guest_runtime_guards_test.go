@@ -2958,7 +2958,7 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		row := proto.Session{SessionID: guestID, Cwd: roomDir, Status: proto.StatusIdle, ContextTokens: 999999}
 		n.runtimes.setSessions(h, []proto.Session{row})
 
-		if n.agySessionSafeIdle(h, row) {
+		if n.agySessionSafeIdle(h, row, true) {
 			t.Fatalf("agySessionSafeIdle(guest) = true, want false")
 		}
 
@@ -3118,7 +3118,7 @@ func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 		}
 	})
 
-	// P2-1: agySessionSafeIdleCheck fails closed while state is still loading (!recordsLoaded)
+	// P2-1: agySessionSafeIdle fails closed while state is still loading (!recordsLoaded)
 	// and rejects guest sessions after state loads.
 	t.Run("p2_1_idle_compact_fails_closed_before_state_load_and_rejects_guest", func(t *testing.T) {
 		n, _ := runtimeNode(t)
@@ -3129,15 +3129,15 @@ func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 		attachTestConns(n, h)
 		n.runtimes.setSessions(h, []proto.Session{row})
 		n.stateReady = make(chan struct{}) // state not yet loaded
-		if n.agySessionSafeIdleCheck(h, row, false) {
-			t.Fatal("agySessionSafeIdleCheck returned true while !recordsLoaded()")
+		if n.agySessionSafeIdle(h, row, false) {
+			t.Fatal("agySessionSafeIdle returned true while !recordsLoaded()")
 		}
 		close(n.stateReady)
 
 		guestDir := n.assistantDirOf(filepath.Join(".persona", "guest", "ext-r18"))
 		recordtest.Put(n.state, sid, recordtest.Row{Launcher: agyAgent, RuntimeAssistant: true, Cwd: guestDir, Guest: []string{"agent_read"}, GuestKind: "ext"})
-		if n.agySessionSafeIdleCheck(h, row, false) {
-			t.Fatal("agySessionSafeIdleCheck returned true for guest session after state load")
+		if n.agySessionSafeIdle(h, row, false) {
+			t.Fatal("agySessionSafeIdle returned true for guest session after state load")
 		}
 	})
 }

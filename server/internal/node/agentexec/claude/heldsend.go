@@ -1,15 +1,16 @@
-package node
+package claude
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
@@ -30,10 +31,11 @@ const (
 	heldSendMost = 16             // per session; the oldest goes first
 )
 
-// heldSendLog is the messages kept, by session. The zero value is empty and ready.
-type heldSendLog struct {
-	mu   sync.Mutex
-	sent map[string][]heldSend
+// HeldSends is the messages kept, by session. The zero value is empty and ready.
+type HeldSends struct {
+	mu    sync.Mutex
+	sent  map[string][]heldSend
+	scans heldScanCache
 }
 
 type heldSend struct {
@@ -54,11 +56,11 @@ func (h heldSend) cardRev() string {
 	return "ro" + hex.EncodeToString(sum[:])[:14]
 }
 
-// add keeps text, sent to session id for the sender from (zero when the manager named none), the hold cause the
+// Add keeps text, sent to session id for the sender from (zero when the manager named none), the hold cause the
 // session's held notice names ("" when its wording names no reason), whether that Persona-signed notice was seen at
 // send time (the evidence for the pane-less read-only card), the send time and the transcript offset before the
 // send (used by reconcile to detect the later take line).
-func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, cause dialogwire.HeldCause, held bool, now time.Time, offset int64) {
+func (l *HeldSends) Add(id, text string, from dialogwire.HeldSend, cause dialogwire.HeldCause, held bool, now time.Time, offset int64) {
 	if id == "" || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -80,7 +82,7 @@ func (l *heldSendLog) add(id, text string, from dialogwire.HeldSend, cause dialo
 // read-only held card for pane-less sessions (#25972): the node knows the message it sent and that the session
 // held it (peerHeldSeen), even though no screen read exposes the Held-message dialog. ok false when the session has
 // no live kept message.
-func (l *heldSendLog) latest(id string, now time.Time) (heldSend, bool) {
+func (l *HeldSends) latest(id string, now time.Time) (heldSend, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var best *heldSend
@@ -99,9 +101,19 @@ func (l *heldSendLog) latest(id string, now time.Time) (heldSend, bool) {
 	return *best, true
 }
 
-// hasRecords reports whether the session has any kept held records (the cheap guard for the per-list reconcile
+// Card is the newest live message session id holds, as its read-only card shows it, and the card's revision. ok false
+// when there is none, or its hold notice never appeared.
+func (l *HeldSends) Card(id string, now time.Time) (card dialogwire.Held, rev string, ok bool) {
+	h, ok := l.latest(id, now)
+	if !ok || !h.held {
+		return dialogwire.Held{}, "", false
+	}
+	return dialogwire.Held{Cause: h.cause, HeldSend: h.send}, h.cardRev(), true
+}
+
+// HasRecords reports whether the session has any kept held records (the cheap guard for the per-list reconcile
 // call, which otherwise resolves the transcript path).
-func (l *heldSendLog) hasRecords(id string) bool {
+func (l *HeldSends) HasRecords(id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.sent[id]) > 0
@@ -109,7 +121,7 @@ func (l *heldSendLog) hasRecords(id string) bool {
 
 // recordKeys returns the occurrence identity keys of the session's current records (for pruning the transcript
 // scan cache to live records).
-func (l *heldSendLog) recordKeys(id string) map[string]bool {
+func (l *HeldSends) recordKeys(id string) map[string]bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := make(map[string]bool, len(l.sent[id]))
@@ -119,11 +131,11 @@ func (l *heldSendLog) recordKeys(id string) map[string]bool {
 	return out
 }
 
-// hasConfirmed reports whether session id has a live kept send whose Persona-signed "Held peer message" notice was
+// HasConfirmed reports whether session id has a live kept send whose Persona-signed "Held peer message" notice was
 // seen at send time. It is the evidence that the pane-less read-only held card (#25972) exists, so the session row
 // advertises the card-settling capability the clients' answer gates require (the card's only action is hand-back;
 // Deliver/Deny stay on the computer).
-func (l *heldSendLog) hasConfirmed(id string, now time.Time) bool {
+func (l *HeldSends) HasConfirmed(id string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for i := range l.sent[id] {
@@ -135,14 +147,35 @@ func (l *heldSendLog) hasConfirmed(id string, now time.Time) bool {
 	return false
 }
 
+// Reconcile prunes stale read-only held records for one Claude session before the session.screen fallback
+// projects them and before the session list grants the card-settling capability (#26490, ARK P2 on #26464;
+// the #26506 ARK P2 follow-up fixes the expiry race and the per-second transcript scan I/O).
+//
+// Two independent lifetime signals:
+//   - transcript take: a record whose first words now appear in a queue-operation / peer-origin line past the send
+//     offset means Claude delivered the message (the same evidence the send confirmation uses). This is evaluated
+//     even while the current status is "waiting" on an unrelated dialog, which is exactly the ARK stale-card
+//     scenario (the old hold was answered, the session later blocks again). Verdicts are memoized on the
+//     transcript file identity (mtime+size) so the once-per-second list rebuild only stats unchanged files;
+//   - the Held-message dialog episode: the session file status "waiting" means a dialog has the keyboard and arms
+//     the newest projected record; a later busy/idle/shell status after that arm means the owner answered the hold
+//     on the computer (Deliver starts the turn; Deny/expire closes the modal without a transcript take line).
+//
+// path is the session's transcript and status its live outside process's; an empty status gives no episode evidence.
+func (l *HeldSends) Reconcile(id, path, status string, now time.Time) {
+	l.reconcile(id, now, func(h heldSend) bool { return l.scans.taken(path, id, h) }, HeldEpisodeFromStatus(status))
+	// Drop scan-cache entries for records the reconcile just removed (taken, episode-ended or expired).
+	l.scans.prune(id, l.recordKeys(id))
+}
+
 // reconcile prunes stale records for one session before a projection or the session list uses the log (#26490).
 //
-// take reports whether a record's message is already taken in the transcript (the caller binds peerSeen to the
+// take reports whether a record's message is already taken in the transcript (the caller binds peer.Seen to the
 // record's offset and needle); a nil take predicate skips transcript evidence. episode carries the current Claude
 // process status. Only the newest live record is the projected card, so the episode latch arms/drops exactly that
 // occurrence; older records keep their own state and are evaluated when they become newest. Filesystem evidence is
 // evaluated outside the log lock; drops are matched by record identity so a concurrent add cannot shift indices.
-func (l *heldSendLog) reconcile(id string, now time.Time, take func(heldSend) bool, episode claude.HeldEpisode) {
+func (l *HeldSends) reconcile(id string, now time.Time, take func(heldSend) bool, episode HeldEpisode) {
 	l.mu.Lock()
 	snapshot := slices.Clone(l.sent[id])
 	l.mu.Unlock()
@@ -222,10 +255,10 @@ func heldRecordKey(h heldSend) string {
 	return h.at.UTC().Format(time.RFC3339Nano) + "\x00" + h.send.Text
 }
 
-// on is the kept message to session id that the held-message dialog at the bottom of plain shows: the newest whose
+// On is the kept message to session id that the held-message dialog at the bottom of plain shows: the newest whose
 // first words (peerNeedle) are in the dialog's message rows, white space aside. ok false when the screen shows no such
 // dialog, or no kept message is certainly the one shown.
-func (l *heldSendLog) on(id, plain string) (dialogwire.HeldSend, bool) {
+func (l *HeldSends) On(id, plain string) (dialogwire.HeldSend, bool) {
 	l.mu.Lock()
 	kept := slices.Clone(l.sent[id])
 	l.mu.Unlock()
@@ -238,10 +271,87 @@ func (l *heldSendLog) on(id, plain string) (dialogwire.HeldSend, bool) {
 	}
 	shown := strings.Join(strings.Fields(d.Detail), "")
 	for i := len(kept) - 1; i >= 0; i-- {
-		needle := strings.Join(strings.Fields(peerNeedle(kept[i].send.Text)), "")
+		needle := strings.Join(strings.Fields(peer.Needle(kept[i].send.Text)), "")
 		if needle != "" && strings.Contains(shown, needle) && time.Since(kept[i].at) <= heldSendKeep {
 			return kept[i].send, true
 		}
 	}
 	return dialogwire.HeldSend{}, false
+}
+
+// heldScanCache memoizes the offset-scoped transcript take verdict for a kept held record (#26506 ARK P2).
+//
+// The once-per-second session-list rebuild reconciles every pane-less Claude with a kept record;
+// without a cache each live record ran peer.Seen, which opens the transcript and reads from the record's send offset
+// to EOF. Long-lived unconfirmed (held=false) records stay for 24h while the active transcript keeps growing, so
+// that became repeated, ever-larger suffix scans (up to heldSendMost=16 per rebuild). The verdict is bound to the
+// transcript file's identity (modtime + size): an unchanged file reuses the cached verdict (only a stat), and any
+// append/rotation changes the identity and triggers a fresh scan. Entries are pruned with the log's live record
+// keys after each reconcile so the cache cannot grow beyond the kept records.
+type heldScanCache struct {
+	mu sync.Mutex
+	m  map[string]heldScanEntry
+}
+
+type heldScanEntry struct {
+	modTime time.Time
+	size    int64
+	taken   bool
+}
+
+func (c *heldScanCache) get(key string, modTime time.Time, size int64) (bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[key]
+	if !ok || !e.modTime.Equal(modTime) || e.size != size {
+		return false, false
+	}
+	return e.taken, true
+}
+
+func (c *heldScanCache) put(key string, modTime time.Time, size int64, taken bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]heldScanEntry{}
+	}
+	c.m[key] = heldScanEntry{modTime: modTime, size: size, taken: taken}
+}
+
+// prune drops cache entries whose record occurrence is no longer in the log for session id.
+func (c *heldScanCache) prune(id string, liveKeys map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.m {
+		// Keys are "<sessionID>\x00<recordKey>".
+		if len(key) > len(id)+1 && key[:len(id)] == id && key[len(id)] == 0 {
+			recordKey := key[len(id)+1:]
+			if !liveKeys[recordKey] {
+				delete(c.m, key)
+			}
+		}
+	}
+}
+
+// taken reports whether the record's message is already taken in its session transcript, memoized on
+// the transcript file identity. A stat/open failure falls through to the direct peer.Seen result (which itself
+// returns false on unreadable files) rather than caching an uncertain verdict.
+func (c *heldScanCache) taken(path, sessionID string, h heldSend) bool {
+	if path == "" {
+		return false
+	}
+	offset := h.offset
+	if offset <= 0 {
+		offset = 0 // records created by older code/tests without an offset: whole-file needle match
+	}
+	key := sessionID + "\x00" + heldRecordKey(h)
+	if st, err := os.Stat(path); err == nil {
+		if taken, ok := c.get(key, st.ModTime(), st.Size()); ok {
+			return taken
+		}
+		taken := peer.Seen(path, offset, peer.Needle(h.send.Text))
+		c.put(key, st.ModTime(), st.Size(), taken)
+		return taken
+	}
+	return peer.Seen(path, offset, peer.Needle(h.send.Text))
 }

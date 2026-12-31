@@ -1,6 +1,9 @@
 package claude
 
 import (
+	"bufio"
+	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 
@@ -183,4 +186,33 @@ func StillPrompted(box, prompted string) bool {
 		p = p[:12]
 	}
 	return len(p) > 0 && len(b) >= len(p) && string(b[:len(p)]) == string(p)
+}
+
+// QueuedMessageAbsorbed reports whether the queue-operation remove event at or after offset records text as
+// absorbed mid-turn. It is the terminal Claude queue's own confirmation that a Send-now keypress was taken.
+func QueuedMessageAbsorbed(path string, offset int64, text string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, 0); err != nil {
+		return false
+	}
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		var event struct {
+			Type      string `json:"type"`
+			Operation string `json:"operation"`
+			Reason    string `json:"reason"`
+			Content   string `json:"content"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &event) == nil &&
+			event.Type == "queue-operation" && event.Operation == "remove" &&
+			event.Reason == "absorbed_mid_turn" && event.Content == text {
+			return true
+		}
+	}
+	return false
 }

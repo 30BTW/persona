@@ -61,17 +61,15 @@ func (n *Node) agyQueuedFor(id, pane string) []string {
 	return n.agyQueues.ItemsFor(agyQueueHost{n}, pane, id, n.agyConversation(id, pane))
 }
 
-func (n *Node) hasAgyQueued(id, pane string) bool {
+func (c agyCLI) stillQueued(id, pane string) bool {
 	conv := ""
 	if id != "" && pane != "" {
-		conv = n.agyConversation(id, pane)
+		conv = c.n.agyConversation(id, pane)
 	}
-	return n.agyQueues.Has(id, pane, conv)
+	return c.n.agyQueues.Has(id, pane, conv)
 }
 
-func (n *Node) clearAgyQueue(id, pane string) {
-	n.agyQueues.Clear(id, pane)
-}
+func (c agyCLI) queueSent(id, pane string) { c.n.agyQueues.Clear(id, pane) }
 
 func (n *Node) forgetAgyQueues(live map[string]bool) {
 	n.agyQueues.Forget(live)

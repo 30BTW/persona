@@ -314,10 +314,10 @@ func (n *Node) claudeSessions(procs []claudeProc, rows []proto.Session, seen, li
 // heldConfirmed reports whether session id has a message its claude c holds for approval at the computer.
 func (n *Node) heldConfirmed(id string, c claudeProc) bool {
 	at := time.Now()
-	if n.heldSends.hasRecords(id) {
-		n.reconcileHeldSends(id, c)
+	if n.heldSends.HasRecords(id) {
+		n.heldSends.Reconcile(id, n.transcriptPath(id), c.Status, at)
 	}
-	return n.heldSends.hasConfirmed(id, at)
+	return n.heldSends.HasConfirmed(id, at)
 }
 
 // outsidePane is the tmux pane an outside claude runs in, "" when none.
@@ -446,7 +446,7 @@ func (n *Node) sendOutsideOf(ctx context.Context, id, text string, images []prot
 		// Keep the hold notice with the record so the pane-less held card shows the reason and is projected once known.
 		at := time.Now()
 		cause, held := peer.HeldNotice(n.transcriptPath(id), anchor.Offset)
-		n.heldSends.add(id, text, peer.RelayFromOf(ctx), cause, held, at, anchor.Offset)
+		n.heldSends.Add(id, text, peer.RelayFromOf(ctx), cause, held, at, anchor.Offset)
 	}
 	_, held := peer.HeldNotice(n.transcriptPath(id), anchor.Offset)
 	if held {

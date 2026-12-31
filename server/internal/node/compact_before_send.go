@@ -90,11 +90,11 @@ func (n *Node) compactableRuntime(id string) (bool, string) {
 	if host.ParsePane(a.PaneID).Kind == host.Botmux {
 		return false, "botmux runs it"
 	}
-	switch a.Agent {
-	case "claude", "codex":
-		return true, ""
-	case "":
+	if a.Agent == "" {
 		return false, "its runtime is not known"
+	}
+	if _, ok := n.cli(a.Agent).(paneCompactor); ok {
+		return true, ""
 	}
 	return false, a.Agent + " has no compaction Persona can run"
 }
@@ -183,7 +183,7 @@ func (n *Node) compactThenSendWithHold(ctx context.Context, id, text string, ima
 	held := !allowHold // held behind a turn (sendAfterTurn), or behind the compaction's own turn: the next turn is its own
 	if tokens, window := n.contextUse(id); proto.ContextNearlyFull(tokens, window) {
 		if ok, _ := n.compactableRuntime(id); ok {
-			if compactliveness.SupportsNativeCompaction(n.compactRuntimeAgent(id)) && n.claudeRecentlyCompacted(id, heldOff) {
+			if n.compactorOf(id).compactedItself(id, heldOff) {
 				n.logf("session %s: Claude already auto-compacted natively; skipping redundant /compact", short(id))
 				noteCompact(ctx, false, true)
 				held = true
@@ -293,7 +293,7 @@ func (n *Node) compactLocked(ctx context.Context, id string) error {
 	path, size := n.transcriptSize(id)
 	off := max(int64(0), size)
 	before, _ := n.contextUse(id)
-	if err := n.codexComposerReady(ctx, id); err != nil {
+	if err := n.compactorOf(id).composerReady(ctx, id); err != nil {
 		return err
 	}
 	pane := n.paneOf(id)
@@ -354,33 +354,102 @@ func (n *Node) compactMeta(id string, bg bool) (string, quickMeta, bool) {
 	return path, n.metaQuick(path, st), true
 }
 
-func (n *Node) compactRuntimeAgent(id string) string {
-	if n.externalCodex(id) || n.codexJoined(id) {
-		return "codex"
-	}
-	if a, ok := n.agent(id); ok && a.Agent != "" {
-		return a.Agent
-	}
-	if _, m, ok := n.compactMeta(id, false); ok {
-		return map[bool]string{true: "codex", false: "claude"}[m.codex]
-	}
-	return ""
+// paneCompactor is a CLI that Persona compacts with a command typed in its terminal, and what its screen and its
+// transcript say about a turn or a compaction under way.
+type paneCompactor interface {
+	// composerReady waits until a command typed into its input box is taken.
+	composerReady(ctx context.Context, id string) error
+	// compactedItself says its own compaction has just run, so that another would be redundant.
+	compactedItself(id string, heldOff int64) bool
+	// compactCollides says a /compact typed now would land in a live turn.
+	compactCollides(ctx context.Context, id, pane string, busy bool) bool
+	// compactSigns are its terminal's end (terminal) and its signs of life (evidence).
+	compactSigns(ctx context.Context, id, pane string) (terminal, evidence bool)
 }
 
-func (n *Node) claudeRecentlyCompacted(id string, heldOff int64) bool {
-	path, m, ok := n.compactMeta(id, true)
+// compactorOf is the CLI whose signs decide a compaction of session id: that of its thread or its pane, else that of
+// its transcript. One nothing tells is read as a rollout.
+func (n *Node) compactorOf(id string) paneCompactor {
+	var rollout paneCompactor = codexCLI{plainCLI{n}}
+	if n.externalCodex(id) || n.codexJoined(id) {
+		return rollout
+	}
+	if a, ok := n.agent(id); ok && a.Agent != "" {
+		if c, ok := n.cli(a.Agent).(paneCompactor); ok {
+			return c
+		}
+	} else if _, m, ok := n.compactMeta(id, false); ok && !m.codex {
+		return claudeCLI{plainCLI{n}}
+	}
+	return rollout
+}
+
+func (claudeCLI) composerReady(context.Context, string) error { return nil }
+
+func (c claudeCLI) compactedItself(id string, heldOff int64) bool {
+	path, m, ok := c.n.compactMeta(id, true)
 	return ok && compactliveness.ClaudeRecentlyCompacted(path, heldOff, m.contextCompacted, m.lastCompactAt, time.Now(), compactliveness.ClaudeRecentCompactWindow)
 }
 
-func (n *Node) claudeRolloutFresh(id string) bool {
-	_, m, ok := n.compactMeta(id, false)
+func (c claudeCLI) turnFresh(id string) bool {
+	_, m, ok := c.n.compactMeta(id, false)
 	return ok && compactliveness.ClaudeRolloutFresh(m.claudeTurn, m.turnClosed, m.contentAt, time.Now(), hooks.ClaudeFresh)
 }
 
-// compactRolloutFresh reports whether id's rollout tail has an open turn with activity inside codexFreshWorking.
-func (n *Node) compactRolloutFresh(_ context.Context, id string) bool {
-	_, m, ok := n.compactMeta(id, false)
+func (c claudeCLI) compactCollides(ctx context.Context, id, pane string, busy bool) bool {
+	a, hasAgent := c.n.agent(id)
+	_, compacting := c.n.ccPlugins.compaction(id)
+	working := (hasAgent && claude.SpinnerTitle(a.RawTitle)) || compacting
+	if !working && pane != "" {
+		text, err := c.n.readPane(ctx, pane, "recent", claude.LiveLines)
+		working = err == nil && !claude.AtRestOnScreen(text)
+	}
+	return compactliveness.NewTurnFacts(busy, c.turnFresh(id), working).Collision()
+}
+
+func (c claudeCLI) compactSigns(ctx context.Context, id, pane string) (terminal, evidence bool) {
+	if pane != "" {
+		if text, err := c.n.readPane(ctx, pane, "recent", claude.LiveLines); err != nil {
+			terminal = isTerminalPaneError(err)
+		} else {
+			_, spinner := claude.ParseStatus(text)
+			dialogOpen := screen.ParseDialog(text) != nil || screen.Choosing(text) || claude.TrustDialogShown(text)
+			evidence, terminal = compactliveness.ClaudeScreenEvidence(claude.InputBoxVisible(text), spinner, dialogOpen, false)
+		}
+	}
+	if !terminal {
+		_, compacting := c.n.ccPlugins.compaction(id)
+		evidence = evidence || compacting || c.turnFresh(id)
+	}
+	return terminal, evidence
+}
+
+func (codexCLI) compactedItself(string, int64) bool { return false }
+
+// turnFresh reports whether id's rollout tail has an open turn with activity inside codexFreshWorking.
+func (c codexCLI) turnFresh(id string) bool {
+	_, m, ok := c.n.compactMeta(id, false)
 	return ok && compactliveness.FreshOpenTurn(m.turnOpen, m.turnActivityAt, time.Now(), codexFreshWorking)
+}
+
+func (c codexCLI) compactCollides(ctx context.Context, id, pane string, busy bool) bool {
+	working := false
+	if pane != "" {
+		sc, err := c.n.codexScreen(ctx, pane)
+		working = err == nil && sc.Working && !sc.Compacting
+	}
+	return compactliveness.NewTurnFacts(busy, c.turnFresh(id), working).Collision()
+}
+
+func (c codexCLI) compactSigns(ctx context.Context, id, pane string) (terminal, evidence bool) {
+	if pane != "" {
+		if sc, err := c.n.codexScreen(ctx, pane); err != nil {
+			terminal = isTerminalPaneError(err)
+		} else {
+			evidence, terminal = compactliveness.ScreenEvidence(sc.View, sc.Working, sc.Compacting, false)
+		}
+	}
+	return terminal, evidence || (!terminal && c.turnFresh(id))
 }
 
 // compactTurnCollisionNow checks host/TUI/fresh-rollout signs; a stale turn or an under-way Codex compaction is no collision.
@@ -388,86 +457,44 @@ func (n *Node) compactTurnCollisionNow(ctx context.Context, id, pane string) boo
 	busy, _ := n.compactBusy(id)
 	pctx, cancel := context.WithTimeout(ctx, compactLiveProbeTimeout)
 	defer cancel()
-	a, hasAgent := n.agent(id)
 	if pane == "" {
-		if pane = n.paneOf(id); pane == "" && hasAgent {
+		if pane = n.paneOf(id); pane == "" {
+			a, _ := n.agent(id)
 			pane = a.PaneID
 		}
 	}
-	return compactliveness.ProbeRuntimeTurnCollision(
-		pctx, n.compactRuntimeAgent(id), busy, n.claudeRolloutFresh(id), n.compactRolloutFresh(pctx, id),
-		func(c context.Context) bool {
-			_, compacting := n.ccPlugins.compaction(id)
-			if (hasAgent && claude.SpinnerTitle(a.RawTitle)) || compacting {
-				return true
-			}
-			text, err := n.readPane(c, pane, "recent", claude.LiveLines)
-			return pane != "" && err == nil && !claude.AtRestOnScreen(text)
-		},
-		func(c context.Context) (bool, bool) {
-			if pane == "" {
-				return false, false
-			}
-			sc, err := n.codexScreen(c, pane)
-			return err == nil && sc.Working, err == nil && sc.Compacting
-		},
-	)
+	return n.compactorOf(id).compactCollides(pctx, id, pane, busy)
 }
 
 // compactLivenessObservation gathers one gone decision's facts when the inventory no longer lists id. A definite
 // terminal death confirms immediately; a readable TUI or fresh rollout turn is live evidence; an unreadable
 // read says nothing and leaves the tracker debouncing.
 func (n *Node) compactLivenessObservation(ctx context.Context, id, pane string, registered bool) compactliveness.Observation {
+	if registered {
+		return compactliveness.NewObservation(true, false, false)
+	}
 	pctx, cancel := context.WithTimeout(ctx, compactLiveProbeTimeout)
 	defer cancel()
-	return compactliveness.ObserveRuntimeLiveness(
-		pctx, n.compactRuntimeAgent(id), registered,
-		func(c context.Context) (bool, bool) {
-			terminal, evidence := false, false
-			if pane != "" {
-				if text, err := n.readPane(c, pane, "recent", claude.LiveLines); err != nil {
-					terminal = isTerminalPaneError(err)
-				} else {
-					_, spinner := claude.ParseStatus(text)
-					dialogOpen := screen.ParseDialog(text) != nil || screen.Choosing(text) || claude.TrustDialogShown(text)
-					evidence, terminal = compactliveness.ClaudeScreenEvidence(claude.InputBoxVisible(text), spinner, dialogOpen, false)
-				}
-			}
-			if !terminal {
-				_, compacting := n.ccPlugins.compaction(id)
-				evidence = evidence || compacting || n.claudeRolloutFresh(id)
-			}
-			return terminal, evidence
-		},
-		func(c context.Context) (bool, bool) {
-			terminal, evidence := false, false
-			if pane != "" {
-				if sc, err := n.codexScreen(c, pane); err != nil {
-					terminal = isTerminalPaneError(err)
-				} else {
-					evidence, terminal = compactliveness.ScreenEvidence(sc.View, sc.Working, sc.Compacting, false)
-				}
-			}
-			return terminal, evidence || (!terminal && n.compactRolloutFresh(c, id))
-		},
-	)
+	terminal, evidence := n.compactorOf(id).compactSigns(pctx, id, pane)
+	return compactliveness.NewObservation(false, terminal, evidence)
 }
 
 func isTerminalPaneError(err error) bool {
 	return herdr.IsPaneNotFound(err) || errors.Is(err, host.ErrNotRunning) || errors.Is(err, errTerminalFinished)
 }
 
-// codexComposerReady waits, for a Codex in one of Persona's terminals that does not go through its app-server, until
+// composerReady waits, for a Codex in one of Persona's terminals that does not go through its app-server, until
 // its TUI shows an empty input box: a Codex just resumed (codex resume <id>) reads its whole rollout first, and a
 // /compact typed before the box is there is lost. Codex's own update offer (default: Update now, which installs and
 // quits) is skipped with Esc as a start skips it (codexSkipUpdateKeys, #11316); any other dialog with numbered options
 // is never taken for the box, and refuses with its first line, as does a draft.
-func (n *Node) codexComposerReady(ctx context.Context, id string) error {
+func (c codexCLI) composerReady(ctx context.Context, id string) error {
+	n := c.n
 	if n.externalCodex(id) || n.codexJoined(id) {
 		return nil
 	}
 	a, ok := n.agent(id)
-	if !ok || a.Agent != "codex" {
+	if _, own := n.cli(a.Agent).(codexCLI); !ok || !own {
 		return nil
 	}
 	return compactliveness.WaitCodexComposerReady(

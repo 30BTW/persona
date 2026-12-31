@@ -201,17 +201,30 @@ func (s *Store) ClaimIdleAttempt(id string, c *assistantwire.IdleCompaction, now
 	return start
 }
 
-// ObserveAgyIdle applies the agy compactor marker observation to the two persisted watermarks in one
-// write. It never creates a row and ignores an empty id or a nil store.
-func (s *Store) ObserveAgyIdle(id string, sample AgyIdleObservation) {
-	if s == nil || id == "" {
-		return
-	}
+func (f compactFields) agyIdleMarkers() AgyIdleMarkers {
 	markedAt := func(m *recordwire.AgyIdleMarker) *time.Time {
 		if m == nil {
 			return nil
 		}
 		return &m.RowUpdatedAt
+	}
+	return NewAgyIdleMarkers(markedAt(f.agyIdleUncompactable), markedAt(f.agyIdleCompacted))
+}
+
+// AgyIdleMarkers are the two watermarks of session id, none for a nil store or an unknown id.
+func (s *Store) AgyIdleMarkers(id string) AgyIdleMarkers {
+	if s == nil {
+		return AgyIdleMarkers{}
+	}
+	v, _ := s.Get(id)
+	return v.row.compact.agyIdleMarkers()
+}
+
+// ObserveAgyIdle applies the agy compactor marker observation to the two persisted watermarks in one
+// write. It never creates a row and ignores an empty id, a nil store or a sample that asks for no change.
+func (s *Store) ObserveAgyIdle(id string, sample AgyIdleObservation) {
+	if s == nil || id == "" || sample == (AgyIdleObservation{}) {
+		return
 	}
 	marker := func(set bool, at time.Time) *recordwire.AgyIdleMarker {
 		if !set {
@@ -221,7 +234,7 @@ func (s *Store) ObserveAgyIdle(id string, sample AgyIdleObservation) {
 	}
 	s.update(id, func(v *row) bool {
 		f := &v.compact
-		next, changed := NewAgyIdleMarkers(markedAt(f.agyIdleUncompactable), markedAt(f.agyIdleCompacted)).Observe(sample)
+		next, changed := f.agyIdleMarkers().Observe(sample)
 		if !changed {
 			return false
 		}

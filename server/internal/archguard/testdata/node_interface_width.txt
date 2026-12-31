@@ -8,7 +8,6 @@
 # interface that is gone. Nothing raises them.
 agentexec/modelpool.TerminalPort                  61
 assistant.ProfileDeps                             29
-agentexec/agy.IdleCompactHost                     24
 agentexec/termhost/orcahost.Local                 24
 assistant.W122GuestStartDeps                      22
 taskworkspace/local.Host                          24
@@ -46,7 +45,6 @@ agentexec/modelpool.terminalHost                  9
 assistant.SettingsDoc                             9
 assistant.WarmProxy                               9
 machineops/local.CopyHost                         7
-agentexec/agy.IdleHost                            8
 agentexec/claude.ReadyProbe                       8
 computerport.CuaHostBridge                        8
 machineops.UsageHost                              8
@@ -66,7 +64,6 @@ assistant.W122CompactRuntimeHandoffDeps           6
 assistant.w122SanitizeDeps                        6
 checkpointrewind.Port                             5
 screenport.Media                                  6
-agentexec/agy.IdleCompaction                      5
 agentexec/agy.desktopToolConn                     5
 agentexec/cursor.readonlyReportHost               5
 agentexec/usageledger.Query                       5
@@ -80,7 +77,6 @@ machineops/local.FileReadHandle                   5
 secgate/readonlyreport.Host                       5
 turnresume.AnswerAgainDeps                        5
 workspace.FileReadHandle                          5
-agentexec/agy.IdleQuotaGate                       4
 agentexec/agy.ScreenErrorStore                    4
 agentexec/claude.LivePort                         4
 agentexec/claude/desktop.DesktopExecDeps          4
@@ -153,7 +149,6 @@ agentexec.Starter                                 1
 agentexec.TerminalDetector                        1
 agentexec.UsageReader                             1
 agentexec.cloner                                  1
-agentexec/agy.IdleQuotaPermit                     1
 agentexec/agy.QueueWatch                          1
 agentexec/agy.paneNotifier                        1
 agentexec/claude.ReadyExitChecker                 1

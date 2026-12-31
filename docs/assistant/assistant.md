@@ -1541,8 +1541,10 @@ finished or failed and preserves Claude Code's reason when available. Both relea
 
 ### Antigravity idle compaction (#16604, #17260)
 
-The node checks Persona-managed Antigravity sessions (`server/internal/node/agy_idle_compact.go`) on its periodic sweep
-and before delivering a new message. Compaction requires both a large enough context and enough idle time. A turn,
+The node checks Persona-managed Antigravity sessions on its periodic sweep and before delivering a new message.
+`agy.IdleCompactor` (`server/internal/node/agentexec/agy/idlecompact.go`) holds the thresholds, timers, retries and
+latches as a ledger that takes values and returns decisions. `server/internal/node/agy_idle_compact.go` reads the
+connection, session record and account quota, takes the write lock and starts the compaction. Compaction requires both a large enough context and enough idle time. A turn,
 background work, a queued message, a question, or an attached terminal can keep the session from being idle.
 
 By default, every Persona-managed Antigravity session (both assistant conversations and task agents) follows the single

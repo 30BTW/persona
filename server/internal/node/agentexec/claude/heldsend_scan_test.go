@@ -1,7 +1,8 @@
-package node
+package claude
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // #26506 ARK P2 follow-up: the transcript scan cache memoizes take verdicts on file identity.
@@ -57,24 +57,35 @@ func TestHeldScanCachePruneScopedToSessionRecords(t *testing.T) {
 	}
 }
 
-// Node-level: heldRecordTaken scans a real transcript once, caches the verdict, and reuses it for an unchanged
+// taken scans a real transcript once, caches the verdict, and reuses it for an unchanged
 // file; a later append that carries the take line changes the file identity and yields the new verdict.
 func TestHeldRecordTakenMemoizesAndInvalidatesOnAppend(t *testing.T) {
-	n, home := testNode(t)
+	var l HeldSends
 	const id = "0d000000-0000-4000-8000-000000000020"
 	text := "Memoized take verdict message."
-	p := writeTranscript(t, home, home, id, time.Now(),
-		`{"type":"system","content":"Held peer message — from Release lead (peer claims name: Persona); review"}`)
+	p := filepath.Join(t.TempDir(), id+".jsonl")
+	appendLine := func(line string) {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendLine(`{"type":"system","content":"Held peer message — from Release lead (peer claims name: Persona); review"}`)
 	h := heldSend{send: dialogwire.HeldSend{Text: text}, at: time.Now(), offset: 0}
 
 	// No take line yet: false, and an entry is cached.
-	if n.heldRecordTaken(p, id, h) {
+	if l.scans.taken(p, id, h) {
 		t.Fatal("message not yet taken must report false")
 	}
 	key := id + "\x00" + heldRecordKey(h)
-	n.heldScans.mu.Lock()
-	entry, cached := n.heldScans.m[key]
-	n.heldScans.mu.Unlock()
+	l.scans.mu.Lock()
+	entry, cached := l.scans.m[key]
+	l.scans.mu.Unlock()
 	if !cached {
 		t.Fatal("first scan must populate the cache")
 	}
@@ -82,23 +93,23 @@ func TestHeldRecordTakenMemoizesAndInvalidatesOnAppend(t *testing.T) {
 		t.Fatal("cached verdict must be false")
 	}
 	// Unchanged file: the cache serves the same verdict without a rescan (the entry stays identical).
-	if n.heldRecordTaken(p, id, h) {
+	if l.scans.taken(p, id, h) {
 		t.Fatal("cached false verdict must be reused")
 	}
-	n.heldScans.mu.Lock()
-	entry2 := n.heldScans.m[key]
-	n.heldScans.mu.Unlock()
+	l.scans.mu.Lock()
+	entry2 := l.scans.m[key]
+	l.scans.mu.Unlock()
 	if entry2 != entry {
 		t.Fatal("unchanged file must reuse the cached entry")
 	}
 	// Append the take line: size/mtime change -> rescan -> true.
-	appendLines(t, p, `{"type":"queue-operation","operation":"enqueue","content":"`+text+`"}`)
-	if !n.heldRecordTaken(p, id, h) {
+	appendLine(`{"type":"queue-operation","operation":"enqueue","content":"` + text + `"}`)
+	if !l.scans.taken(p, id, h) {
 		t.Fatal("after the take line is appended the verdict must become true")
 	}
-	n.heldScans.mu.Lock()
-	entry3 := n.heldScans.m[key]
-	n.heldScans.mu.Unlock()
+	l.scans.mu.Lock()
+	entry3 := l.scans.m[key]
+	l.scans.mu.Unlock()
 	if !entry3.taken {
 		t.Fatal("invalidated cache must hold the new taken=true verdict")
 	}
@@ -107,12 +118,12 @@ func TestHeldRecordTakenMemoizesAndInvalidatesOnAppend(t *testing.T) {
 // Concurrency soak for the #26506 ARK expiry-race fix: continuous adds of fresh records and reconciles (which prune
 // expired records) must never wipe a concurrently added live record. Run under -race in CI/devbox.
 func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
-	l := &heldSendLog{}
+	l := &HeldSends{}
 	const id = "0d000000-0000-4000-8000-000000000021"
 	from := dialogwire.HeldSend{From: "Release lead"}
 	now := time.Now()
 	// Seed an expired record so the all-expired pruning branch is reachable from the first reconciles.
-	l.add(id, "expired seed", from, "", false, now.Add(-heldSendKeep-time.Hour), 0)
+	l.Add(id, "expired seed", from, "", false, now.Add(-heldSendKeep-time.Hour), 0)
 
 	var wg sync.WaitGroup
 	var adds, reconciles, scans atomic.Int64
@@ -130,7 +141,7 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 			default:
 			}
 			adds.Add(1)
-			l.add(id, fmt.Sprintf("fresh concurrent message %d-%d", i, time.Now().UnixNano()),
+			l.Add(id, fmt.Sprintf("fresh concurrent message %d-%d", i, time.Now().UnixNano()),
 				from, dialogwire.HeldNoMode, true, time.Now(), 0)
 			i++
 		}
@@ -144,7 +155,7 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 			default:
 			}
 			reconciles.Add(1)
-			l.reconcile(id, time.Now(), nil, claude.HeldEpisodeFromStatus(""))
+			l.reconcile(id, time.Now(), nil, HeldEpisodeFromStatus(""))
 		}
 	}()
 	// Also exercise the scan cache concurrently through the log's lock paths.
@@ -158,13 +169,13 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 			default:
 			}
 			scans.Add(1)
-			_ = l.hasConfirmed(id, time.Now())
-			_ = l.hasRecords(id)
+			_ = l.HasConfirmed(id, time.Now())
+			_ = l.HasRecords(id)
 		}
 	}()
 	// Soak until every worker has run 30,000 times rather than for a fixed 400 ms: the same work on any machine
 	// (on a development Mac about 0.1 s, and 0.6 s under -race, where 400 ms gave ~19,000 reconciles).
-	waitFor(t, "30,000 runs of each concurrent worker", func() bool {
+	waitForTitle(t, "30,000 runs of each concurrent worker", func() bool {
 		return adds.Load() >= 30_000 && reconciles.Load() >= 30_000 && scans.Load() >= 30_000
 	})
 	stopWorkers()
@@ -184,9 +195,9 @@ func TestHeldSendReconcileConcurrentAddAndExpiry(t *testing.T) {
 
 // The cache file identity uses stat metadata; a missing path falls back to a direct scan without caching.
 func TestHeldRecordTakenMissingPath(t *testing.T) {
-	n, _ := testNode(t)
+	var l HeldSends
 	h := heldSend{send: dialogwire.HeldSend{Text: "x"}, at: time.Now()}
-	if n.heldRecordTaken(filepath.Join(t.TempDir(), "absent.jsonl"), "s", h) {
+	if l.scans.taken(filepath.Join(t.TempDir(), "absent.jsonl"), "s", h) {
 		t.Fatal("missing transcript must report not taken")
 	}
 }

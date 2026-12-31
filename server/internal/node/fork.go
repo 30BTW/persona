@@ -42,12 +42,13 @@ func (n *Node) forkableIn(s proto.Session, pass *listRound) bool {
 	}
 	var ok bool
 	var t string
+	copied, copies := n.cli(s.Agent).(transcriptForker)
 	if s.SourceKind == proto.SourceRuntime {
 		if s.Capabilities != nil && s.Capabilities.Fork {
 			ok = n.assistantOrigin(s.SessionID) != originInbox
 		} else {
 			t = n.runtimes.transcriptOf(s.SessionID)
-			ok = t != "" && (s.Agent == "" || s.Agent == "claude") && !n.runtimeAssistantIn(s.SessionID, pass) && n.claudeTranscript(t, false) != ""
+			ok = t != "" && copies && !n.runtimeAssistantIn(s.SessionID, pass) && copied.forkSource(t) != ""
 		}
 	} else {
 		switch s.SourceKind {
@@ -55,10 +56,10 @@ func (n *Node) forkableIn(s proto.Session, pass *listRound) bool {
 		default:
 			return false
 		}
-		if _, codex := n.codexSource(s.SessionID); codex || (s.Agent != "" && s.Agent != "claude") || !validID(s.SessionID) || n.runtimeAssistantIn(s.SessionID, pass) {
+		if _, codex := n.codexSource(s.SessionID); codex || !copies || !validID(s.SessionID) || n.runtimeAssistantIn(s.SessionID, pass) {
 			return false
 		}
-		ok = n.claudeTranscript(s.SessionID, false) != ""
+		ok = copied.forkSource(s.SessionID) != ""
 	}
 	if !ok {
 		return false
@@ -73,6 +74,11 @@ func (n *Node) forkableIn(s proto.Session, pass *listRound) bool {
 	}
 	return true
 }
+
+// transcriptForker is a CLI whose transcript the node copies into a branch: that of id, "" when it is not known.
+type transcriptForker interface{ forkSource(id string) string }
+
+func (c claudeCLI) forkSource(id string) string { return c.n.claudeTranscript(id, false) }
 
 // claudeTranscript is session id's own Claude transcript (<id>.jsonl), or "". look: find it when it is not known yet;
 // the session list does not (it has looked for every row already, and a glob per row on every rebuild is costly).
@@ -380,7 +386,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 	if conflict || n.runtimes.isPendingReadonly(h, roIDs...) {
 		return "", readonlyStartUnsupported()
 	}
-	sourceEnforce := boundRuntime != "" || (dispatchReadonly && !isEngine && (h.agent() == agyAgent || h.externalEnforcedReadonlyRuntime()))
+	sourceEnforce := boundRuntime != "" || (dispatchReadonly && !isEngine && h.enforcesReadonly())
 	startGen, startCapGen := h.currentProfileGen(), h.currentCapGen()
 	if sourceEnforce {
 		if err := n.verifyRuntimeEnforcedReadonlyCall(h, roIDs, st, startGen, startCapGen); err != nil {
@@ -395,7 +401,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 		}
 	}
 	forkSandbox := false
-	if sourceEnforce && h.agent() == agyAgent {
+	if sourceEnforce && h.traits().readonlySandbox {
 		if err := n.limitTurnParams(ctx, h, source.SessionID, st.Launcher(), params, true, true); err != nil {
 			return "", err
 		}
@@ -409,7 +415,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 	} else if sourceEnforce && !isEngine {
 		params["enforce_readonly"] = true
 	}
-	if h.agent() == agyAgent && assistant && st.IsMain() && st.Guest() == nil {
+	if h.traits().writeProfile && assistant && st.IsMain() && st.Guest() == nil {
 		if err := n.applyRuntimeWriteProfile(ctx, h, source.SessionID, source.Cwd, st, params); err != nil {
 			return "", err
 		}
@@ -425,7 +431,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			curIDs := runtimeextras.AppendTrustedSessionIDs(curRO, n.trustedSandboxSessionIDs, source.SessionID)
 			requestedLauncher := cmp.Or(st.Launcher(), h.helloLauncher())
 			beforeOwned = runtimeextras.OwnerIDSet(b.owner)
-			ok := runtimeextras.ReadonlyStartWindowForIDs(h.currentProfileGen(), h.currentCapGen(), startGen, startCapGen, b.isPendingReadonlyLocked, n.readonlyBindingForSessionIDs, n.readonlyLauncherForIDs, n.trustedSandboxSessionIDs, curIDs, nil, h.id(), forkSandbox, h.agent() == agyAgent, h.agySandboxSentLocked(), runtimeextras.OtherOwner(b.owner, h, source.SessionID), requestedLauncher, n.runtimeSupportsEnforcedReadonlyForLauncher(h, requestedLauncher))
+			ok := runtimeextras.ReadonlyStartWindowForIDs(h.currentProfileGen(), h.currentCapGen(), startGen, startCapGen, b.isPendingReadonlyLocked, n.readonlyBindingForSessionIDs, n.readonlyLauncherForIDs, n.trustedSandboxSessionIDs, curIDs, nil, h.id(), forkSandbox, h.traits().readonlySandbox, h.agySandboxSentLocked(), runtimeextras.OtherOwner(b.owner, h, source.SessionID), requestedLauncher, n.runtimeSupportsEnforcedReadonlyForLauncher(h, requestedLauncher))
 			return ok
 		}
 		var roOK bool

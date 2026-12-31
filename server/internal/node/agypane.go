@@ -741,7 +741,7 @@ func (r *agyPaneRow) merge() {
 		r.busy = true
 		s.Queued = n.agyQueuedFor(r.id, r.a.PaneID)
 	} else {
-		n.clearAgyQueue(r.id, r.a.PaneID)
+		n.agyQueues.Clear(r.id, r.a.PaneID)
 	}
 	r.introducedAs(cmp.Or(r.conversation, r.id))
 }

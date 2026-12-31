@@ -216,16 +216,4 @@ func TestClaudeRolloutFreshAndRecentlyCompacted(t *testing.T) {
 	if ClaudeRecentlyCompacted("", -1, false, now.Add(-3*time.Minute), now, ClaudeRecentCompactWindow) {
 		t.Fatal("stale compact timestamp must not count as recent")
 	}
-	if !SupportsNativeCompaction("claude") || SupportsNativeCompaction("codex") {
-		t.Fatal("unexpected native compaction support")
-	}
-	if !ProbeRuntimeTurnCollision(t.Context(), "claude", false, false, false, func(context.Context) bool { return true }, nil) {
-		t.Fatal("expected claude screen signal to count as turn collision")
-	}
-	if ProbeRuntimeTurnCollision(t.Context(), "codex", false, false, false, nil, func(context.Context) (bool, bool) { return true, true }) {
-		t.Fatal("active codex compaction should not count as turn collision")
-	}
-	if obs := ObserveRuntimeLiveness(t.Context(), "claude", false, func(context.Context) (bool, bool) { return false, true }, nil); NewTracker(1).Observe(obs) {
-		t.Fatal("expected claude live evidence to prevent confirmed gone")
-	}
 }

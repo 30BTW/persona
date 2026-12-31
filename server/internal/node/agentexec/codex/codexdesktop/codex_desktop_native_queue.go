@@ -86,24 +86,32 @@ func codexDesktopQueueProfileLive(home, defaultHome, userHome string) bool {
 	return false
 }
 
-func codexQueueHelp(ctx context.Context, cli, home string) (string, error) {
+// sameQueueProbe reports whether a cached probe describes the exact same CLI file identity.
+func sameQueueProbe(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return os.SameFile(a, b) && a.ModTime() == b.ModTime() && a.Size() == b.Size()
+}
+
+func codexQueueHelp(ctx context.Context, cli, home string) (help string, err error) {
 	info, err := os.Stat(cli)
 	if err != nil {
 		return "", err
 	}
-	queueBuild.Lock()
-	defer queueBuild.Unlock()
 	key := cli + "\x00" + home
-	if last := queueBuild.byHome[key]; last.info != nil && os.SameFile(last.info, info) && last.info.ModTime() == info.ModTime() && last.info.Size() == info.Size() {
-		if last.err == nil || time.Now().Before(last.retryAt) {
-			return last.help, last.err
-		}
+
+	// The cache lock only guards the map and file identity. It is released before running the child
+	// process so a slow probe for one home cannot block other homes' cold probes or cached hits.
+	queueBuild.Lock()
+	last, found := queueBuild.byHome[key]
+	queueBuild.Unlock()
+	if found && sameQueueProbe(last.info, info) && (last.err == nil || time.Now().Before(last.retryAt)) {
+		return last.help, last.err
 	}
-	if err := ctx.Err(); err != nil {
+
+	if err = ctx.Err(); err != nil {
 		return "", err
-	}
-	if queueBuild.byHome == nil {
-		queueBuild.byHome = map[string]codexQueueProbe{}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, codexQueueProbeTimeout)
 	defer cancel()
@@ -112,15 +120,36 @@ func codexQueueHelp(ctx context.Context, cli, home string) (string, error) {
 	if err == nil {
 		out, err = cmd.CombinedOutput()
 	}
-	help := string(out)
+	help = string(out)
 	if err != nil {
 		err = fmt.Errorf("codex queue --help failed: %w: %s", err, strings.TrimSpace(help))
 	} else if !HasFlag(help, "--resume") && !(HasFlag(help, "--thread") && HasFlag(help, "--message")) {
 		err = errors.New("this Codex CLI does not support queue delivery; update Codex or reopen the desktop app")
 	}
-	if ctx.Err() == nil { // A canceled send does not establish a CLI capability.
-		queueBuild.byHome[key] = codexQueueProbe{info: info, help: help, err: err, retryAt: time.Now().Add(codexQueueFailedProbeTTL)}
+	if ctx.Err() != nil { // A canceled send does not establish a CLI capability.
+		return help, err
 	}
+
+	// Re-stat outside the lock: if the binary changed while the probe ran, do not adopt the old identity.
+	fresh, statErr := os.Stat(cli)
+	if statErr != nil || !sameQueueProbe(info, fresh) {
+		return help, err
+	}
+
+	now := time.Now()
+	queueBuild.Lock()
+	defer queueBuild.Unlock()
+	// A probe that committed while this one ran is the later word: reuse it for the same version, and leave another's.
+	if current, ok := queueBuild.byHome[key]; ok && current.info != last.info {
+		if sameQueueProbe(current.info, info) {
+			return current.help, current.err
+		}
+		return help, err
+	}
+	if queueBuild.byHome == nil {
+		queueBuild.byHome = map[string]codexQueueProbe{}
+	}
+	queueBuild.byHome[key] = codexQueueProbe{info: info, help: help, err: err, retryAt: now.Add(codexQueueFailedProbeTTL)}
 	return help, err
 }
 

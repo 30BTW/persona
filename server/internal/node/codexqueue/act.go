@@ -53,8 +53,8 @@ func (t Thread) List(ctx context.Context) ([]Entry, error) {
 	return entries, said(err)
 }
 
-// Snapshot reads all the texts and client IDs under a single timeout.
-func (t Thread) Snapshot(ctx context.Context) ([]string, []string, string, error) {
+// read is List under a single timeout.
+func (t Thread) read(ctx context.Context) ([]Entry, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -62,10 +62,19 @@ func (t Thread) Snapshot(ctx context.Context) ([]string, []string, string, error
 	defer cancel()
 	entries, err := t.List(ctx)
 	if err != nil {
+		return nil, err
+	}
+	return entries, ctx.Err()
+}
+
+// Snapshot reads all the texts and client IDs.
+func (t Thread) Snapshot(ctx context.Context) ([]string, []string, string, error) {
+	entries, err := t.read(ctx)
+	if err != nil {
 		return nil, nil, "", err
 	}
 	texts, ids := ExtractSnapshot(entries)
-	return texts, ids, Revision(t.id, entries), ctx.Err()
+	return texts, ids, Revision(t.id, entries), nil
 }
 
 // Revision covers the ordered persistent IDs. A hidden first item, missing
@@ -88,36 +97,35 @@ func Revision(thread string, entries []Entry) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Steer acts only on the first submission of the clicked revision. Record
-// consumption before deletion, then return the verified remaining entries.
-func (t Thread) Steer(ctx context.Context, revision, turn string, took func(clientID string)) ([]Entry, error) {
+// Steer acts only on the first submission of the clicked revision. When the entry was already consumed
+// into the running turn but its queue deletion is unconfirmed (the send-now call was retried), it only
+// removes the entry: it is never steered twice. Record consumption before deletion, then return the
+// verified remaining entries.
+func (t Thread) Steer(ctx context.Context, revision, turn string, consumed func(Entry) bool, took func(Entry)) ([]Entry, error) {
 	entry, _, err := t.pick(ctx, revision, planSteer)
 	if err != nil {
 		return nil, err
+	}
+	if consumed != nil && consumed(entry) {
+		return t.removeSent(ctx, entry)
 	}
 	input := []steerTextInput{{text: entry.Text()}}
 	if err := t.call(ctx, "turn/steer", codexSendNowSteerParams{ThreadID: t.id, ExpectedTurnID: turn, Input: input}, nil); err != nil {
 		return nil, said(err)
 	}
-	took(entry.ClientMsgID())
-	if err := t.call(ctx, "thread/queue/delete", codexQueueSubmissionParams{t.id, entry.ID()}, nil); err != nil {
-		return nil, notRemoved(said(err))
-	}
-	after, err := t.List(ctx)
-	if err != nil {
-		return nil, notRemoved(err)
-	}
-	if slices.ContainsFunc(after, func(e Entry) bool { return e.ID() == entry.ID() }) {
-		return nil, notRemoved(nil)
-	}
-	return after, nil
+	took(entry)
+	return t.removeSent(ctx, entry)
 }
 
-// Start resumes the displayed head by persistent ID after an interruption.
-func (t Thread) Start(ctx context.Context, revision string, took func(clientID, turn string)) ([]Entry, error) {
+// Start resumes the displayed head by persistent ID after an interruption. A consumed head whose start
+// is unconfirmed is only removed, so a retry never starts the same submission twice.
+func (t Thread) Start(ctx context.Context, revision string, consumed func(Entry) bool, took func(Entry, string)) ([]Entry, error) {
 	entry, before, err := t.pick(ctx, revision, PlanCodexQueuedStart[Entry])
 	if err != nil {
 		return nil, err
+	}
+	if consumed != nil && consumed(entry) {
+		return t.removeSent(ctx, entry)
 	}
 	var started struct {
 		Turn struct {
@@ -131,10 +139,26 @@ func (t Thread) Start(ctx context.Context, revision string, took func(clientID, 
 		}
 		return nil, err
 	}
-	took(entry.ClientMsgID(), started.Turn.ID)
+	took(entry, started.Turn.ID)
 	after, err := t.List(ctx)
 	if err != nil {
 		after = slices.DeleteFunc(before, func(e Entry) bool { return e.ID() == entry.ID() })
+	}
+	return after, nil
+}
+
+// removeSent deletes an entry already delivered into a turn and verifies its disappearance, keeping the
+// send-now-in-doubt answer when deletion cannot be confirmed. It never reports success on uncertainty.
+func (t Thread) removeSent(ctx context.Context, entry Entry) ([]Entry, error) {
+	if err := t.call(ctx, "thread/queue/delete", codexQueueSubmissionParams{t.id, entry.ID()}, nil); err != nil {
+		return nil, notRemoved(said(err))
+	}
+	after, err := t.List(ctx)
+	if err != nil {
+		return nil, notRemoved(err)
+	}
+	if slices.ContainsFunc(after, func(e Entry) bool { return e.ID() == entry.ID() }) {
+		return nil, notRemoved(nil)
 	}
 	return after, nil
 }

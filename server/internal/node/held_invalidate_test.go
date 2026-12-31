@@ -6,106 +6,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
-// ARK review of merged #26464 (P2, follow-up issue #26490): the pane-less read-only held record lived for the full
-// 24h keep window and was never invalidated once Claude delivered or denied the message on the computer, so a later
-// unrelated block re-showed a stale card. The log reconciliation prunes records whose transcript shows the message
-// taken and drops the newest projected record once its Held-message waiting episode ends.
-
-func heldInvRecord(text string, at time.Time) heldSend {
-	return heldSend{
-		send:   dialogwire.HeldSend{From: "Release lead", FromRuntime: "Antigravity", FromSession: "agy-lead", Text: text},
-		cause:  dialogwire.HeldNoMode,
-		held:   true,
-		at:     at,
-		offset: 1234,
-	}
-}
-
-// A record whose transcript evidence shows the message taken is pruned.
-func TestHeldSendReconcileDropsTakenRecord(t *testing.T) {
-	const id = "0d000000-0000-4000-8000-00000000000f"
-	now := time.Now()
-	l := &heldSendLog{sent: map[string][]heldSend{id: {heldInvRecord("Pause the migration and wait for my backup confirmation.", now)}}}
-
-	l.reconcile(id, now, func(heldSend) bool { return true }, claude.HeldEpisodeFromStatus(""))
-	if _, ok := l.latest(id, now); ok {
-		t.Fatal("a record whose message was taken must be reconciled away")
-	}
-	if l.hasConfirmed(id, now) {
-		t.Fatal("hasConfirmed must be false after the taken record is pruned")
-	}
-}
-
-// The waiting dialog arms the newest record; the first terminal status afterwards (Deliver -> busy turn,
-// Deny/expire -> idle) drops that occurrence. A still-waiting status keeps it.
-func TestHeldSendReconcileEpisodeLatch(t *testing.T) {
-	const id = "0d000000-0000-4000-8000-000000000010"
-	now := time.Now()
-	l := &heldSendLog{sent: map[string][]heldSend{id: {heldInvRecord("A message the owner answers on the computer.", now)}}}
-
-	l.reconcile(id, now, nil, claude.HeldEpisodeFromStatus("waiting"))
-	got, ok := l.latest(id, now)
-	if !ok || !got.armed {
-		t.Fatalf("waiting poll must arm and keep the newest record: %+v ok=%v", got, ok)
-	}
-	l.reconcile(id, now.Add(time.Second), nil, claude.HeldEpisodeFromStatus("waiting"))
-	if _, ok := l.latest(id, now.Add(time.Second)); !ok {
-		t.Fatal("record must survive while the dialog is open")
-	}
-	l.reconcile(id, now.Add(2*time.Second), nil, claude.HeldEpisodeFromStatus("idle"))
-	if _, ok := l.latest(id, now.Add(2*time.Second)); ok {
-		t.Fatal("armed record must be dropped when the waiting episode ends")
-	}
-}
-
-// A terminal status observed before any waiting observation must not drop a fresh record (send/status race): the
-// dialog may not have been observed yet; the transcript-take predicate is the authoritative backstop.
-func TestHeldSendReconcileTerminalWithoutArmKeepsRecord(t *testing.T) {
-	const id = "0d000000-0000-4000-8000-000000000011"
-	now := time.Now()
-	l := &heldSendLog{sent: map[string][]heldSend{id: {heldInvRecord("Fresh record, status read raced.", now)}}}
-	l.reconcile(id, now, nil, claude.HeldEpisodeFromStatus("idle"))
-	if _, ok := l.latest(id, now); !ok {
-		t.Fatal("an un-armed record must not be dropped on a single terminal read")
-	}
-}
-
-// Episode invalidation targets only the newest (projected) record: an older queued hold survives the newest dialog
-// ending and is armed only once it becomes newest and is observed waiting itself. Other sessions are untouched.
-func TestHeldSendReconcileScopedToNewestAndSession(t *testing.T) {
-	const id = "0d000000-0000-4000-8000-000000000012"
-	const other = "0d000000-0000-4000-8000-000000000013"
-	now := time.Now()
-	l := &heldSendLog{sent: map[string][]heldSend{
-		id: {
-			heldInvRecord("older queued hold", now.Add(-time.Hour)),
-			heldInvRecord("newest dialog hold", now),
-		},
-		other: {heldInvRecord("other session hold", now)},
-	}}
-	l.reconcile(id, now, nil, claude.HeldEpisodeFromStatus("waiting"))
-	l.reconcile(id, now.Add(time.Second), nil, claude.HeldEpisodeFromStatus("idle"))
-	got, ok := l.latest(id, now.Add(time.Second))
-	if !ok || got.send.Text != "older queued hold" {
-		t.Fatalf("only the answered newest record should drop; latest=%+v ok=%v", got, ok)
-	}
-	if got.armed {
-		t.Fatal("the older record must not inherit the newest's armed latch")
-	}
-	if _, ok := l.latest(other, now); !ok {
-		t.Fatal("other session's record must survive")
-	}
-	l.reconcile(id, now.Add(2*time.Second), nil, claude.HeldEpisodeFromStatus("waiting"))
-	l.reconcile(id, now.Add(3*time.Second), nil, claude.HeldEpisodeFromStatus("idle"))
-	if _, ok := l.latest(id, now.Add(3*time.Second)); ok {
-		t.Fatal("the older record should drop after its own episode ends")
-	}
-}
-
-// Node-level reconciliation wires the transcript needle predicate to peerSeen past the send offset: a queue
+// Node-level reconciliation wires the transcript needle predicate to peer.Seen past the send offset: a queue
 // operation carrying the message after the offset prunes the record.
 func TestReconcileHeldSendsUsesTranscriptTake(t *testing.T) {
 	n, home := testNode(t)
@@ -119,11 +22,11 @@ func TestReconcileHeldSendsUsesTranscriptTake(t *testing.T) {
 	}
 	offset := st.Size()
 	appendLines(t, p, `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-09T02:30:00Z","content":"`+text+`"}`)
-	n.heldSends.add(id, text, dialogwire.HeldSend{From: "Release lead"}, dialogwire.HeldNoMode, true, time.Now(), offset)
+	n.heldSends.Add(id, text, dialogwire.HeldSend{From: "Release lead"}, dialogwire.HeldNoMode, true, time.Now(), offset)
 
-	n.reconcileHeldSends(id, claudeProc{SessionID: id, Status: "busy"})
-	if _, ok := n.heldSends.latest(id, time.Now()); ok {
-		t.Fatal("reconcileHeldSends must drop the record once the transcript shows it taken")
+	n.heldSends.Reconcile(id, n.transcriptPath(id), "busy", time.Now())
+	if _, _, ok := n.heldSends.Card(id, time.Now()); ok {
+		t.Fatal("Reconcile must drop the record once the transcript shows it taken")
 	}
 }
 
@@ -137,7 +40,7 @@ func TestSessionScreenDropsHeldAfterEpisodeEnds(t *testing.T) {
 	from := dialogwire.HeldSend{From: "Release lead", FromRuntime: "Antigravity", FromSession: "agy-lead"}
 	text := "A stale card must not reappear after the computer handles the message."
 	writeOutsideClaude(t, home, id, "claude-desktop-3p", "waiting", nil, nil)
-	n.heldSends.add(id, text, from, dialogwire.HeldNoMode, true, time.Now(), 0)
+	n.heldSends.Add(id, text, from, dialogwire.HeldNoMode, true, time.Now(), 0)
 
 	screen := func() map[string]any {
 		res, err := request(t, n, "session.screen", map[string]any{"session_id": id, "lines": 60, "dialog": true})

@@ -339,7 +339,7 @@ func TestSessionStartSubagentProvenance(t *testing.T) {
 
 	// Idle auto-compaction skips explicit subagent sessions.
 	h := n.runtimes.byRuntime(agyRuntimeID)
-	if n.agySessionSafeIdle(h, proto.Session{SessionID: childID, Status: proto.StatusDone}) {
+	if n.agySessionSafeIdle(h, proto.Session{SessionID: childID, Status: proto.StatusDone}, true) {
 		t.Fatal("agySessionSafeIdle returned true for explicit subagent session")
 	}
 }

@@ -132,9 +132,11 @@ func TestCodexQueueEditThatDeletedNothingSaysTheQueueChanged(t *testing.T) {
 	}
 }
 
-func notTaken(t *testing.T) func(string) {
-	return func(id string) { t.Errorf("the turn is said to have %q", id) }
+func notTaken(t *testing.T) func(Entry) {
+	return func(e Entry) { t.Errorf("the turn is said to have %q", e.ClientMsgID()) }
 }
+
+func neverConsumed() func(Entry) bool { return func(Entry) bool { return false } }
 
 func TestCodexSendNowScansEveryQueuePageBeforeUnique(t *testing.T) {
 	w := &queueWire{answers: map[string]func(map[string]any) (any, error){
@@ -145,7 +147,7 @@ func TestCodexSendNowScansEveryQueuePageBeforeUnique(t *testing.T) {
 			return map[string]any{"data": []any{queued("first", "same queued text")}, "nextCursor": "page2"}, nil
 		},
 	}}
-	_, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("first", "duplicate"), "review-turn", notTaken(t))
+	_, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("first", "duplicate"), "review-turn", neverConsumed(), notTaken(t))
 	if refusedAs(err) != "send_now_unrecognized" {
 		t.Fatalf("a duplicate on another page must refuse: %v", err)
 	}
@@ -189,7 +191,7 @@ func TestCodexSendNowPaginatesThenSteersAndDeletesUnique(t *testing.T) {
 			return map[string]any{"turnId": "review-turn"}, nil
 		},
 	}
-	left, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("q1", "q2"), "review-turn", func(id string) { order = append(order, "took "+id) })
+	left, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("q1", "q2"), "review-turn", neverConsumed(), func(e Entry) { order = append(order, "took "+e.ClientMsgID()) })
 	if err != nil || len(left) != 1 || left[0].Text() != "second page unrelated" {
 		t.Fatalf("left %v: %v", left, err)
 	}
@@ -209,7 +211,7 @@ func TestCodexSendNowInDoubtWhenTheEntryStays(t *testing.T) {
 				"thread/queue/list":   func(map[string]any) (any, error) { return map[string]any{"data": []any{queued("q1", "one")}}, nil },
 				"thread/queue/delete": del,
 			}}
-			_, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("q1"), "review-turn", func(string) {})
+			_, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("q1"), "review-turn", neverConsumed(), func(Entry) {})
 			var re *rpc.Error
 			if !errors.As(err, &re) || re.Code != "send_now_in_doubt" || string(re.Data) != `{"delivered":"unknown"}` || strings.Contains(re.Message, "-32000") {
 				t.Fatalf("got %v", err)
@@ -227,7 +229,7 @@ func TestCodexSendNowRefusesEntryWithNonTextInput(t *testing.T) {
 			return map[string]any{"data": []any{withPicture("media1", "look at this")}}, nil
 		},
 	}}
-	_, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("media1"), "review-turn", notTaken(t))
+	_, err := NewThread(w.call, "thread-1").Steer(t.Context(), displayedRevision("media1"), "review-turn", neverConsumed(), notTaken(t))
 	if refusedAs(err) != "send_now_unsupported" || w.count("turn/steer") != 0 || w.count("thread/queue/delete") != 0 {
 		t.Fatalf("asked %v: %v", w.asked, err)
 	}
@@ -251,7 +253,7 @@ func TestCodexSendNowStartsPausedQueueAfterInterrupt(t *testing.T) {
 		},
 	}}
 	var turns []string
-	left, err := NewThread(w.call, "thread-1").Start(t.Context(), displayedRevision("q-media"), func(_, turn string) { turns = append(turns, turn) })
+	left, err := NewThread(w.call, "thread-1").Start(t.Context(), displayedRevision("q-media"), neverConsumed(), func(_ Entry, turn string) { turns = append(turns, turn) })
 	if err != nil || len(left) != 0 || !slices.Equal(turns, []string{"t-next"}) {
 		t.Fatalf("left %v, started %v: %v", left, turns, err)
 	}
@@ -365,14 +367,114 @@ func TestSendNowRequiresDisplayedFirstSubmission(t *testing.T) {
 				}
 				var err error
 				if paused {
-					_, err = q.Start(t.Context(), rev, func(string, string) { t.Fatal("started") })
+					_, err = q.Start(t.Context(), rev, neverConsumed(), func(Entry, string) { t.Fatal("started") })
 				} else {
-					_, err = q.Steer(t.Context(), rev, "turn", notTaken(t))
+					_, err = q.Steer(t.Context(), rev, "turn", neverConsumed(), notTaken(t))
 				}
 				if refusedAs(err) != "send_now_unrecognized" || w.count("thread/queue/list") != 1 || len(w.asked) != 1 {
 					t.Fatalf("paused=%t calls=%v err=%v", paused, w.asked, err)
 				}
 			})
 		}
+	}
+}
+
+// A submission already steered into the turn but still listed because queue deletion failed must, on the
+// next click, only be deleted: the turn/steer call and the consumption callback run exactly once.
+func TestQueuedSteerDeleteRetryDoesNotResend(t *testing.T) {
+	var deletes int
+	var steers int
+	removed := false
+	w := &queueWire{answers: map[string]func(map[string]any) (any, error){
+		"thread/queue/list": func(map[string]any) (any, error) {
+			if !removed {
+				return map[string]any{"data": []any{queued("q1", "one")}}, nil
+			}
+			return map[string]any{"data": []any{}}, nil
+		},
+		"turn/steer": func(map[string]any) (any, error) {
+			steers++
+			return map[string]any{"turnId": "turn-1"}, nil
+		},
+		"thread/queue/delete": func(p map[string]any) (any, error) {
+			if p["queuedSubmissionId"] != "q1" {
+				t.Errorf("delete id = %v, want q1", p["queuedSubmissionId"])
+			}
+			deletes++
+			if deletes == 1 {
+				return nil, &nodekit.CodexError{Code: -32000, Message: "busy"}
+			}
+			removed = true
+			return map[string]any{"deleted": true}, nil
+		},
+	}}
+	track := &Withdrawals{}
+	consumed := func(e Entry) bool { return track.Delivered("sess-1", e) }
+	var took int
+	q := NewThread(w.call, "thread-1")
+	rev := displayedRevision("q1")
+
+	first, err := q.Steer(t.Context(), rev, "turn-1", consumed, func(e Entry) {
+		took++
+		track.NoteDelivered("sess-1", e)
+	})
+	if first != nil || refusedAs(err) != "send_now_in_doubt" {
+		t.Fatalf("first click must stop in doubt: left=%v err=%v", first, err)
+	}
+	if steers != 1 || took != 1 || deletes != 1 {
+		t.Fatalf("first click did steer=%d took=%d delete=%d", steers, took, deletes)
+	}
+
+	left, err := q.Steer(t.Context(), rev, "turn-1", consumed, func(Entry) { t.Fatal("consumed entry was taken again") })
+	if err != nil || len(left) != 0 {
+		t.Fatalf("retry must only remove: left=%v err=%v", left, err)
+	}
+	if steers != 1 || took != 1 || deletes != 2 {
+		t.Fatalf("retry must not resend: steer=%d took=%d delete=%d", steers, took, deletes)
+	}
+	if w.count("turn/steer") != 1 {
+		t.Fatalf("turn/steer asked %d times: %v", w.count("turn/steer"), w.asked)
+	}
+}
+
+// A consumed head retried after an interrupted turn is never started twice; the retry only removes it.
+func TestQueuedStartRetryDoesNotStartTwice(t *testing.T) {
+	var starts int
+	var deletes int
+	removed := false
+	w := &queueWire{answers: map[string]func(map[string]any) (any, error){
+		"thread/queue/list": func(map[string]any) (any, error) {
+			if !removed {
+				return map[string]any{"data": []any{queued("q1", "one")}}, nil
+			}
+			return map[string]any{"data": []any{}}, nil
+		},
+		"thread/queue/start": func(map[string]any) (any, error) {
+			starts++
+			return map[string]any{"turn": map[string]any{"id": "turn-2"}}, nil
+		},
+		"thread/queue/delete": func(map[string]any) (any, error) {
+			deletes++
+			removed = true
+			return map[string]any{"deleted": true}, nil
+		},
+	}}
+	track := &Withdrawals{}
+	consumed := func(e Entry) bool { return track.Delivered("sess-1", e) }
+	q := NewThread(w.call, "thread-1")
+	rev := displayedRevision("q1")
+
+	_, err := q.Start(t.Context(), rev, consumed, func(e Entry, _ string) {
+		track.NoteDelivered("sess-1", e)
+	})
+	if err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	if starts != 1 {
+		t.Fatalf("starts=%d", starts)
+	}
+	_, err = q.Start(t.Context(), rev, consumed, func(Entry, string) { t.Fatal("started twice") })
+	if err != nil || starts != 1 || deletes != 1 {
+		t.Fatalf("retry: err=%v starts=%d deletes=%d", err, starts, deletes)
 	}
 }

@@ -825,7 +825,7 @@ Claude Code shows a message it holds as a dialog titled "Held message from anoth
 - **Revision**: the message rows are in `Rev`, so the next held message is another card.
 - **Fixture**: assembled from the 2.1.337 bundle's strings (`claude-2.1.337-held-message-120.txt`), as the 2.1.309 auto-mode notice was, until a real capture replaces it.
 
-The node keeps every message it sent through the inbox that the session did not take (`heldsend.go`): its text and who the manager said wrote it (`relay_from`, `relay_from_runtime`, `relay_from_session`; `agent_send` sets them, and the hub drops them from app and extension sends). A screen card's read (`session.screen` with `dialog`) gets that record as `held`, but only when the dialog's message rows show the record's first words. Anything less certain gives nothing, so a card never shows one message's text for another.
+The node keeps every message it sent through the inbox that the session did not take (`server/internal/node/agentexec/claude/heldsend.go`): its text and who the manager said wrote it (`relay_from`, `relay_from_runtime`, `relay_from_session`; `agent_send` sets them, and the hub drops them from app and extension sends). A screen card's read (`session.screen` with `dialog`) gets that record as `held`, but only when the dialog's message rows show the record's first words. Anything less certain gives nothing, so a card never shows one message's text for another.
 
 The hub (`screencard.WithHeld`) builds the card from this:
 

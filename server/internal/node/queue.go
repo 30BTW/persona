@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -122,15 +122,34 @@ var sendNowWait = 3 * time.Second
 // sendNowScrollWait is how long the node waits for a scrolled-up Claude Code to be back at its end.
 var sendNowScrollWait = time.Second
 
+// threadQueue is a CLI that keeps the queue on its thread, not on its screen.
+type threadQueue interface {
+	sendThreadQueued(ctx context.Context, id string) error
+}
+
+// Codex has its own app-server reconcile (steer + persistent queue removal, #21867).
+func (c codexCLI) sendThreadQueued(ctx context.Context, id string) error {
+	return c.n.sendCodexQueuedNow(ctx, id)
+}
+
+// paneQueue is a CLI whose own keys send what waits on its screen. stillQueued says messages the transcript does not
+// show wait in the pane; queueSent forgets them.
+type paneQueue interface {
+	stillQueued(id, pane string) bool
+	queueSent(id, pane string)
+}
+
+func (claudeCLI) stillQueued(_, _ string) bool { return false }
+func (claudeCLI) queueSent(_, _ string)        {}
+
 // sendQueuedNow gives the agent what waits in its queue now (#6088, #14871), with the CLI's own send-now keys named
 // by its hint (Claude Code's ctrl+enter / ctrl+x ctrl+s, Antigravity CLI's alt+m). Pressed only while the screen offers
 // it: that is the queue right now (the transcript says a message was taken about a second late, and a key pressed then
 // would hit a turn that already has it), and an older CLI without it offers nothing.
 func (n *Node) sendQueuedNow(ctx context.Context, id string) error {
-	// Codex has its own app-server reconcile (steer + persistent queue removal, #21867);
-	// the pane key path below is Claude/agy only.
-	if a, hasAgent := n.agent(id); hasAgent && a.Agent == "codex" {
-		return n.sendCodexQueuedNow(ctx, id)
+	a, _ := n.agent(id)
+	if q, ok := n.cli(a.Agent).(threadQueue); ok {
+		return q.sendThreadQueued(ctx, id)
 	}
 	return n.sendQueuedNowAt(ctx, id, "")
 }
@@ -139,7 +158,8 @@ func (n *Node) sendQueuedNow(ctx context.Context, id string) error {
 // queued. The user's explicit queue action keeps the existing whole-queue mode.
 func (n *Node) sendQueuedNowAt(ctx context.Context, id, expected string) error {
 	a, hasAgent := n.agent(id)
-	if hasAgent && a.Agent != "claude" && a.Agent != agyAgent {
+	queue, ok := n.cli(a.Agent).(paneQueue)
+	if hasAgent && (a.Agent == "" || !ok) {
 		return refusal("send_now_unsupported", "only Claude Code and Antigravity CLI can send queued messages now", nil)
 	}
 	pane, err := n.paneFor(ctx, id)
@@ -200,11 +220,11 @@ func (n *Node) sendQueuedNowAt(ctx context.Context, id, expected string) error {
 		if err != nil {
 			return refusal("send_now_unrecognized", "The queued message cannot be read safely.", nil)
 		}
-		queue := n.metaNow(p, st).queue
-		if len(queue) == 0 {
+		waiting := n.metaNow(p, st).queue
+		if len(waiting) == 0 {
 			return refusal("nothing_queued", "The message is no longer queued.", nil)
 		}
-		if len(queue) != 1 || queue[0] != expected {
+		if len(waiting) != 1 || waiting[0] != expected {
 			return refusal("send_now_other_inputs", "Other inputs are queued; they must not be sent by this message.", nil)
 		}
 	}
@@ -226,7 +246,7 @@ func (n *Node) sendQueuedNowAt(ctx context.Context, id, expected string) error {
 				return refusal("send_now_unrecognized", "messages are queued but the screen shows no send-now hint Persona knows", nil)
 			}
 		}
-		if hasAgent && a.Agent == agyAgent && n.hasAgyQueued(id, pane) {
+		if queue.stillQueued(id, pane) {
 			return refusal("send_now_unrecognized", "messages are queued but the screen shows no send-now hint Persona knows", nil)
 		}
 		return refusal("nothing_queued", "nothing is queued for the agent any more", nil)
@@ -241,11 +261,9 @@ func (n *Node) sendQueuedNowAt(ctx context.Context, id, expected string) error {
 		case <-time.After(150 * time.Millisecond):
 		}
 		s, readErr := n.readPane(ctx, pane, "visible", 80)
-		absorbed := expected != "" && claudeQueuedMessageAbsorbed(p, beforeSize, expected)
+		absorbed := expected != "" && claude.QueuedMessageAbsorbed(p, beforeSize, expected)
 		if absorbed || (expected == "" && readErr == nil && !nodekit.OffersSendNow(s)) {
-			if hasAgent && a.Agent == agyAgent {
-				n.clearAgyQueue(id, pane)
-			}
+			queue.queueSent(id, pane)
 			if p != "" {
 				n.forgetMeta(p)
 				if hasStat {
@@ -258,24 +276,4 @@ func (n *Node) sendQueuedNowAt(ctx context.Context, id, expected string) error {
 	}
 	// the key went in and the queue is still shown: perhaps it was taken, perhaps not (not "none", as a refusal says)
 	return &rpc.Error{Code: "send_now_in_doubt", Message: "the queued messages are still shown as queued", Data: json.RawMessage(`{"delivered":"unknown"}`)}
-}
-
-func claudeQueuedMessageAbsorbed(path string, offset int64, text string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	if _, err := f.Seek(offset, 0); err != nil {
-		return false
-	}
-	s := bufio.NewScanner(f)
-	s.Buffer(make([]byte, 4096), 1<<20)
-	for s.Scan() {
-		var event struct{ Type, Operation, Reason, Content string }
-		if json.Unmarshal(s.Bytes(), &event) == nil && event.Type == "queue-operation" && event.Operation == "remove" && event.Reason == "absorbed_mid_turn" && event.Content == text {
-			return true
-		}
-	}
-	return false
 }

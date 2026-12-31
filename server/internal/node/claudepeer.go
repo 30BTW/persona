@@ -52,7 +52,3 @@ func peerSendAt(ctx context.Context, p peer.Peer, sessionID, text, priority stri
 }
 
 func peerReachable(p peer.Peer) bool { return peer.Reachable(p) }
-
-func peerNeedle(text string) string { return peer.Needle(text) }
-
-func peerSeen(path string, offset int64, needle string) bool { return peer.Seen(path, offset, needle) }
