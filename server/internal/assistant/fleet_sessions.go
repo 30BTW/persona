@@ -461,8 +461,8 @@ func (s *Service) publishListAtArchiveMarkLocked(machine string, fixed ...uint64
 	}
 	// A deleted conversation's row is the assistant's, never an archived one: it goes with the rows the apps see.
 	list = s.deletionRows(context.Background(), machine, list, true)
-	hide, reviewWorktrees := s.fleetVisibility(pubCtx, pubCfg, machine, list, archived.Rows)
-	list = fleetinventory.FilterVisibleSessions(machine, fleetinventory.WithoutBlockedBots(machine, list, fleetinventory.BlockedChats(s.agentDirs)), hide, reviewWorktrees)
+	hide, reviewWorktrees := s.fleetVisibility(pubCtx, pubCfg, machine, list, archived.Rows, fleetinventory.ArchivedBots(s.agentDirs, machine, archived))
+	list = fleetinventory.FilterVisibleSessions(machine, list, hide, reviewWorktrees)
 	// Decoration can overlap a replacement of the device connection.
 	if !segments.Current(s.devs) || !delivery.Begin(logicalhistory.PublicationGeneration(s.devs, machine)) {
 		return nil, false, false
@@ -770,8 +770,8 @@ func (s *Service) fleetVisibility(ctx context.Context, cfg Settings, machine str
 	hide := logicalrow.CloneHiddenKeys(s.reviewerSessions())
 	for _, rows := range groups {
 		if len(rows) > 0 {
-			hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(ctx, machine, rows))
-			hide = logicalrow.MergeHiddenKeys(hide, s.shadowedAssistantKeys(cfg, machine, rows))
+			hide = logicalrow.MergeHiddenKeys(hide, s.hiddenBackgroundRoundForks(ctx, machine, rows), s.shadowedAssistantKeys(cfg, machine, rows),
+				fleetinventory.BlockedBots(s.agentDirs, machine, rows))
 		}
 	}
 	return hide, fleetinventory.CollectReviewWorktrees(machine, mustSessionReviews(s), func(e sessionReview) (string, string) { return e.MachineID, e.Worktree })

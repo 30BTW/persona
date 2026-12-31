@@ -3,6 +3,7 @@ package sessioncache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -422,6 +423,58 @@ func TestIndexStateZeroMarkIndexedShortReuseAndDeterministicCrossFold(t *testing
 	for range 20 {
 		if got := book.Dependents("parent", nil); !slices.Equal(got, want) {
 			t.Fatalf("Dependents = %v, want deterministic sorted %v", got, want)
+		}
+	}
+}
+
+// A page is frozen when the first one is read. Once a bot's chat leaves the list, as when its bot's folder is blocked, the pages still
+// to come are not given any more: the reader starts again, and gets the list without it. Any other session that goes ends nothing.
+func TestCursorsEndWhenABotsChatLeaves(t *testing.T) {
+	row := func(id, bot string) proto.Session {
+		s := proto.Session{MachineID: "m1", SessionID: id, UpdatedAt: time.Unix(int64(len(id)), 0)}
+		if bot != "" {
+			s.SetBot(&proto.BotRef{ID: proto.BotID(bot), Name: "Helper"})
+		}
+		return s
+	}
+	all := []proto.Session{row("chat", "b1"), row("plain", ""), row("second", "b2")}
+	for _, tc := range []struct {
+		what  string
+		next  []proto.Session
+		ended bool
+	}{
+		{"a bot's chat left", []proto.Session{all[1], all[2]}, true},
+		{"all left", nil, true},
+		{"another session left", []proto.Session{all[0], all[2]}, false},
+		{"one more", append(slices.Clone(all), row("new chat", "b1")), false},
+		{"the same again", all, false},
+	} {
+		var s IndexState
+		s.EnableTold()
+		pass := func(list []proto.Session) {
+			in := IndexPass{Mid: "m1", List: list}
+			for i := range list {
+				raw, _ := json.Marshal(list[i])
+				in.Encoded = append(in.Encoded, SentRow{ID: list[i].SessionID, Raw: raw})
+			}
+			plan := PlanIndexPass(in)
+			s.TransportIndex().ReplaceOwned("m1", plan.Manager, plan.Items)
+			s.IndexTold(in, plan, Told{})
+			s.MarkPass("m1", list)
+		}
+		pass(all)
+		for of, index := range map[string]*sessionlist.Index{"apps": s.TransportIndex(), "extensions": s.ToldIndex()} {
+			first, err := index.Query(sessionlist.Options{Limit: 1})
+			if err != nil || first.NextCursor == "" {
+				t.Fatalf("%s: the first page: %+v, %v", tc.what, first, err)
+			}
+			pass(tc.next)
+			_, err = index.Query(sessionlist.Options{Limit: 1, Cursor: first.NextCursor})
+			var said *sessionlist.Error
+			if ended := errors.As(err, &said) && said.Code == "cursor_expired"; ended != tc.ended || !tc.ended && err != nil {
+				t.Errorf("%s, to %s: the next page: %v", tc.what, of, err)
+			}
+			pass(all)
 		}
 	}
 }

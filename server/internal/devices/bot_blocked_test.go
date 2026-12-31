@@ -91,6 +91,9 @@ func TestACallAboutABlockedBotIsRefused(t *testing.T) {
 				t.Errorf("%s: %s is blocked: %t", what, session, got)
 			}
 		}
+		if got := d.BlockedBotChats(machine); !slices.Equal(slices.Sorted(slices.Values(got)), refused) {
+			t.Errorf("%s: the blocked chats are %v, want %v", what, got, refused)
+		}
 		if got := len(nodes[machine].sent()) - before; got != sent {
 			t.Errorf("%s: the node got %d messages, want %d", what, got, sent)
 		}
@@ -202,6 +205,19 @@ func TestHeldMessagesForABlockedBot(t *testing.T) {
 		t.Errorf("deleted while blocked: %d %v", code, body)
 	}
 	want("asked for again", "a failed refused, c failed refused, d waiting")
+	d2 := newTestDevices(t) // the manager started again: no list has had the chats, and their messages still make rows of them
+	d2.opts.Store = st
+	m2 := offlineMachine(d2, "mac", "Studio Mac")
+	if known := d2.BlockedBotChats("mac"); !d2.heldLoad(ctx) || len(known) != 0 {
+		t.Errorf("before the messages are read: %v", known)
+	}
+	if got := slices.Sorted(slices.Values(d2.BlockedBotChats("mac"))); !slices.Equal(got, []string{"home", "side"}) {
+		t.Errorf("after a restart the blocked chats are %v", got)
+	}
+	m2.takeRows([]proto.Session{{SessionID: "home", Cwd: "/elsewhere", Hierarchy: &proto.SessionHierarchy{Bot: &proto.BotRef{ID: "b1", Home: true}}}})
+	if got := d2.BlockedBotChats("mac"); !slices.Equal(got, []string{"side"}) {
+		t.Errorf("one of them listed in a folder that no rule is about: %v", got)
+	}
 	close(up)
 	eventually(t, 5*time.Second, "the other one sent", func() bool { return slices.Equal(n.sent(), []string{"d"}) && len(states()) == 2 })
 	heldTicks(t, d, 3)

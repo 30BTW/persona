@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -136,21 +137,54 @@ func BlockedChats(devices any) BlocksChat {
 	return nil
 }
 
-// WithoutBlockedBots is list, machine's sessions as clients get them, without the chats of bots in a blocked folder. Their computer
-// leaves them out itself. This is for one that is away, whose last list is shown until it is back, and for an older one. list is not
-// changed.
-func WithoutBlockedBots(machine string, list []proto.Session, blocks BlocksChat) []proto.Session {
-	out := func(s proto.Session) bool {
-		if !s.IsBot() || blocks == nil {
-			return false
+// BlockedBots are the keys of the chats of bots in a blocked folder on machine, which nobody is given a row of: not in a list, not
+// archived, and not by its id. Their computer leaves them out itself. This is for the moment before it does, for one that is away or
+// older, and for the rows that are made here of what is kept of a chat. The devices know the chats that were listed since they run, and a
+// row says itself whether it is a bot's.
+func BlockedBots(devices any, machine string, rows []proto.Session) map[[2]string]bool {
+	var keys map[[2]string]bool
+	add := func(session string) {
+		if keys == nil {
+			keys = map[[2]string]bool{}
 		}
-		_, blocked := blocks(machine, s.SessionID, s.Cwd)
-		return blocked
+		keys[[2]string{machine, session}] = true
 	}
-	if !slices.ContainsFunc(list, out) {
-		return list
+	if d, ok := devices.(interface{ BlockedBotChats(machine string) []string }); ok {
+		for _, session := range d.BlockedBotChats(machine) {
+			add(session)
+		}
 	}
-	return slices.DeleteFunc(slices.Clone(list), out)
+	if blocks := BlockedChats(devices); blocks != nil {
+		for i := range rows {
+			if rows[i].IsBot() {
+				if _, blocked := blocks(machine, rows[i].SessionID, rows[i].Cwd); blocked {
+					add(rows[i].SessionID)
+				}
+			}
+		}
+	}
+	return keys
+}
+
+// WithoutBlockedBots is list, machine's sessions, without those (BlockedBots). list is not changed.
+func WithoutBlockedBots(machine string, list []proto.Session, devices any) []proto.Session {
+	return FilterVisibleSessions(machine, list, BlockedBots(devices, machine, list), nil)
+}
+
+// ArchivedBots are the bots' chats among the rows that machine's archive alone has, which are made only when they are told
+// (archiveread.Part.Keys). None while no folder is blocked there: BlockedBots looks at them, and nobody else.
+func ArchivedBots(devices any, machine string, part archiveread.Part) (rows []proto.Session) {
+	d, ok := devices.(interface{ BlocksAgentFolder(id, folder string) bool })
+	if len(part.Keys) == 0 || !ok || !d.BlocksAgentFolder(machine, "") {
+		return nil
+	}
+	defer part.Read()()
+	for _, key := range part.Keys {
+		if part.Records[key].OfBot() {
+			rows = append(rows, archiveread.Row(part.Records[key]))
+		}
+	}
+	return rows
 }
 
 // ChatName is what a card calls the bot's chat it is in: the chat's own title, "" where the title policy gives the card none,

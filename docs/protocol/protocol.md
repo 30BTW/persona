@@ -5367,7 +5367,7 @@ GET /api/v1/agents/sessions?summary=1&limit=50&source=demo
 
 - Order: newest `updated_at` first for runtime rows, newest `rankTimeMs` first for personal-agent rows, then composite identity ascending for ties. This is a latest-update timeline, not the clients' state-rank/pin sort.
 - A cursor traverses a **frozen filtered snapshot**: updates, deletions and inserts while scrolling cannot duplicate, omit or reorder rows in that snapshot. Every page returns its snapshot's same `revision` and `total`.
-- Snapshot retention is five minutes, with at most 32 active views per collection. A restart, expiry or eviction returns HTTP **409**, `code: "cursor_expired"`; restart at page one. Cursors bind filters and summary mode; a mismatched/tampered cursor returns 400.
+- Snapshot retention is five minutes, with at most 32 active views per collection. A restart, expiry or eviction, or a bot's chat that leaves the list, returns HTTP **409**, `code: "cursor_expired"`; restart at page one. Cursors bind filters and summary mode; a mismatched/tampered cursor returns 400.
 - The runtime collection includes Codex history. It uses the manager's already-decorated state, ownership, hidden/deleted-session rules and task metadata; it does not recompute business state in the hub.
 
 #### Personal-agent provider OR sets (`agents_provider_or`, #994)
@@ -10034,7 +10034,7 @@ A bot whose folder a rule blocks on its computer (`action: "block"`, switched on
 - It stands while the computer is away. Rules that cannot be read lift nothing.
 - An absent field says nothing about an older server's bots. A client never takes a missing `sessionId`, an empty list or an offline computer for it.
 - Neither the row, the card nor the refusal says which folder or rule it is.
-- The chats of the bot leave the session lists, at once also for a computer that is away.
+- The chats of the bot leave the session lists, at once also for a computer that is away. Nobody is given the row of one in another way either: not by its id (`session_id`), not in the archive or a search with `include_archived=1`, `include_hidden=1` included, not in a list made of what is kept here of a chat (an archive record, a message that was held), and not on a later page of a list read before (409 `cursor_expired`). Its archive record stays and is told again after the lift. An answer that was decided before the rule was set can still arrive after it.
 
 **The refusal** is 403 `bot_blocked` with `delivered: "none"` and `retryable: false`. It comes after sign-in and access rights, and before anything is delivered, kept for later or answered from what an earlier try led to. The manager decides by its own copy of the rules and by the chats the computer listed as the bot's. The computer checks again, and knows more: earlier Home Chats, runs the bot started by itself, folders behind a link.
 

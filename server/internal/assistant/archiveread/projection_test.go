@@ -304,3 +304,41 @@ func TestReadOnlyActivityDoesNotPlanARestore(t *testing.T) {
 		t.Fatal("publication should plan a restore in a separate ledger")
 	}
 }
+
+// What is kept of a bot's chat says whose it is: the row made of it is told from an ordinary session's by that alone, once the
+// computer lists the chat no more. A record from before says it with the next list that has the chat, and changes in nothing else.
+func TestARecordSaysWhoseChatItIs(t *testing.T) {
+	chat := proto.Session{MachineID: "mac", SessionID: "chat", Title: "Release notes", Status: proto.StatusIdle, UpdatedAt: time.Now().Add(-time.Hour).UTC()}
+	chat.SetBot(&proto.BotRef{ID: "b1", Name: "Helper", Home: true, Untitled: true})
+	want := proto.BotRef{ID: "b1", Name: "Helper", Untitled: true} // which is the open Home Chat is for the computer to say
+	plain := chat
+	plain.SetBot(nil)
+	if kept := Snapshot(chat); kept.Bot() == nil || *kept.Bot() != want || !chat.Bot().Home {
+		t.Fatalf("kept as %+v, the row itself %+v", kept.Bot(), chat.Bot())
+	}
+	if kept := Snapshot(plain); kept.IsBot() || kept.Hierarchy != nil {
+		t.Fatalf("a session of nobody's kept as %+v", kept.Hierarchy)
+	}
+	at := time.Now().UTC()
+	for _, archived := range []bool{true, false} {
+		key := RuntimeListID("mac", "chat")
+		old := map[string]Record{key: {Session: KeepSession(Snapshot(plain)), Archived: archived, ChangedAt: at}, "other": archiveRec("mac", "other", true, at)}
+		if next, _ := PlanRestores("mac", []proto.Session{plain}, old, map[string]bool{}, 0, time.Now); next != nil {
+			t.Errorf("archived %t: written for a session of nobody's", archived)
+		}
+		next, _ := PlanRestores("mac", []proto.Session{chat}, old, map[string]bool{}, 0, time.Now)
+		rec, stays := next[key], old[key]
+		if !rec.OfBot() || *rec.Session.Hierarchy.Bot != want || stays.OfBot() || len(next) != 2 {
+			t.Fatalf("archived %t: the record is %+v, it was %+v", archived, rec, stays)
+		}
+		if rec.Archived != archived || !rec.ChangedAt.Equal(at) || rec.Session.Title != "Release notes" || !rec.Session.UpdatedAt.Equal(stays.Session.UpdatedAt) {
+			t.Errorf("archived %t: more of it changed: %+v", archived, rec)
+		}
+		if row := Row(rec); row.Bot() == nil || *row.Bot() != want || row.Archived != archived {
+			t.Errorf("archived %t: its row is %+v", archived, row)
+		}
+		if again, _ := PlanRestores("mac", []proto.Session{chat}, next, map[string]bool{}, 0, time.Now); again != nil {
+			t.Errorf("archived %t: written again", archived)
+		}
+	}
+}

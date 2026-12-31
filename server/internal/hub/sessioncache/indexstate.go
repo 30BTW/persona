@@ -3,6 +3,7 @@ package sessioncache
 import (
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionlist"
 )
 
@@ -22,6 +23,7 @@ type indexState struct {
 	toldOn       bool
 	machines     map[string]bool
 	unaligned    map[string]bool
+	bots         map[string]map[string]bool // the bots' chats of each machine's last pass (MarkPass)
 	crossFold    CrossFoldBook
 	recentStarts RecentStarts
 	legacy       LegacyListCache
@@ -98,6 +100,30 @@ func (s *IndexState) MarkIndexed(mid string) {
 	s.machines[mid] = true
 }
 
+// MarkPass is MarkIndexed after a pass over list, mid's rows. When a chat of a bot that the pass before had is not among them, the
+// cursors given so far end, as when their time is over: the bot's folder may be blocked now, and a page still to come was frozen
+// with what the chat's row said before. Caller holds sessionsMu.
+func (s *IndexState) MarkPass(mid string, list []proto.Session) {
+	s.MarkIndexed(mid)
+	bots := map[string]bool{}
+	for i := range list {
+		if list[i].IsBot() {
+			bots[list[i].SessionID] = true
+		}
+	}
+	for id := range s.bots[mid] {
+		if !bots[id] {
+			s.index.EndCursors()
+			s.told.EndCursors()
+			break
+		}
+	}
+	if s.bots == nil {
+		s.bots = map[string]map[string]bool{}
+	}
+	s.bots[mid] = bots
+}
+
 // Indexed reports whether mid has an indexed pass. Caller holds sessionsMu.
 func (s *IndexState) Indexed(mid string) bool { return s.machines[mid] }
 
@@ -119,6 +145,7 @@ func (s *IndexState) DropMachine(mid string) {
 	s.legacy.InvalidateMachine(mid)
 	delete(s.machines, mid)
 	delete(s.unaligned, mid)
+	delete(s.bots, mid)
 }
 
 // UpdateCrossFold reconciles childMid's parent references after one indexed pass. Caller holds sessionsMu.

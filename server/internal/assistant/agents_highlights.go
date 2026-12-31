@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agenthighlights/agenthighlightsadapt"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/clock"
 	"github.com/nwverse/persona/server/internal/domainkit/instant"
@@ -78,11 +79,8 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 		roundForks := s.hiddenBackgroundRoundForks(ctx, m.ID, shown)
 
 		visible := make([]proto.Session, 0, len(shown))
-		for _, sess := range shown {
-			if s.sessionHiddenByHubDeletion(m.ID, sess) {
-				continue
-			}
-			if reviewers[[2]string{m.ID, sess.SessionID}] || roundForks[[2]string{m.ID, sess.SessionID}] {
+		for _, sess := range fleetinventory.WithoutBlockedBots(m.ID, shown, s.agentDirs) {
+			if s.sessionHiddenByHubDeletion(m.ID, sess) || reviewers[[2]string{m.ID, sess.SessionID}] || roundForks[[2]string{m.ID, sess.SessionID}] {
 				continue
 			}
 			if reviewWorktrees[[2]string{m.ID, cmp.Or(sess.WorkspaceCwd, sess.Cwd)}] {

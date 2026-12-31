@@ -80,7 +80,7 @@ func Snapshot(s proto.Session) proto.Session {
 	if reason == proto.ReadOnlyAgyTerminal || reason == proto.ReadOnlyAgyTerminalBefore22853 {
 		reason = "" // true only while a terminal's agy holds the conversation (node/agyexited.go, #22517)
 	}
-	return proto.Session{
+	kept := proto.Session{
 		MachineID: s.MachineID, SessionID: s.SessionID, Title: transcript.ListTitle(s.Title),
 		Cwd: s.Cwd, WorkspaceCwd: s.WorkspaceCwd, RepoRoot: s.RepoRoot, Worktree: s.Worktree, Branch: s.Branch,
 		Space: s.Space,
@@ -92,6 +92,18 @@ func Snapshot(s proto.Session) proto.Session {
 		Status:         proto.StatusOffline, State: proto.StateOffline,
 		Capabilities: caps,
 	}
+	kept.SetBot(keptBot(s))
+	return kept
+}
+
+// keptBot is whose chat s is, as what is kept of s says it: a row made of that has to be told from any other session's when the bot's
+// folder is blocked. Which chat is the bot's open Home Chat is for its computer to say.
+func keptBot(s proto.Session) *proto.BotRef {
+	bot := s.Bot().Clone()
+	if bot != nil {
+		bot.Home = false
+	}
+	return bot
 }
 
 // OverlayClosed projects an archived row whose Agent was stopped and closed with a reason as offline and read-only

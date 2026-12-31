@@ -89,7 +89,7 @@ func (p *Publication) Project(machine string, list []proto.Session, mark uint64,
 		Tail: tail.Keys, Restored: tail.Restored, Archived: tail.Archived}
 }
 
-// PlanRestores marks rows during publication and records pending activity restores.
+// PlanRestores marks rows during publication and records pending activity restores, and whose chat a bot's is (record.withBot).
 // Activity includes a busy-to-idle transition without a timestamp change. The mark
 // excludes records changed since the inventory read began.
 // If it returns a new ledger, call MarkSessions after attempting to save it.
@@ -105,6 +105,13 @@ func PlanRestores(machine string, list []proto.Session, records map[string]Recor
 		if !ok {
 			Settle(&list[i])
 			continue
+		}
+		if known, was := rec.withBot(list[i]); was {
+			if next == nil {
+				next = maps.Clone(records)
+			}
+			rec = known
+			next[RuntimeListID(machine, rec.Session.SessionID)] = rec
 		}
 		if rec.Archived {
 			// The restore goes under the row's archive key, newer than the record that archived it (under that key, or

@@ -3,7 +3,9 @@ package swarmhttptest_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -65,6 +67,43 @@ func TestColdFleetExactLookup(t *testing.T) {
 		if row := f.page(t, fleetOwner, query, 1); row.Title != listed.Title || f.lookups.Load() != before {
 			t.Fatalf("%s: expected the indexed title without another lookup, got %q", query, row.Title)
 		}
+	}
+}
+
+// The chats of a bot leave the list when its folder is blocked. A reader that began to page before is not given what its pages were
+// frozen with: it starts again, and gets the list without them.
+func TestFleetPagesEndWhenABotsChatLeaves(t *testing.T) {
+	row := func(id string) proto.Session {
+		return proto.Session{MachineID: "box", SessionID: id, Title: "Title of " + id, Status: proto.StatusIdle, State: proto.StateIdle}
+	}
+	chat := row("chat")
+	chat.SetBot(&proto.BotRef{ID: "b1", Name: "Helper"})
+	f := newFleetFixture(t)
+	list := func(rows ...proto.Session) {
+		f.send(t, assistantwire.EventFleetSessions, assistantwire.FleetSessions{MachineID: "box", Sessions: rows})
+		f.wantResyncs(t, 0)
+	}
+	next := func() string {
+		var page struct {
+			Next string `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(f.sessions(t, fleetOwner, "limit=1", http.StatusOK), &page); err != nil || page.Next == "" {
+			t.Fatalf("no second page: %+v, %v", page, err)
+		}
+		return "limit=1&cursor=" + url.QueryEscape(page.Next)
+	}
+	f.sessions(t, fleetOwner, "limit=1", http.StatusOK) // the first reader, which starts the index
+	list(chat, row("one"), row("two"))
+	open := next()
+	list(chat, row("one"))
+	f.sessions(t, fleetOwner, open, http.StatusOK) // another session left: the pages go on as they were
+	open = next()
+	list(row("one"), row("two"))
+	if body := f.sessions(t, fleetOwner, open, http.StatusConflict); !strings.Contains(string(body), "cursor_expired") || strings.Contains(string(body), "chat") {
+		t.Errorf("the next page after the chat left: %s", body)
+	}
+	if body := f.sessions(t, fleetOwner, "limit=10", http.StatusOK); strings.Contains(string(body), "Title of chat") || !strings.Contains(string(body), "Title of two") {
+		t.Errorf("from the start: %s", body)
 	}
 }
 

@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 
@@ -67,6 +68,16 @@ func (c *botChats) folders(session string) []string {
 	return []string{chat.folder, c.homes[chat.bot.ID]}
 }
 
+// each tells f every chat with its folders.
+func (c *botChats) each(f func(session string, folders ...string)) {
+	c.mu.Lock()
+	chats, homes := maps.Clone(c.chats), maps.Clone(c.homes)
+	c.mu.Unlock()
+	for session, chat := range chats {
+		f(session, chat.folder, homes[chat.bot.ID])
+	}
+}
+
 // bot is whose chat session is; the zero one when it is not known as a bot's.
 func (c *botChats) bot(session string) proto.BotRef {
 	c.mu.Lock()
@@ -115,6 +126,46 @@ func (d *Devices) BlockedBotChat(id, session, folder string) (proto.BotRef, bool
 		return proto.BotRef{}, false
 	}
 	return m.botChats.bot(session), m.blockedBotChat(context.Background(), session) || folder != "" && m.blocksFolder(context.Background(), folder)
+}
+
+// BlockedBotChats are all such chats of the computer id. A chat the computer lists no more is one too: its archive record or a held
+// message still makes a row of it. A held message that the block ended says so itself, which counts while no list has had the chat since
+// this manager runs.
+func (d *Devices) BlockedBotChats(id string) (sessions []string) {
+	m, ctx := d.machineByID(id), context.Background()
+	if m == nil || !m.blocksFolder(ctx, "") {
+		return nil
+	}
+	blocks := map[string]bool{"": false} // a folder has many chats
+	m.botChats.each(func(session string, folders ...string) {
+		if slices.ContainsFunc(folders, func(folder string) bool {
+			if _, known := blocks[folder]; !known {
+				blocks[folder] = m.blocksFolder(ctx, folder)
+			}
+			return blocks[folder]
+		}) {
+			sessions = append(sessions, session)
+		}
+	})
+	for _, session := range d.heldEndedByBlock(id) {
+		if m.botChats.folders(session) == nil {
+			sessions = append(sessions, session)
+		}
+	}
+	return sessions
+}
+
+// heldEndedByBlock are the sessions of machine with a held message that heldBlock, or the refusal of a try, ended.
+func (d *Devices) heldEndedByBlock(machine string) (sessions []string) {
+	h, reason := &d.held, i18n.T(i18n.Default, "rpc-errors.bot_blocked")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, r := range h.rows[machine] {
+		if r.State == db.HeldFailed && r.Error == reason {
+			sessions = append(sessions, r.SessionID)
+		}
+	}
+	return sessions
 }
 
 // refuseBlockedBot refuses a call about such a chat, before anything of it goes to the node or is kept to go later.

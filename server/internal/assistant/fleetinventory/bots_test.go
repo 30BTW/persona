@@ -1,12 +1,14 @@
 package fleetinventory_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -261,25 +263,84 @@ func fillWords(v reflect.Value, depth int) {
 	}
 }
 
-// The last list of a computer that is away has no chat of a blocked bot, though the computer cannot leave it out itself.
+// ruledFolders are devices whose rules block folder on the computer studio, and which had known listed as a bot's chat there.
+type ruledFolders struct {
+	folder string
+	known  []string
+}
+
+func (d ruledFolders) BlocksAgentFolder(machine, folder string) bool {
+	return machine == "studio" && d.folder != "" && (folder == "" || folder == d.folder)
+}
+
+func (d ruledFolders) BlockedBotChat(machine, session, folder string) (proto.BotRef, bool) {
+	return proto.BotRef{}, d.BlocksAgentFolder(machine, cmp.Or(folder, "/nowhere"))
+}
+
+func (d ruledFolders) BlockedBotChats(machine string) []string {
+	if !d.BlocksAgentFolder(machine, "") {
+		return nil
+	}
+	return d.known
+}
+
+func botRow(session, folder, bot string) proto.Session {
+	row := proto.Session{MachineID: "studio", SessionID: session, Cwd: folder, Title: "SECRET"}
+	if bot != "" {
+		row.SetBot(&proto.BotRef{ID: proto.BotID(bot), Name: "Helper"})
+	}
+	return row
+}
+
+func listed(rows []proto.Session) (ids string) {
+	for _, row := range rows {
+		ids += row.SessionID + " "
+	}
+	return ids
+}
+
+// Nobody is given the row of a chat of a blocked bot: neither one its computer listed last, nor one made of what is kept here, whether
+// that says whose chat it is or only the devices know. Sessions of nobody's there, other bots' and the same ids elsewhere are.
 func TestWithoutBlockedBots(t *testing.T) {
-	plain, home, second := proto.Session{SessionID: "plain", Cwd: "/bots/helper"}, proto.Session{SessionID: "home", Cwd: "/bots/helper"}, proto.Session{SessionID: "second", Cwd: "/bots/second"}
-	home.SetBot(&proto.BotRef{ID: "bot-1", Home: true})
-	second.SetBot(&proto.BotRef{ID: "bot-2", Home: true})
-	list := []proto.Session{plain, home, second}
-	blocks := func(machine, _, folder string) (proto.BotRef, bool) {
-		return proto.BotRef{}, machine == "studio" && folder == "/bots/helper"
-	}
-	ids := func(list []proto.Session) (ids string) {
-		for _, s := range list {
-			ids += s.SessionID + " "
+	list := []proto.Session{botRow("plain", "/bots/helper", ""), botRow("home", "/bots/helper", "bot-1"), botRow("second", "/bots/second", "bot-2"), botRow("kept", "", "")}
+	const all = "plain home second kept "
+	for _, tc := range []struct {
+		what, machine string
+		devices       any
+		want          string
+	}{
+		{"its folder blocked", "studio", ruledFolders{folder: "/bots/helper", known: []string{"home", "kept", "of no row"}}, "plain second "},
+		{"as far as the rows say it", "studio", ruledFolders{folder: "/bots/helper"}, "plain second kept "},
+		{"only one chat of the second bot's", "studio", ruledFolders{folder: "/work", known: []string{"kept"}}, "plain home second "},
+		{"no rule", "studio", ruledFolders{known: []string{"kept"}}, all},
+		{"on another computer", "laptop", ruledFolders{folder: "/bots/helper", known: []string{"home", "kept"}}, all},
+		{"devices that do not know", "studio", nil, all},
+	} {
+		if got := listed(fleetinventory.WithoutBlockedBots(tc.machine, list, tc.devices)); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.what, got, tc.want)
 		}
-		return ids
+		if listed(list) != all {
+			t.Fatalf("%s: the list itself changed", tc.what)
+		}
 	}
-	if got := ids(fleetinventory.WithoutBlockedBots("studio", list, blocks)); got != "plain second " {
-		t.Errorf("listed: %s", got)
+}
+
+// The rows that the archive alone has are made when they are told. The bots' among them are looked at before, and only while a folder is
+// blocked on their computer.
+func TestArchivedBots(t *testing.T) {
+	part := archiveread.Part{Records: map[string]archiveread.Record{}}
+	for _, row := range []proto.Session{botRow("old chat", "/bots/helper", "bot-1"), botRow("plain", "/bots/helper", "")} {
+		key := archiveread.RuntimeListID("studio", row.SessionID)
+		part.Keys, part.Records[key] = append(part.Keys, key), archiveread.Record{Session: archiveread.KeepSession(archiveread.Snapshot(row)), Archived: true}
 	}
-	if ids(fleetinventory.WithoutBlockedBots("laptop", list, blocks)) != "plain home second " || ids(fleetinventory.WithoutBlockedBots("studio", list, nil)) != "plain home second " || ids(list) != "plain home second " {
-		t.Error("a list that no rule is about changed")
+	rows := fleetinventory.ArchivedBots(ruledFolders{folder: "/bots/helper"}, "studio", part)
+	if listed(rows) != "old chat " || !rows[0].Archived || rows[0].Bot().ID != "bot-1" {
+		t.Errorf("blocked there: %+v", rows)
+	}
+	for what, got := range map[string][]proto.Session{"no rule": fleetinventory.ArchivedBots(ruledFolders{}, "studio", part), "elsewhere": fleetinventory.ArchivedBots(ruledFolders{folder: "/bots/helper"}, "laptop", part),
+		"nobody knows": fleetinventory.ArchivedBots(nil, "studio", part), "nothing archived": fleetinventory.ArchivedBots(ruledFolders{folder: "/bots/helper"}, "studio", archiveread.Part{})} {
+		if len(got) != 0 {
+			t.Errorf("%s: %+v", what, got)
+		}
 	}
 }

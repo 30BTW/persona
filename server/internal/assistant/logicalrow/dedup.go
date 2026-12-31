@@ -218,16 +218,16 @@ func CloneHiddenKeys(src map[[2]string]bool) map[[2]string]bool {
 	return out
 }
 
-// MergeHiddenKeys merges src into dst, allocating dst only when src is non-empty.
-func MergeHiddenKeys(dst, src map[[2]string]bool) map[[2]string]bool {
-	if len(src) == 0 {
-		return dst
-	}
-	if dst == nil {
-		return src
-	}
-	for k := range src {
-		dst[k] = true
+// MergeHiddenKeys merges srcs into dst, allocating dst only when one is non-empty.
+func MergeHiddenKeys(dst map[[2]string]bool, srcs ...map[[2]string]bool) map[[2]string]bool {
+	for _, src := range srcs {
+		if dst == nil && len(src) > 0 {
+			dst = src
+			continue
+		}
+		for k := range src {
+			dst[k] = true
+		}
 	}
 	return dst
 }

@@ -295,7 +295,7 @@ func (svc *Service) listArchivedSessions(w http.ResponseWriter, r *http.Request)
 		if changed {
 			svc.publishList(m.ID)
 		}
-		for _, row := range list {
+		for _, row := range fleetinventory.WithoutBlockedBots(m.ID, list, svc.agentDirs) {
 			if ctx.Err() != nil {
 				return
 			}
