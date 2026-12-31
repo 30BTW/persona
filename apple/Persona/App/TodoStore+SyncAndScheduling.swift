@@ -89,11 +89,14 @@ extension TodoStore {
                                                pageViews: pageViews, now: preparedAt)
             }.value
             guard generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled else { discarded(); return }
-            if held != (todosRevision, viewsRevision) {
-                // Something else changed the list or the views while it was prepared (a detail opened, a run's card):
-                // prepared again here against them, as every read did before.
+            // The run cards may have changed while it was prepared (an ask answered, `refreshRuntimeInteractions`): the
+            // views are built from the cards pending now, never from the snapshot taken before the wait.
+            let currentInteractions = v1.interactions()
+            if held != (todosRevision, viewsRevision) || currentInteractions != interactions {
+                // Something else changed the list, the views or the run cards while it was prepared (a detail opened, a
+                // card answered): prepared again here against them, as every read did before.
                 let merged = Self.prepareCoreRows(list, previousByID: byID, previousViews: views, pageViews: pageViews,
-                                                  routesByID: routesByID, interactions: interactions)
+                                                  routesByID: routesByID, interactions: currentInteractions)
                 prepared = Self.deriveLanding(merged.rows, views: merged.views, held: todos, heldViews: views,
                                               pageViews: pageViews, now: v1.now())
             }
@@ -108,7 +111,7 @@ extension TodoStore {
                 missingFirstSeen.removeValue(forKey: row.id)
                 legacyRefetchDone.remove(row.id)
             }
-            runtimeInteractions = interactions
+            runtimeInteractions = currentInteractions
             let landing = SDKOperations.beginLanding("read", "todos")
             let revisionsBefore = (todosRevision, viewsRevision)
             let rows = prepared.rows
@@ -142,22 +145,28 @@ extension TodoStore {
                         guard let outcome = outcomes[target.item.id], outcome.item != nil || outcome.permanentlyMissing else { continue }
                         coreDetailVersions[target.item.id] = target.version
                     }
+                    // The run cards as they are after the detail reads, not as they were before the list's read.
+                    let detailInteractions = v1.interactions()
                     let held = (todosRevision, viewsRevision), heldTodos = todos, heldViews = views
                     let filed = filedViews ?? []
-                    func merging(_ base: [TodoItem], _ baseViews: [String: TodoSummary]) -> PreparedLanding? {
+                    func merging(_ base: [TodoItem], _ baseViews: [String: TodoSummary],
+                                 _ cards: [Interaction]) -> PreparedLanding? {
                         Self.mergingCoreDetails(targets, outcomes: outcomes, into: base, views: baseViews,
-                                                previousViews: previousViews, interactions: interactions)
+                                                previousViews: previousViews, interactions: cards)
                             .map { Self.deriveLanding($0.rows, views: $0.views, held: base, heldViews: baseViews,
                                                       filed: filed, now: at) }
                     }
                     let detailed = await Task.detached(priority: .userInitiated) {
                         TodoStore.mergingCoreDetails(targets, outcomes: outcomes, into: heldTodos, views: heldViews,
-                                                     previousViews: previousViews, interactions: interactions)
+                                                     previousViews: previousViews, interactions: detailInteractions)
                             .map { TodoStore.deriveLanding($0.rows, views: $0.views, held: heldTodos, heldViews: heldViews,
                                                            filed: filed, now: at) }
                     }.value
+                    // A card answered, or the list or views changed, during the wait: merged again against them here.
+                    let cardsNow = v1.interactions()
+                    let unchanged = held == (todosRevision, viewsRevision) && cardsNow == detailInteractions
                     if generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled,
-                       let landed = held == (todosRevision, viewsRevision) ? detailed : merging(todos, views) {
+                       let landed = unchanged ? detailed : merging(todos, views, cardsNow) {
                         landPrepared(landed, counts: page.counts)
                         recount()
                     }

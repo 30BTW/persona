@@ -672,6 +672,40 @@ struct TodoCutoverRegressionTests {
         #expect(store.countsSource.counts.sections[.needsYou] == 0)
     }
 
+    /// A list read is prepared off the main actor (#51159): a run card answered while it is prepared must not come back
+    /// from the snapshot taken before the wait. The cards are read again when it lands, and again after the detail reads.
+    @Test func aCardAnsweredWhileTheListIsPreparedStaysAnswered() async throws {
+        let hub = FakeHub()
+        hub.taskRouteFeatures = features
+        hub.on("GET", "/api/v1/modules/personal-todos/items", json: #"{"items":[]}"#)
+        hub.on("GET", "/api/v1/tasks") { _ in
+            Data(self.taskList([self.taskSummary("t1", phase: "idle")]).utf8)
+        }
+        hub.on("GET", "/api/v1/tasks/t1", json: #"""
+            {"task":{"id":"t1","manager":"work","title":"Ship","phase":"idle",
+             "updated_at":"2026-12-21T08:00:00Z","created_at":"2026-12-20T08:00:00Z",
+             "agents":[{"machine_id":"m1","session_id":"s1","title":"Agent"}]}}
+            """#)
+        var question = Interaction(id: "ix-q", machineID: "m1", sessionID: "s1", kind: .question)
+        question.questions = [Question(question: "Which option?", header: nil, multiSelect: false, options: [])]
+        // The first look at the cards is the one taken before the list is prepared; the owner answers right after it.
+        var asked = 0, reading = false
+        let store = store(hub, interactions: {
+            guard reading else { return [] }
+            asked += 1
+            return asked == 1 ? [question] : []
+        })
+        defer { store.forget() }
+
+        reading = true
+        await store.refresh(api: hub.client)
+        #expect(asked >= 2, "the cards were looked at again after the wait")
+        #expect(store.views["t1"]?.asks == nil, "the answered card is not built back into the view")
+        #expect(store.views["t1"]?.section != .needsYou)
+        #expect(store.runtimeInteractions.isEmpty, "the cards held are the current ones, not the snapshot")
+        #expect(store.countsSource.counts.sections[.needsYou] ?? 0 == 0)
+    }
+
     @Test func failedCoreDetailVersionIsRetriedAndMissingRowIsCached() async throws {
         let hub = FakeHub()
         hub.taskRouteFeatures = features
