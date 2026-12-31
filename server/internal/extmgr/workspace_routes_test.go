@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/workspacetarget/workspacetargettest"
@@ -101,6 +103,7 @@ func TestWorkspaceHTTPProtectedSpace(t *testing.T) {
 
 func TestWorkspaceHTTPAuthority(t *testing.T) {
 	manager, _, _, store := workspaceTurnFixture(t)
+	manager.opts.WorkspaceTurns = workspaceTurnHostWithList(store, "machine", "local", nil, apierr.ErrReconnecting)
 	handler := manager.routes()
 	paired := deviceToken("paired", roleFull)
 	testDevices.Store(paired, principal{ID: "paired", Role: roleFull, Paired: true})
@@ -115,7 +118,7 @@ func TestWorkspaceHTTPAuthority(t *testing.T) {
 	}
 	for _, token := range []string{deviceToken("", roleFull), deviceToken("reader", "answer"), paired, issued} {
 		for action, payload := range map[string]string{"resolve": workspaceResolve, "send": workspaceSend(firstWorkspaceOp), "replace": workspaceReplace(firstWorkspaceOp, 1)} {
-			if code, body := call(t, handler, "POST", workspaceURL+action, token, payload); code != 403 || body["conversation"] != nil {
+			if code, body := call(t, handler, "POST", workspaceURL+action, token, payload); code != 403 || body["conversation"] != nil || body["start_unavailable_reason"] != nil {
 				t.Fatalf("unauthorized %s: %d %v", action, code, body)
 			}
 		}
@@ -144,14 +147,85 @@ func TestWorkspaceHTTPAuthority(t *testing.T) {
 	if code, _ := call(t, handler, "POST", strings.Replace(workspaceURL, "/lists/", "/other/", 1)+"resolve", manager.cfg.Token, workspaceResolve); code != 400 {
 		t.Fatalf("undeclared page: %d", code)
 	}
-	manager.opts.WorkspaceTurns = workspaceTurnHost(store, proto.Launcher{Name: "other", Agent: "other"})
-	if code, body := call(t, handler, "POST", workspaceURL+"resolve", manager.cfg.Token, workspaceResolve); code != 200 || body["start_available"] != false {
-		t.Fatalf("unsupported launcher: %d %v", code, body)
-	}
-	if code, body := call(t, handler, "POST", workspaceURL+"send", manager.cfg.Token, workspaceSend(firstWorkspaceOp)); code != 503 || body["code"] != "start_unavailable" {
-		t.Fatalf("unsupported send: %d %v", code, body)
-	}
 	checkWorkspaceRows(t, store, 0)
+}
+
+func TestWorkspaceHTTPStartUnavailableReasons(t *testing.T) {
+	tests := []struct {
+		reason    extwire.StartUnavailableReason
+		machine   string
+		launchers []assistantwire.ConfiguredLauncher
+		listErr   error
+	}{
+		{reason: extwire.StartLauncherUnsupported, machine: "machine", launchers: []assistantwire.ConfiguredLauncher{{Launcher: proto.Launcher{Name: "local", Agent: "agy"}}}},
+		{reason: extwire.StartMachineOffline, machine: "machine", listErr: apierr.ErrOffline},
+		{reason: extwire.StartNodeReconnecting, machine: "machine", listErr: apierr.ErrReconnecting},
+		{reason: extwire.StartNoDevice},
+		{reason: extwire.StartLauncherUnavailable, machine: "machine"},
+	}
+	for _, status := range []string{"unbound", "invalidated"} {
+		t.Run(status, func(t *testing.T) {
+			manager, ctx, target, store := workspaceTurnFixture(t)
+			handler := manager.routes()
+			action, payload, rows := "send", workspaceSend(firstWorkspaceOp), 0
+			var revision int64
+			if status == "invalidated" {
+				if _, binding, err := manager.SendWorkspaceFirstTurn(ctx, target, firstWorkspaceOp, "Review"); err != nil {
+					t.Fatal(err)
+				} else if err := manager.WorkspaceObjectDeleted(ctx, target, binding.revision); err != nil {
+					t.Fatal(err)
+				}
+				_, _, current, err := manager.ResolveWorkspaceConversation(ctx, target)
+				if err != nil || current <= 0 {
+					t.Fatalf("invalidated revision: %d, %v", current, err)
+				}
+				revision = current
+				action, payload, rows = "replace", workspaceReplace(otherWorkspaceOp, revision), 1
+			}
+			if code, body := call(t, handler, "POST", workspaceURL+"resolve", manager.cfg.Token, workspaceResolve); code != 200 ||
+				body["start_available"] != true || body["start_unavailable_reason"] != nil {
+				t.Fatalf("native Claude: %d %v", code, body)
+			}
+			for _, test := range tests {
+				t.Run(string(test.reason), func(t *testing.T) {
+					manager.opts.WorkspaceTurns = workspaceTurnHostWithList(store, test.machine, "local", test.launchers, test.listErr)
+					code, resolved := call(t, handler, "POST", workspaceURL+"resolve", manager.cfg.Token, workspaceResolve)
+					if code != 200 || resolved["status"] != status || resolved["revision"] != float64(revision) ||
+						resolved["start_available"] != false || resolved["start_unavailable_reason"] != string(test.reason) || resolved["conversation"] != nil {
+						t.Fatalf("resolve: %d %v", code, resolved)
+					}
+					code, rejected := call(t, handler, "POST", workspaceURL+action, manager.cfg.Token, payload)
+					if code != 503 || rejected["code"] != "start_unavailable" || rejected["error"] == nil ||
+						rejected["start_unavailable_reason"] != resolved["start_unavailable_reason"] || rejected["turn_id"] != nil {
+						t.Fatalf("%s: %d %v", action, code, rejected)
+					}
+				})
+			}
+			checkWorkspaceRows(t, store, rows)
+		})
+	}
+}
+
+func TestWorkspaceHTTPRevokedDuringStartCheck(t *testing.T) {
+	for action, payload := range map[string]string{"resolve": workspaceResolve, "send": workspaceSend(firstWorkspaceOp), "replace": workspaceReplace(firstWorkspaceOp, 1)} {
+		t.Run(action, func(t *testing.T) {
+			manager, _, target, store := workspaceTurnFixture(t)
+			turns := startops.NewWorkspaceTurns(store, func(context.Context) (string, string) { return "machine", "local" },
+				func(ctx context.Context, _ string) ([]assistantwire.ConfiguredLauncher, error) {
+					if err := manager.extensions.reg.SetEnabled(ctx, target.installed.Record.ID, false, "test"); err != nil {
+						t.Fatal(err)
+					}
+					return nil, apierr.ErrOffline
+				}, nil, nil)
+			manager.opts.WorkspaceTurns = func() WorkspaceTurns { return turns }
+			code, body := call(t, manager.routes(), "POST", workspaceURL+action, manager.cfg.Token, payload)
+			if code != 404 || body["code"] != "workspace_unavailable" || body["start_unavailable_reason"] != nil ||
+				body["start_available"] != nil || body["conversation"] != nil {
+				t.Fatalf("revoked %s: %d %v", action, code, body)
+			}
+			checkWorkspaceRows(t, store, 0)
+		})
+	}
 }
 
 func TestWorkspaceHTTPLifecycle(t *testing.T) {
@@ -168,10 +242,18 @@ func TestWorkspaceHTTPLifecycle(t *testing.T) {
 	first := post("send", workspaceSend(firstWorkspaceOp), 200, "active")
 	revision := int64(first["revision"].(float64))
 	session := first["conversation"].(map[string]any)["sid"].(string)
+	native := manager.opts.WorkspaceTurns
+	manager.opts.WorkspaceTurns = workspaceTurnHostWithList(store, "machine", "local", nil, apierr.ErrOffline)
+	if body := post("resolve", workspaceResolve, 200, "active"); body["start_available"] != false || body["start_unavailable_reason"] != nil {
+		t.Fatalf("active discussion exposed an unrelated start reason: %v", body)
+	}
 	if err := store.PutSetting(ctx, "assistant.archived", map[string]time.Time{session: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	post("resolve", workspaceResolve, 200, "archived")
+	if body := post("resolve", workspaceResolve, 200, "archived"); body["start_available"] != false || body["start_unavailable_reason"] != nil {
+		t.Fatalf("archived discussion exposed an unrelated start reason: %v", body)
+	}
+	manager.opts.WorkspaceTurns = native
 	post("send", workspaceSend(otherWorkspaceOp), 409, "archived")
 	post("replace", workspaceReplace(otherWorkspaceOp, revision+1), 409, "archived")
 	next := post("replace", workspaceReplace(otherWorkspaceOp, revision), 200, "active")
@@ -196,7 +278,8 @@ func TestWorkspaceHTTPLifecycle(t *testing.T) {
 	if err := manager.extensions.reg.SetEnabled(ctx, target.installed.Record.ID, false, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := call(t, handler, "POST", workspaceURL+"resolve", manager.cfg.Token, workspaceResolve); code != 404 || body["conversation"] != nil {
+	if code, body := call(t, handler, "POST", workspaceURL+"resolve", manager.cfg.Token, workspaceResolve); code != 404 ||
+		body["conversation"] != nil || body["start_unavailable_reason"] != nil {
 		t.Fatalf("disabled installation: %d %v", code, body)
 	}
 }

@@ -22,14 +22,34 @@ func (s UIConversationStatus) Valid() bool {
 	return false
 }
 
+// StartUnavailableReason explains why the host cannot start a workspace discussion.
+type StartUnavailableReason string
+
+const (
+	StartLauncherUnsupported StartUnavailableReason = "launcher_unsupported"
+	StartMachineOffline      StartUnavailableReason = "machine_offline"
+	StartNodeReconnecting    StartUnavailableReason = "node_reconnecting"
+	StartNoDevice            StartUnavailableReason = "no_device"
+	StartLauncherUnavailable StartUnavailableReason = "launcher_unavailable"
+)
+
+func (r StartUnavailableReason) Valid() bool {
+	switch r {
+	case StartLauncherUnsupported, StartMachineOffline, StartNodeReconnecting, StartNoDevice, StartLauncherUnavailable:
+		return true
+	}
+	return false
+}
+
 // UIConversationSpaceID identifies the Assistant space (session.space) verified by the host.
 type UIConversationSpaceID string
 
 type UIConversationBinding struct {
-	Status         UIConversationStatus  `json:"status"`
-	Revision       int64                 `json:"revision"`
-	Conversation   *UIConversationRef    `json:"conversation,omitempty"`
-	StartAvailable proto.OptionalBool    `json:"start_available,omitzero"`
-	TurnID         proto.StartOpID       `json:"turn_id,omitempty"`
-	SpaceID        UIConversationSpaceID `json:"space_id,omitempty"`
+	Status                 UIConversationStatus   `json:"status"`
+	Revision               int64                  `json:"revision"`
+	Conversation           *UIConversationRef     `json:"conversation,omitempty"`
+	StartAvailable         proto.OptionalBool     `json:"start_available,omitzero"`
+	StartUnavailableReason StartUnavailableReason `json:"start_unavailable_reason,omitzero"`
+	TurnID                 proto.StartOpID        `json:"turn_id,omitempty"`
+	SpaceID                UIConversationSpaceID  `json:"space_id,omitempty"`
 }

@@ -7,7 +7,9 @@ import {
   captureReturnTarget,
   ExtensionConversation,
   readConversation,
+  startUnavailableMessageKeys,
   type ConversationBinding,
+  type StartUnavailableReason,
 } from "../../lib/extension-conversation";
 import { closePanel, openPanel, useSidePanelHost } from "../../lib/panel";
 import { SidePanel } from "../shell/overlays/SidePanel";
@@ -358,6 +360,31 @@ describe("ExtensionConversationPanel C18 everyday-user states & context scope", 
     expect(reconnect).toHaveBeenCalledTimes(1);
     expect(conversation.getSnapshot().binding.status).toBe("active");
   });
+
+  it.each(["en", "zh-Hans", "ja"] as const)(
+    "shows each launch refusal in the existing error card and keeps the draft in %s",
+    async (lang) => {
+      await initI18n(lang);
+      const conversation = new ExtensionConversation(origin, intent);
+      conversation.setDraft("Keep this exact draft");
+      try {
+        renderPanel(conversation);
+        for (const reason of Object.keys(startUnavailableMessageKeys) as StartUnavailableReason[]) {
+          act(() => conversation.applyBinding({ status: "unsupported", start_available: false, start_unavailable_reason: reason }));
+          const key = startUnavailableMessageKeys[reason];
+          const message = t(key);
+          expect(message).not.toBe(key);
+          expect(message).not.toBe(t("sidepanel.ext_start_unavailable"));
+          const alert = host.querySelector('[role="alert"][data-ext-collab-state="unsupported"]');
+          expect(alert?.querySelector("p")?.textContent).toBe(message);
+          expect(alert?.querySelector("button")?.textContent).toContain(t("sidepanel.ext_retry"));
+          expect(host.querySelector("textarea")?.value).toBe("Keep this exact draft");
+        }
+      } finally {
+        await initI18n("zh-Hans");
+      }
+    },
+  );
 
   it.each(["en", "zh-Hans", "ja"] as const)(
     "never exposes internal jargon across all five states in %s",

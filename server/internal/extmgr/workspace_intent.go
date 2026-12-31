@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/boundthread"
+	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -17,7 +18,7 @@ import (
 var errWorkspaceUnavailable = workspacetarget.ErrUnavailable
 
 type WorkspaceTurns interface {
-	Available(context.Context) bool
+	CheckStart(context.Context) error
 	RegisteredTrack(context.Context, connector.SpaceBinding) bool
 	Admit(context.Context, db.ExtensionTurnScope, string, string, string) (*db.AssistantTurn, error)
 }
@@ -71,9 +72,18 @@ func (manager *Manager) VerifyWorkspace(ctx context.Context, row *db.ExtensionCo
 	return manager.workspaceHost().Check(ctx, row)
 }
 
-func (manager *Manager) WorkspaceStartAvailable(ctx context.Context, target WorkspaceIntent) bool {
-	_, err := manager.workspaceKey(ctx, target)
-	return err == nil && manager.opts.WorkspaceTurns != nil && manager.opts.WorkspaceTurns().Available(ctx)
+func (manager *Manager) checkWorkspaceStart(ctx context.Context, target WorkspaceIntent) error {
+	if _, err := manager.workspaceKey(ctx, target); err != nil || manager.opts.WorkspaceTurns == nil {
+		return errWorkspaceUnavailable
+	}
+	startErr := manager.opts.WorkspaceTurns().CheckStart(ctx)
+	if startErr != nil {
+		// The launcher list can take long enough for the workspace grant to change.
+		if _, err := manager.workspaceKey(ctx, target); err != nil {
+			return err
+		}
+	}
+	return startErr
 }
 
 type workspaceBinding struct {
@@ -99,6 +109,11 @@ func (manager *Manager) admitWorkspaceTurn(ctx context.Context, target Workspace
 		return nil, workspaceBinding{}, errWorkspaceUnavailable
 	}
 	row, err := manager.opts.WorkspaceTurns().Admit(ctx, scope, principalOf(ctx).ID, operationID, text)
+	if errors.Is(err, startops.ErrWorkspaceStartUnavailable) {
+		if _, accessErr := manager.workspaceKey(ctx, target); accessErr != nil {
+			return nil, workspaceBinding{}, accessErr
+		}
+	}
 	if err != nil && !errors.Is(err, db.ErrExtensionBindingConflict) {
 		return nil, workspaceBinding{}, err
 	}

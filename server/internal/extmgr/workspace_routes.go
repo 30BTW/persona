@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/boundthread"
 	"github.com/nwverse/persona/server/internal/assistant/boundthread/boundthreadadapt"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
@@ -87,7 +88,18 @@ func (manager *Manager) serveWorkspaceConversation(writer http.ResponseWriter, r
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 		writer.WriteHeader(http.StatusConflict)
 	case action == "resolve":
-		body.StartAvailable = proto.BoolOf((!target.verified.Protected() || binding.status != boundthread.StatusArchived()) && manager.WorkspaceStartAvailable(ctx, target))
+		body.StartAvailable = proto.BoolOf(false)
+		if !target.verified.Protected() || binding.status != boundthread.StatusArchived() {
+			startErr := manager.checkWorkspaceStart(ctx, target)
+			if startErr != nil && !errors.Is(startErr, startops.ErrWorkspaceStartUnavailable) {
+				writeWorkspaceError(writer, startErr)
+				return
+			}
+			body.StartAvailable = proto.BoolOf(startErr == nil)
+			if !binding.status.HasConversation() {
+				body.StartUnavailableReason = startops.WorkspaceStartReason(startErr)
+			}
+		}
 	default:
 		body.TurnID = proto.StartOpID(turn.ID)
 	}
@@ -100,7 +112,11 @@ func writeWorkspaceError(writer http.ResponseWriter, err error) {
 	case errors.Is(err, errWorkspaceUnavailable):
 		writeErrCode(writer, http.StatusNotFound, "workspace_unavailable", i18n.Err("http-status.not_found"))
 	case errors.Is(err, startops.ErrWorkspaceStartUnavailable):
-		writeErrCode(writer, http.StatusServiceUnavailable, "start_unavailable", i18n.Err("http-status.unavailable"))
+		body := apierr.CodeBody(writer, http.StatusServiceUnavailable, "start_unavailable", i18n.Err("http-status.unavailable"))
+		if reason := startops.WorkspaceStartReason(err); reason.Valid() {
+			body["start_unavailable_reason"] = reason
+		}
+		writeErrorBody(writer, http.StatusServiceUnavailable, body)
 	case errors.Is(err, startops.ErrWorkspaceOperationReused):
 		writeErrCode(writer, http.StatusConflict, "operation_reused", i18n.Err("http-status.conflict"))
 	case errors.As(err, &message) && message.Key == "http-status.bad_request":

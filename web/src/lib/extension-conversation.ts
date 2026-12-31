@@ -44,9 +44,20 @@ export interface ConversationContextSummary {
   excluded?: readonly string[];
 }
 
+export const startUnavailableMessageKeys = {
+  launcher_unsupported: "sidepanel.ext_start_unavailable_launcher_unsupported",
+  machine_offline: "sidepanel.ext_start_unavailable_machine_offline",
+  node_reconnecting: "sidepanel.ext_start_unavailable_node_reconnecting",
+  no_device: "sidepanel.ext_start_unavailable_no_device",
+  launcher_unavailable: "sidepanel.ext_start_unavailable_launcher_unavailable",
+} as const;
+
+export type StartUnavailableReason = keyof typeof startUnavailableMessageKeys;
+
 export type ConversationBinding = {
   revision?: number;
   start_available?: boolean;
+  start_unavailable_reason?: StartUnavailableReason;
   turn_id?: string;
 } & (
   | { status: "loading" | "sending" | "processing" | "revoked" }

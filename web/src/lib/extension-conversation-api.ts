@@ -2,7 +2,7 @@
 import { t } from "../i18n";
 import { api, ApiError, credentialOwner, enc, HubTimeoutError, isTransient, READ_TIMEOUT_MS, sessionPath } from "./api";
 import type { EphemeralChat } from "./ephemeral-chat";
-import { type ConversationBinding, type ExtensionConversation, hasBoundConversation } from "./extension-conversation";
+import { type ConversationBinding, type ExtensionConversation, hasBoundConversation, startUnavailableMessageKeys, type StartUnavailableReason } from "./extension-conversation";
 import { accessLost } from "./extension-visit";
 import { uiPath } from "./extension-ui";
 import { uuid } from "./format";
@@ -16,6 +16,7 @@ type Reply = {
   revision: number;
   conversation?: { mid: string; sid: string };
   start_available?: boolean;
+  start_unavailable_reason?: unknown;
   turn_id?: string;
 };
 
@@ -23,13 +24,28 @@ type Receipt = {
   operation_id: string;
   state: string;
   session?: { machine_id: string; session_id: string };
+  error?: { start_unavailable_reason?: unknown };
 };
+
+function readStartUnavailableReason(value: unknown): StartUnavailableReason | undefined {
+  if (typeof value === "string" && Object.hasOwn(startUnavailableMessageKeys, value)) return value as StartUnavailableReason;
+}
+
+function unavailableBinding(reason?: StartUnavailableReason, revision?: number): ConversationBinding {
+  return {
+    status: "unsupported", revision, start_available: false,
+    ...(reason ? { start_unavailable_reason: reason } : { reason: t("sidepanel.ext_start_unavailable") }),
+  };
+}
 
 function bindingOf(reply: Reply): ConversationBinding {
   const { status, conversation, revision, start_available, turn_id } = reply;
   if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Invalid revision");
   const fields = { revision, start_available, turn_id };
-  if (status === "unbound" || (status === "invalidated" && revision > 0)) return { ...fields, status };
+  if (status === "unbound" || (status === "invalidated" && revision > 0)) {
+    const reason = start_available === false ? readStartUnavailableReason(reply.start_unavailable_reason) : undefined;
+    return { ...fields, status, ...(reason && { start_unavailable_reason: reason }) };
+  }
   if ((status === "active" || status === "archived") && revision > 0 &&
     typeof conversation?.mid === "string" && conversation.mid && typeof conversation.sid === "string" && conversation.sid) {
     return { ...fields, status, mid: conversation.mid, sid: conversation.sid };
@@ -79,7 +95,7 @@ export async function connectExtensionConversation(page: ExtensionConversation, 
   async function resolve() {
     const binding = bindingOf(await post("resolve"));
     if ((binding.status === "unbound" || binding.status === "invalidated") && binding.start_available !== true) {
-      return { status: "unsupported", revision: binding.revision, reason: t("sidepanel.ext_start_unavailable"), start_available: false } as const;
+      return unavailableBinding(binding.start_unavailable_reason, binding.revision);
     }
     return binding;
   }
@@ -92,6 +108,8 @@ export async function connectExtensionConversation(page: ExtensionConversation, 
       if (!current() || turn.operation_id !== id) break;
       if (turn.state === "failed") {
         pending = undefined;
+        const reason = readStartUnavailableReason(turn.error?.start_unavailable_reason);
+        if (reason) return unavailableBinding(reason);
         return { status: "unsupported", reason: t("lib-api.turn_failed") };
       }
       if (turn.state === "done") {
@@ -122,7 +140,9 @@ export async function connectExtensionConversation(page: ExtensionConversation, 
         if (error.code === "operation_reused") return { status: "unsupported", reason: t("sidepanel.ext_reused") };
         if (!error.code && error.body.status) return resolve();
       }
-      if (error instanceof ApiError && error.status === 503 && error.code === "start_unavailable") throw error;
+      if (error instanceof ApiError && error.status === 503 && error.code === "start_unavailable") {
+        return unavailableBinding(readStartUnavailableReason(error.body.start_unavailable_reason), revision);
+      }
       if (!(error instanceof HubTimeoutError || isTransient(error))) throw error;
       pending = operation_id;
       return receipt(operation_id);
@@ -151,9 +171,11 @@ export async function connectExtensionConversation(page: ExtensionConversation, 
         page.applyBinding({ status: "revoked" });
         return;
       }
-      const reason = !pending && error instanceof ApiError && error.status === 503
-        ? t("sidepanel.ext_start_unavailable")
-        : t(pending ? "lib-api.turn_outcome_uncertain" : "sidepanel.ext_action_failed");
+      if (!pending && error instanceof ApiError && error.status === 503) {
+        page.applyBinding(unavailableBinding());
+        return;
+      }
+      const reason = t(pending ? "lib-api.turn_outcome_uncertain" : "sidepanel.ext_action_failed");
       page.applyBinding({ status: "unsupported", reason, turn_id: pending });
     } finally {
       busy = false;

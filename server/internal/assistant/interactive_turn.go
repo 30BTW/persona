@@ -196,7 +196,11 @@ func (s *Service) interactiveTurnError(ctx context.Context, in interactiveTurnIn
 	} else if errors.Is(err, errStaleInboxTurn) || errors.Is(err, record.ErrSuggestionStale) {
 		explicitStatus = http.StatusConflict
 	}
-	return interactiveTurnResult{Error: startops.TurnErrorBody(lang, name, explicitStatus, err)}
+	body := startops.TurnErrorBody(lang, name, explicitStatus, err)
+	if reason := startops.WorkspaceStartReason(err); reason.Valid() {
+		body["start_unavailable_reason"] = reason
+	}
+	return interactiveTurnResult{Error: body}
 }
 
 func (s *Service) interactiveTurnTiming(phase, launcher string, started time.Time, err error) {

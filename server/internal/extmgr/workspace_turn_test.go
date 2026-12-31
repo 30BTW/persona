@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/boundthread"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,10 +43,14 @@ func workspaceTurnFixture(t *testing.T) (*Manager, context.Context, WorkspaceInt
 }
 
 func workspaceTurnHost(store *db.DB, launcher proto.Launcher) func() WorkspaceTurns {
+	return workspaceTurnHostWithList(store, "machine", launcher.Name, []assistantwire.ConfiguredLauncher{{Launcher: launcher}}, nil)
+}
+
+func workspaceTurnHostWithList(store *db.DB, machine, name string, launchers []assistantwire.ConfiguredLauncher, listErr error) func() WorkspaceTurns {
 	return func() WorkspaceTurns {
-		return startops.NewWorkspaceTurns(store, func(context.Context) (string, string) { return "machine", launcher.Name },
+		return startops.NewWorkspaceTurns(store, func(context.Context) (string, string) { return machine, name },
 			func(context.Context, string) ([]assistantwire.ConfiguredLauncher, error) {
-				return []assistantwire.ConfiguredLauncher{{Launcher: launcher}}, nil
+				return launchers, listErr
 			}, func() string { return "root-" + randomHex(12) }, nil)
 	}
 }
@@ -171,8 +177,8 @@ func TestWorkspaceReplaceInvalidatedRevision(t *testing.T) {
 
 func TestWorkspaceFirstTurnRequiresAuthorityAndStableIdentity(t *testing.T) {
 	manager, ctx, target, store := workspaceTurnFixture(t)
-	if !manager.WorkspaceStartAvailable(ctx, target) {
-		t.Fatal("native launcher unavailable")
+	if err := manager.checkWorkspaceStart(ctx, target); err != nil {
+		t.Fatalf("native launcher unavailable: %v", err)
 	}
 	for _, other := range []context.Context{t.Context(), withPrincipal(ctx, principal{Hub: "other", Role: roleFull, ID: "device"})} {
 		if _, _, err := manager.SendWorkspaceFirstTurn(other, target, firstWorkspaceOp, "Compare"); !errors.Is(err, errWorkspaceUnavailable) {
@@ -181,8 +187,8 @@ func TestWorkspaceFirstTurnRequiresAuthorityAndStableIdentity(t *testing.T) {
 	}
 	for _, launcher := range []proto.Launcher{{Name: "codex", Agent: "codex"}, {Name: "remote", Agent: "claude", Assistant: true}, {Name: "other", Source: "runtime"}} {
 		manager.opts.WorkspaceTurns = workspaceTurnHost(store, launcher)
-		if manager.WorkspaceStartAvailable(ctx, target) {
-			t.Fatalf("advertised %s", launcher.Name)
+		if reason := startops.WorkspaceStartReason(manager.checkWorkspaceStart(ctx, target)); reason != extwire.StartLauncherUnsupported {
+			t.Fatalf("advertised %s with reason %q", launcher.Name, reason)
 		}
 		if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, firstWorkspaceOp, "Compare"); !errors.Is(err, startops.ErrWorkspaceStartUnavailable) {
 			t.Fatalf("unsupported start: %v", err)
@@ -292,6 +298,10 @@ func TestWorkspaceRevocationBeforeDispatch(t *testing.T) {
 			}
 			if _, err := manager.opts.WorkspaceTurns().(startops.WorkspaceTurns).Prepare(ctx, input.Workspace, row.ID); !errors.Is(err, db.ErrExtensionBindingConflict) {
 				t.Fatalf("revoked dispatch: %v", err)
+			}
+			unavailable := workspaceTurnHostWithList(store, "machine", "local", nil, apierr.ErrReconnecting)().(startops.WorkspaceTurns)
+			if _, err := unavailable.Prepare(ctx, input.Workspace, row.ID); !errors.Is(err, db.ErrExtensionBindingConflict) || startops.WorkspaceStartReason(err) != "" {
+				t.Fatalf("revoked dispatch exposed a launch failure: %v", err)
 			}
 			if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, otherWorkspaceOp, "Again"); !errors.Is(err, db.ErrExtensionBindingConflict) {
 				t.Fatalf("revived with stale intent: %v", err)
