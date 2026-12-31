@@ -882,6 +882,7 @@ pathlib.Path({str(resumed)!r}).touch()
             "managers/assistant/update/development-manager/retry.json",
             "uploads/terminal/expired", "uploads/snapshots/earlier-backup", "net-expose.json",
             "kiro-runtime/identities/native.json", "cursor-usage.off",
+            "work-dir.json", ".work-dir.json.tmp-fixture",
         )
         for name in excluded:
             path = runtime / name
@@ -928,6 +929,8 @@ pathlib.Path({str(resumed)!r}).touch()
         self.assertIn("web/", manifest["backup_scope"]["runtime_paths"])
         self.assertIn("task-workspaces/", manifest["backup_scope"]["runtime_exclusions"])
         self.assertIn("finished-terminal-tails/", manifest["backup_scope"]["runtime_exclusions"])
+        self.assertIn("work-dir.json", manifest["backup_scope"]["runtime_exclusions"])
+        self.assertIn(".work-dir.json.tmp-*", manifest["backup_scope"]["runtime_exclusions"])
         self.assertIn(".search/", manifest["backup_scope"]["knowledge_exclusions"])
         self.assertIn("outbound_compose.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
         self.assertIn("outbound_doc_writes.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
@@ -1163,6 +1166,18 @@ pathlib.Path({str(resumed)!r}).touch()
                 self.assertNotIn(entry.path, paths)
                 keys.add(entry.purpose_key)
                 paths.add(entry.path)
+
+    def test_work_dir_setting_and_staging_are_registered_exclusions(self):
+        by_path = {spec.path: spec for spec in webdev.RUNTIME_PATH_SPECS}
+        for path, purpose_key in (("work-dir.json", "node_work_dir"),
+                                  (".work-dir.json.tmp-*", "node_work_dir_staging")):
+            with self.subTest(path=path):
+                spec = by_path[path]
+                self.assertFalse(spec.backup)
+                self.assertFalse(spec.hub_version_coupled)
+                self.assertEqual(spec.scope, "runtime")
+                self.assertEqual(spec.purpose_key, purpose_key)
+        self.assertGreaterEqual(webdev.BACKUP_POLICY_VERSION, 13)
 
     def test_runtime_layout_covers_registry_paths_and_choices(self):
         layout = (ROOT / "docs/operations/runtime-layout.md").read_text()

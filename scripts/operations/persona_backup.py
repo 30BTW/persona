@@ -121,6 +121,7 @@ CLASSIFICATION: dict[str, object] = {
     "node_daemons": KEEP,
     "managed_agents": KEEP,
     "node_signing": KEEP,
+    "node_work_dir": KEEP,
     # A push relay on the hub machine cannot be set up again without them.
     "relay_config": KEEP,
     "relay_secret": KEEP,
@@ -186,6 +187,7 @@ CLASSIFICATION: dict[str, object] = {
     "manager_runtime_processes": Skip("managers/*/run/", PROCESS),
     "runtime_pipe": Skip("runtime.pipe", PROCESS),
     "runtime_pipe_staging": Skip("runtime.pipe.tmp-*", PROCESS),
+    "node_work_dir_staging": Skip(".work-dir.json.tmp-*", PROCESS),
     "host_pressure_snapshot": Skip(".heavy-disk-pressure.json*", PROCESS),
     "hub_config_staging": Skip("hub.json.tmp-*", PROCESS),
     "container_config_staging": Skip("hub.json.new", PROCESS),

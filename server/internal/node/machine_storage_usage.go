@@ -51,8 +51,8 @@ func (h usageMapHost) RestoreOne(files, info string, t machinefile.TrashID) erro
 func (h usageMapHost) VerifyTrashDirs() error { return h.n.machineEditor.VerifyTrashDirs() }
 
 func (n *Node) usageService() *machineops.UsageService {
-	wd, _ := n.workRoots.Dir(n.home, n.dir)
-	return n.usageSvc.GetWithWorkDir(usageMapHost{n: n}, wd)
+	wd, failClosed := n.workRoots.StorageWorkDir(n.home, n.dir)
+	return n.usageSvc.GetWithWorkDirGuard(usageMapHost{n: n}, wd, failClosed)
 }
 
 // rememberTrash/purgeOne keep the file-edit white-box tests on the node entry

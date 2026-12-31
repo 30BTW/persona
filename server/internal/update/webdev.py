@@ -83,7 +83,7 @@ class RuntimePathSpec(NamedTuple):
     scope: str = "runtime"
 
 
-BACKUP_POLICY_VERSION = 12
+BACKUP_POLICY_VERSION = 13
 SNAPSHOT_FILE_SPEC = RuntimePathSpec("stage1-snapshot.json.gz", "excluded", False, False, "snapshot_file",
                                      "The compressed snapshot is omitted while rollback files are kept.")
 PREVIOUS_WEB = "web.prev/"
@@ -201,6 +201,8 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("node-switch.*", "excluded", False, False, "node_switch", "Local Node service switch lock and retained service preimage."),
     RuntimePathSpec("machine-uid", "excluded", False, False, "node_machine_uid", "Stable machine identity that belongs to the Node."),
     RuntimePathSpec("node-signing.json", "excluded", False, False, "node_signing", "Local Node signing preferences belong to that computer."),
+    RuntimePathSpec("work-dir.json", "excluded", False, False, "node_work_dir", "Local Node work-root selection belongs to that computer."),
+    RuntimePathSpec(".work-dir.json.tmp-*", "excluded", False, False, "node_work_dir_staging", "An unfinished atomic write of the Node work-root setting."),
     RuntimePathSpec("cwd-todos.json", "excluded", False, False, "todo_bindings", "Local CLI directory bindings are independent of Hub and Manager upgrades."),
     RuntimePathSpec("report-outbox/", "excluded", False, False, "worker_report_outbox", "Node-local worker report transport; replayed after reconnect and never restored over newer reports."),
     RuntimePathSpec("node-spool.jsonl*", "excluded", False, False, "node_spool", "Resident Node delivery queue is replayed by that Node."),

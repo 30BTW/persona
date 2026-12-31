@@ -314,7 +314,7 @@ func TestWorkDirSettingCorruptAndInvalidStartupDegradesRecoverably(t *testing.T)
 
 			var wr WorkRoots
 			// Setting failures must NOT block node startup (degraded mode).
-			if dir, err := wr.DirForStartup(home, state); err != nil || dir != "" {
+			if dir, err := wr.DirForStartup(home, state, nil); err != nil || dir != "" {
 				t.Fatalf("DirForStartup = (%q, %v), want (\"\", nil)", dir, err)
 			}
 			// Dir() itself still fails closed so workspace creation is refused.

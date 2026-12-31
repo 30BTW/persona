@@ -40,9 +40,6 @@ func readWorkDirSettingFile(effState string) (path string, exists bool, errCode 
 	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s must be a regular file", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
 	}
-	if runtime.GOOS != "windows" && st.Mode().Perm()&0o022 != 0 {
-		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s must not be group- or world-writable", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
-	}
 	if st.Size() > workDirSettingMaxBytes {
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s exceeds %d bytes", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, workDirSettingMaxBytes)
 	}
@@ -50,16 +47,42 @@ func readWorkDirSettingFile(effState string) (path string, exists bool, errCode 
 	if err != nil {
 		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: cannot read %s: %v", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, err)
 	}
-	var payload workDirSettingPayload
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o022 != 0 {
+		return extractWorkDirSettingPath(raw), true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: %s must not be group- or world-writable", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
+	}
+	payload, trailing, err := decodeWorkDirSetting(raw)
+	if err != nil {
+		return extractWorkDirSettingPath(raw), true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: invalid %s JSON: %v", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, err)
+	}
+	if trailing {
+		return payload.Path, true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: trailing data in %s", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
+	}
+	return payload.Path, true, "", nil
+}
+
+func decodeWorkDirSetting(raw []byte) (payload workDirSettingPayload, trailing bool, err error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&payload); err != nil {
-		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: invalid %s JSON: %v", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile, err)
+		return workDirSettingPayload{}, false, err
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return "", true, proto.WorkDirErrInvalidConfig, fmt.Errorf("%w: trailing data in %s", identity.ErrWorkDirInvalid, identity.WorkDirSettingFile)
+		return payload, true, nil
 	}
-	return payload.Path, true, "", nil
+	return payload, false, nil
+}
+
+// extractWorkDirSettingPath makes a bounded best-effort read of the configured
+// path from a rejected setting file (for example a permissive mode, trailing
+// data, or an unknown field) so path and storage guards retain the raw root
+// instead of forgetting it. It only inspects the already-read bytes, and the
+// caller restricts the read to a bounded regular non-symlink file.
+func extractWorkDirSettingPath(raw []byte) string {
+	var payload workDirSettingPayload
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&payload); err != nil {
+		return ""
+	}
+	return payload.Path
 }
 
 func validateSettingWorkDir(raw, home, effState string, requireEmptyOrMarked, requireMarker bool, offLimits func(string) error) (string, proto.WorkDirErrorCode, error) {
@@ -147,7 +170,7 @@ func checkTargetEmptyOrMarked(dir string) (proto.WorkDirErrorCode, error) {
 
 func writeAtomicFile0600(dst string, data []byte) error {
 	dir := filepath.Dir(dst)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".*.tmp")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".tmp-*")
 	if err != nil {
 		return err
 	}

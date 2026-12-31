@@ -721,12 +721,11 @@ func New(version string, args ...any) (*Node, error) {
 		}
 	}
 	n.sessionScope = scope
-	if wd, werr := n.workRoots.DirForStartup(home, dir); werr != nil {
+	if wd, werr := n.workRoots.DirForStartup(home, dir, n.offLimitsResolved); werr != nil {
 		return nil, werr
+	} else if wd == "" && n.workRoots.Err(home, dir) != nil {
+		n.logger.Printf("work directory degraded: %v", n.workRoots.Err(home, dir))
 	} else if wd != "" {
-		if n.offLimitsResolved(wd) != nil {
-			return nil, identity.ErrWorkDirInvalid
-		}
 		if legTW, legRepos := n.workRoots.LegacyControls(home, dir); legTW || legRepos {
 			n.logger.Printf("PERSONA_WORK_DIR set, keeping existing non-empty control dir(s) under %s (task-workspaces=%v repos=%v)", dir, legTW, legRepos)
 		}

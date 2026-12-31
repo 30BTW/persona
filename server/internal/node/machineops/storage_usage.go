@@ -59,8 +59,9 @@ type UsageHost interface {
 // the trash. Its concrete record is unexported and exposed by alias so the
 // package adds no app-exported-record.
 type usageService struct {
-	host    UsageHost
-	workDir string
+	host       UsageHost
+	workDir    string
+	failClosed bool
 
 	once sync.Once
 	m    *workspace.Map
@@ -125,7 +126,7 @@ func (s *UsageService) Check(_ context.Context, p proto.StorageCheckParams) (pro
 	}
 	items := s.diskMap().Check(p.Paths, p.Purpose)
 	for i := range items {
-		if items[i].OK && s.host.OffLimitsResolved(items[i].Path) != nil {
+		if items[i].OK && (s.failClosed || s.host.OffLimitsResolved(items[i].Path) != nil) {
 			items[i].OK, items[i].Refusal = false, proto.RefusalPersonaData
 		}
 	}
@@ -180,7 +181,7 @@ func (s *UsageService) trashOne(m *workspace.Map, path string, dryRun bool, seen
 	}
 	*seen = append(*seen, real)
 	refusal, _ := m.Refusal(real, proto.StoragePurposeTrash)
-	if refusal == "" && s.host.OffLimitsResolved(real) != nil {
+	if refusal == "" && (s.failClosed || s.host.OffLimitsResolved(real) != nil) {
 		refusal = proto.RefusalPersonaData
 	}
 	switch refusal {
@@ -332,6 +333,13 @@ func (h *UsageServiceHolder) Get(host UsageHost) *UsageService {
 // GetWithWorkDir returns the cached service, constructing it with host and the
 // node's effective work directory (counted as a Persona directory) on first use.
 func (h *UsageServiceHolder) GetWithWorkDir(host UsageHost, workDir string) *UsageService {
-	h.once.Do(func() { h.svc = &usageService{host: host, workDir: workDir} })
+	return h.GetWithWorkDirGuard(host, workDir, false)
+}
+
+// GetWithWorkDirGuard builds the cached service with workDir protected as a
+// Persona directory and, when failClosed is set (work-dir state degraded with
+// no recoverable raw root), refuses every storage check and trash mutation.
+func (h *UsageServiceHolder) GetWithWorkDirGuard(host UsageHost, workDir string, failClosed bool) *UsageService {
+	h.once.Do(func() { h.svc = &usageService{host: host, workDir: workDir, failClosed: failClosed} })
 	return h.svc
 }
