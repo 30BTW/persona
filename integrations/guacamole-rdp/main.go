@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -21,6 +22,7 @@ var manifest []byte
 
 type integrationRuntime struct {
 	config  config
+	gw      *gateway
 	handler http.Handler
 	manager string
 }
@@ -35,28 +37,40 @@ func main() {
 }
 
 func program(configFile string) ext.Program {
+	var initMu sync.Mutex
 	var running atomic.Pointer[integrationRuntime]
+	swapRuntime := func(next *integrationRuntime) {
+		if old := running.Swap(next); old != nil && old.gw != nil {
+			old.gw.closeIdle()
+		}
+	}
 	return ext.Program{
 		ID:       extensionID,
 		Version:  "0.1.0",
 		Manifest: manifest,
 		Init: func(_ context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
+			initMu.Lock()
+			defer initMu.Unlock()
+
 			path := configFile
 			if path == "" {
 				dataDir := ext.Env().Data
-				if dataDir == "" {
+				if dataDir == "" && init != nil {
 					dataDir = init.Info().DataDir
 				}
 				if dataDir == "" {
+					swapRuntime(nil)
 					return nil, nil
 				}
 				path = filepath.Join(dataDir, "config.json")
 			}
 			cfg, err := loadConfig(path)
 			if configFile == "" && errors.Is(err, os.ErrNotExist) {
+				swapRuntime(nil)
 				return nil, nil
 			}
 			if err != nil {
+				swapRuntime(nil)
 				return nil, err
 			}
 			lookup := func(ctx context.Context, machine string) (bool, error) {
@@ -66,7 +80,8 @@ func program(configFile string) ext.Program {
 			if manager == "" {
 				manager = "assistant" // The built-in manager has this ID and no PERSONA_MANAGER.
 			}
-			running.Store(&integrationRuntime{config: cfg, handler: newGateway(cfg, lookup), manager: manager})
+			gw := newGateway(cfg, lookup)
+			swapRuntime(&integrationRuntime{config: cfg, gw: gw, handler: gw, manager: manager})
 			return nil, nil
 		},
 		UI: map[string]ext.Page{
@@ -90,6 +105,9 @@ func program(configFile string) ext.Program {
 }
 
 func machineOnline(ctx context.Context, hub *ext.Hub, machine string) (bool, error) {
+	if hub == nil {
+		return false, errors.New("hub unavailable")
+	}
 	status, err := hub.MachinesStatus(ctx, wire.MachinesStatusParams{MachineID: machine})
 	if err != nil {
 		return false, err

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -57,13 +59,49 @@ func newGateway(cfg config, lookupOnline func(context.Context, string) (bool, er
 	}
 }
 
+func (g *gateway) closeIdle() {
+	if g != nil && g.guacamole.http != nil {
+		g.guacamole.http.CloseIdleConnections()
+	}
+}
+
+func singleHeader(h http.Header, name string) (string, bool) {
+	vals := h.Values(name)
+	if len(vals) != 1 {
+		return "", false
+	}
+	return vals[0], true
+}
+
+func validDeviceID(device string) bool {
+	if !strings.HasPrefix(device, "dev_") || len(device) <= len("dev_") || len(device) > 128 || !utf8.ValidString(device) {
+		return false
+	}
+	for _, r := range device {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func validWebSocketKey(key string) bool {
+	if len(key) != 24 {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(key)
+	return err == nil && len(raw) == 16 && base64.StdEncoding.EncodeToString(raw) == key
+}
+
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	device := r.Header.Get("X-Persona-Device")
+	role, okRole := singleHeader(r.Header, "X-Persona-Role")
+	device, okDevice := singleHeader(r.Header, "X-Persona-Device")
+	origin, okOrigin := singleHeader(r.Header, "Origin")
 	// These headers are set by the manager on the extension's private socket.
 	// A full master token, pairing token or extension credential cannot launch RDP.
-	if r.Header.Get("X-Persona-Role") != "full" || !strings.HasPrefix(device, "dev_") || device == "dev_" ||
-		!sameOrigin(g.cfg.ViewerURL, r.Header.Get("Origin")) {
+	if !okRole || role != "full" || !okDevice || !validDeviceID(device) ||
+		!okOrigin || !sameOrigin(g.cfg.ViewerURL, origin) {
 		writeFailure(w, http.StatusForbidden, "sign_in_required")
 		return
 	}
@@ -88,9 +126,17 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func sameOrigin(viewer *url.URL, origin string) bool {
+	if viewer == nil || origin == "" || !utf8.ValidString(origin) || strings.ContainsAny(origin, "?#") {
+		return false
+	}
+	for _, r := range origin {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Path != "" ||
-		u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" {
+		u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" || !validPortString(u.Port()) {
 		return false
 	}
 	port := func(u *url.URL) string {
@@ -103,6 +149,10 @@ func sameOrigin(viewer *url.URL, origin string) bool {
 }
 
 func (g *gateway) launch(w http.ResponseWriter, r *http.Request, device string) {
+	if r.Body == nil {
+		writeFailure(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
 	var req struct {
 		Machine string `json:"machine"`
 	}
@@ -182,7 +232,7 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, device string) 
 		len(r.Header.Values("Sec-WebSocket-Version")) != 1 ||
 		strings.TrimSpace(r.Header.Get("Sec-WebSocket-Version")) != "13" ||
 		len(r.Header.Values("Sec-WebSocket-Key")) != 1 ||
-		wsKey == "" {
+		!validWebSocketKey(wsKey) {
 		writeFailure(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -232,7 +282,9 @@ func (g *gateway) tunnel(w http.ResponseWriter, r *http.Request, device string) 
 			p.Out.Header.Set("Sec-WebSocket-Key", wsKey)
 		},
 		ModifyResponse: func(r *http.Response) error {
-			if r.StatusCode != http.StatusSwitchingProtocols || r.Header.Get("Sec-WebSocket-Protocol") != guacamoleProto {
+			if r.StatusCode != http.StatusSwitchingProtocols ||
+				len(r.Header.Values("Sec-WebSocket-Protocol")) != 1 ||
+				r.Header.Get("Sec-WebSocket-Protocol") != guacamoleProto {
 				return errors.New("Guacamole tunnel unavailable")
 			}
 			r.Header.Del("Set-Cookie")

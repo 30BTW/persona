@@ -56,6 +56,9 @@ func noDesktop() error {
 }
 
 func machineSection(cfg config, manager string, request *ext.UIRequest) (*wire.View, error) {
+	if request == nil {
+		return nil, noDesktop()
+	}
 	machine := request.Machine
 	if request.Placement != wire.PlacementMachineSection || request.Platform != wire.PlatformWeb || machine == nil || cfg.ViewerURL == nil {
 		return nil, noDesktop()
