@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { lazyPage } from "../../lib/lazy-page";
 import { useTheme } from "../theme";
-import { resolveInterfaceLayoutAnchor } from "./interface-layout-search";
+import { requiredFormFactorForTarget, resolveInterfaceLayoutAnchor } from "./interface-layout-search";
 import { ControlFloatBar } from "./layout-workbench/ControlFloatBar";
 import type { LayoutTransferMode } from "./layout-workbench/LayoutTransferDialog";
 import { RegionQuickPopover } from "./layout-workbench/RegionQuickPopover";
@@ -65,26 +65,53 @@ export function InterfaceLayoutPage({ onNavigate, targetAnchor }: InterfaceLayou
     handleSelectZone,
     handleSelectItem,
   } = navigation;
-  const { assistantName, regionsById, shownRegionsById, previewPinnedSavedPrompts } = layout;
+  const { snapshot, assistantName, regionsById, shownRegionsById, previewPinnedSavedPrompts } = layout;
   const { navArrangement } = sidebar;
   const { canWritePlacements } = status;
 
-  const lastLocatedAnchorRef = useRef<string | undefined>(undefined);
+  const lastLocatedRef = useRef<{ anchor: string; snapshotLoaded: boolean } | null>(null);
   useEffect(() => {
     if (!targetAnchor) {
-      lastLocatedAnchorRef.current = undefined;
+      lastLocatedRef.current = null;
       return;
     }
-    if (lastLocatedAnchorRef.current === targetAnchor) return;
-    const resolved = resolveInterfaceLayoutAnchor(targetAnchor);
+    const snapshotLoaded = Boolean(snapshot);
+    if (
+      lastLocatedRef.current?.anchor === targetAnchor &&
+      (lastLocatedRef.current.snapshotLoaded || !snapshotLoaded)
+    ) {
+      return;
+    }
+    const resolved = resolveInterfaceLayoutAnchor(targetAnchor, regionsById);
     if (!resolved) return;
-    lastLocatedAnchorRef.current = targetAnchor;
-    const region = regionsById.get(resolved.regionId);
-    const isHidden = resolved.itemId
-      ? region?.items.find((entry) => entry.item.id === resolved.itemId)?.visibility === "hidden"
-      : undefined;
-    locateTarget({ regionId: resolved.regionId, itemId: resolved.itemId, isHidden });
-  }, [locateTarget, regionsById, targetAnchor]);
+
+    if (resolved.itemId) {
+      const requiredFormFactor = requiredFormFactorForTarget(resolved.regionId, resolved.itemId);
+      if (requiredFormFactor && requiredFormFactor !== formFactor) {
+        // Switch form factor first and wait for the next projection where the item resolves
+        // so hidden controls get showHidden=true and ControlFloatBar opens cleanly.
+        locateTarget({ regionId: resolved.regionId, itemId: resolved.itemId });
+        return;
+      }
+      const matchedEntry = regionsById
+        .get(resolved.regionId)
+        ?.items.find((entry) => entry.item.id === resolved.itemId);
+      if (!matchedEntry) {
+        lastLocatedRef.current = { anchor: targetAnchor, snapshotLoaded };
+        return;
+      }
+      lastLocatedRef.current = { anchor: targetAnchor, snapshotLoaded };
+      locateTarget({
+        regionId: resolved.regionId,
+        itemId: resolved.itemId,
+        isHidden: matchedEntry.visibility === "hidden",
+      });
+      return;
+    }
+
+    lastLocatedRef.current = { anchor: targetAnchor, snapshotLoaded };
+    locateTarget({ regionId: resolved.regionId });
+  }, [formFactor, locateTarget, regionsById, snapshot, targetAnchor]);
 
   const liveTheme = useTheme();
   const previewDark =

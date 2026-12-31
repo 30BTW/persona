@@ -1,8 +1,17 @@
 // Shared Interface Layout Workbench search aliases, URL-safe anchor codec, and granular Settings v2 search index.
 // Consumed by both WorkbenchSearch (inside InterfaceLayoutPage) and Settings v2 / Cmd+K search (registry.ts).
+import { moduleOnRuntimeId } from "../../core/module-host";
 import { t } from "../../i18n";
+import { publicPlacementsSnapshot } from "../../lib/ui-placements-client";
+import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import { scoreSettingsMatch } from "../settings/search";
-import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
+import { getWorkbenchItem, WORKBENCH_REGIONS } from "./interface-layout-catalog";
+import type { ResolvedWorkbenchRegion } from "./interface-layout-model";
+import { isWorkbenchEntryAvailable, type EntryAvailabilityPredicate } from "./layout-workbench/module-gating";
+
+const COMPOSER_ACTIONS_REGION = "core/composer.actions";
+const COMPOSER_STATUS_BAR_REGION = "core/composer.status-bar";
+const COMPOSER_TRAILING_ACTIONS_REGION = "core/composer.trailing-actions";
 
 /** Trilingual everyday search-matching keywords (search input matching data, not rendered UI text). */
 export const WORKBENCH_ENTRY_ALIASES: Readonly<Record<string, string>> = {
@@ -85,9 +94,61 @@ function anchorMap(): Map<string, ResolvedInterfaceLayoutAnchor> {
   return map;
 }
 
-export function resolveInterfaceLayoutAnchor(anchor: string | undefined): ResolvedInterfaceLayoutAnchor | null {
+export function resolveInterfaceLayoutAnchor(
+  anchor: string | undefined,
+  regionsById?: ReadonlyMap<string, ResolvedWorkbenchRegion>,
+): ResolvedInterfaceLayoutAnchor | null {
   if (!anchor || !anchor.startsWith("uil-")) return null;
-  return anchorMap().get(anchor) ?? null;
+  const raw = anchorMap().get(anchor);
+  if (!raw) return null;
+  if (!regionsById) return raw;
+
+  const staticRegion = regionsById.get(raw.regionId);
+  if (raw.itemId) {
+    if (staticRegion?.items.some((entry) => entry.item.id === raw.itemId)) {
+      return raw;
+    }
+    // When regions merge at projection time (e.g. unified composer folding status-bar and trailing-actions
+    // into core/composer.actions), resolve the item against the projected region that actually owns it.
+    for (const projected of regionsById.values()) {
+      if (projected.items.some((entry) => entry.item.id === raw.itemId)) {
+        return { regionId: projected.region.id, itemId: raw.itemId };
+      }
+    }
+    if (
+      (raw.regionId === COMPOSER_STATUS_BAR_REGION || raw.regionId === COMPOSER_TRAILING_ACTIONS_REGION) &&
+      staticRegion &&
+      staticRegion.items.length === 0 &&
+      regionsById.has(COMPOSER_ACTIONS_REGION)
+    ) {
+      return { regionId: COMPOSER_ACTIONS_REGION, itemId: raw.itemId };
+    }
+    return raw;
+  }
+
+  if (
+    (raw.regionId === COMPOSER_STATUS_BAR_REGION || raw.regionId === COMPOSER_TRAILING_ACTIONS_REGION) &&
+    staticRegion &&
+    staticRegion.items.length === 0 &&
+    regionsById.has(COMPOSER_ACTIONS_REGION)
+  ) {
+    return { regionId: COMPOSER_ACTIONS_REGION };
+  }
+  return raw;
+}
+
+/** Form factor required to project and reveal the target region/control on the workbench canvas, if single-form-factor. */
+export function requiredFormFactorForTarget(regionId: string, itemId?: string): UIPlacementFormFactor | undefined {
+  if (itemId) {
+    const hit = getWorkbenchItem(itemId);
+    if (hit?.item.formFactors?.length === 1) {
+      return hit.item.formFactors[0];
+    }
+  }
+  if (regionId === "core/navigation.mobile-tab-bar") return "compact";
+  if (regionId === "core/navigation.sidebar-conversation-menu") return undefined;
+  if (regionId.startsWith("core/navigation.sidebar") || regionId === "core/usage.popover") return "regular";
+  return undefined;
 }
 
 export interface InterfaceLayoutSearchMatch {
@@ -98,11 +159,21 @@ export interface InterfaceLayoutSearchMatch {
   score: number;
 }
 
-/** Searches all configurable Interface Layout Workbench regions and controls for Settings v2 & Cmd+K search. */
+export interface InterfaceLayoutSearchOptions {
+  /** Availability predicate matching workbench module/extension gating (defaults to `isWorkbenchEntryAvailable`). */
+  isEntryAvailable?: EntryAvailabilityPredicate;
+  /** Assistant manager ID used for manager-scoped module availability checks. */
+  manager?: string;
+  /** Override unified composer detection (defaults to `Boolean(publicPlacementsSnapshot()?.effective)`). */
+  unifiedComposer?: boolean;
+}
+
+/** Searches all available Interface Layout Workbench regions and controls for Settings v2 & Cmd+K search. */
 export function searchInterfaceLayoutControls(
   rawQuery: string,
   layoutCatLabel: string,
   layoutCatHint: string,
+  options?: InterfaceLayoutSearchOptions,
 ): InterfaceLayoutSearchMatch[] {
   const q = rawQuery.trim();
   if (!q) return [];
@@ -110,40 +181,72 @@ export function searchInterfaceLayoutControls(
   // when the query looks like a technical identifier, so plain words like "studio" do not spuriously match
   // unrelated internal slot IDs (e.g. "core/execution.pool-studio-actions").
   const matchTechnicalId = /[/.:_-]/.test(q);
+  const isEntryAvailable: EntryAvailabilityPredicate =
+    options?.isEntryAvailable ??
+    ((entryId) =>
+      isWorkbenchEntryAvailable(entryId, {
+        isModuleEnabled: (id) => moduleOnRuntimeId(id, undefined, options?.manager),
+      }));
+  const unifiedComposer = options?.unifiedComposer ?? Boolean(publicPlacementsSnapshot()?.effective);
+  const unifiedComposerTitle = unifiedComposer ? t("settings-ui-layout.slot_composer_unified") : null;
+  const unifiedComposerDesc = unifiedComposer ? t("settings-ui-layout.slot_composer_unified_desc") : null;
   const matches: InterfaceLayoutSearchMatch[] = [];
 
   for (const region of WORKBENCH_REGIONS) {
-    const regionTitle = t(region.titleKey);
-    const regionDesc = t(region.descKey);
+    const availableItems = region.items.filter((item) => item.hostProtected || isEntryAvailable(item.id));
+    // Match visibleWorkbenchRegions: omit regions whose catalog entries are all gated off (e.g. disabled module).
+    if (region.items.length > 0 && availableItems.length === 0) continue;
+
+    const isMergedComposerSource =
+      unifiedComposer && (region.id === COMPOSER_STATUS_BAR_REGION || region.id === COMPOSER_TRAILING_ACTIONS_REGION);
+    const isUnifiedActions = unifiedComposer && region.id === COMPOSER_ACTIONS_REGION;
+    const regionTitle = isUnifiedActions ? unifiedComposerTitle! : t(region.titleKey);
+    const regionDesc = isUnifiedActions ? unifiedComposerDesc! : t(region.descKey);
     const sceneLabel = t(`settings-ui-layout.scene_${region.scene}`);
-    const regionAliases = WORKBENCH_REGION_ALIASES[region.id] ?? "";
-    const regionSecondary = matchTechnicalId
-      ? [regionDesc, regionAliases, region.id, sceneLabel]
-      : [regionDesc, regionAliases, sceneLabel];
-    const regionScore = scoreSettingsMatch(
-      q,
-      regionTitle,
-      regionSecondary,
-      [layoutCatLabel, "interface-layout", layoutCatHint],
-    );
-    if (regionScore > 0) {
-      matches.push({
-        anchor: interfaceLayoutRegionAnchor(region.id),
-        title: regionTitle,
-        hint: regionDesc,
-        subtitle: `${layoutCatLabel} › ${sceneLabel}`,
-        score: regionScore,
-      });
+    const regionAliases = isUnifiedActions
+      ? [
+          WORKBENCH_REGION_ALIASES[region.id],
+          WORKBENCH_REGION_ALIASES[COMPOSER_STATUS_BAR_REGION],
+          WORKBENCH_REGION_ALIASES[COMPOSER_TRAILING_ACTIONS_REGION],
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : (WORKBENCH_REGION_ALIASES[region.id] ?? "");
+
+    if (!isMergedComposerSource) {
+      const regionSecondary = matchTechnicalId
+        ? [regionDesc, regionAliases, region.id, sceneLabel]
+        : [regionDesc, regionAliases, sceneLabel];
+      const regionScore = scoreSettingsMatch(
+        q,
+        regionTitle,
+        regionSecondary,
+        [layoutCatLabel, "interface-layout", layoutCatHint],
+      );
+      if (regionScore > 0) {
+        matches.push({
+          anchor: interfaceLayoutRegionAnchor(region.id),
+          title: regionTitle,
+          hint: regionDesc,
+          subtitle: `${layoutCatLabel} › ${sceneLabel}`,
+          score: regionScore,
+        });
+      }
     }
 
-    for (const item of region.items) {
+    const itemRegionTitle = isMergedComposerSource ? unifiedComposerTitle! : regionTitle;
+    const itemRegionAliases = isMergedComposerSource
+      ? `${WORKBENCH_REGION_ALIASES[COMPOSER_ACTIONS_REGION] ?? ""} ${regionAliases}`.trim()
+      : regionAliases;
+
+    for (const item of availableItems) {
       if (item.hostProtected) continue;
       const itemTitle = t(item.titleKey);
       const itemDesc = t(item.descKey);
       const itemAliases = WORKBENCH_ENTRY_ALIASES[item.id] ?? "";
       const itemSecondary = matchTechnicalId
-        ? [itemDesc, itemAliases, item.id, regionTitle, regionAliases]
-        : [itemDesc, itemAliases, regionTitle, regionAliases];
+        ? [itemDesc, itemAliases, item.id, itemRegionTitle, itemRegionAliases]
+        : [itemDesc, itemAliases, itemRegionTitle, itemRegionAliases];
       const itemScore = scoreSettingsMatch(
         q,
         itemTitle,
@@ -155,7 +258,7 @@ export function searchInterfaceLayoutControls(
           anchor: interfaceLayoutItemAnchor(item.id),
           title: itemTitle,
           hint: itemDesc,
-          subtitle: `${layoutCatLabel} › ${regionTitle}`,
+          subtitle: `${layoutCatLabel} › ${itemRegionTitle}`,
           score: itemScore,
         });
       }

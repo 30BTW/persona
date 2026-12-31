@@ -565,8 +565,12 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     ? (shownAssistant.features as FeatureDecision[])
     : null;
   const searchResults = useMemo(
-    () => searchV2Settings(query, hasInboxSources, hasWebShells, taskWorkspace, shownFeatures, hasDirectionDecisionsWait, { hubFeatures }),
-    [query, hasInboxSources, hasWebShells, taskWorkspace, moduleStates, shownFeatures, hasDirectionDecisionsWait, hubFeatures],
+    () =>
+      searchV2Settings(query, hasInboxSources, hasWebShells, taskWorkspace, shownFeatures, hasDirectionDecisionsWait, {
+        hubFeatures,
+        manager: shownManager,
+      }),
+    [query, hasInboxSources, hasWebShells, taskWorkspace, moduleStates, shownFeatures, hasDirectionDecisionsWait, hubFeatures, shownManager],
   );
 
   // When "Modified only" or Settings search is active on an explicit ?manager= that differs from the global

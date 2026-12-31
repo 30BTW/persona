@@ -388,7 +388,7 @@ export function searchPaletteSettings(
     resolveTaskWorkspace(ctx, activeManager),
     assistantFeatures,
     hasDirectionDecisionsWait,
-    { limit: Infinity, hubFeatures: ctx.features },
+    { limit: Infinity, hubFeatures: ctx.features, manager: activeManager },
   );
 
   const out: SettingRow[] = [];

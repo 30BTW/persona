@@ -608,12 +608,23 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
       let rafId = 0;
       let attempts = 0;
       const maxAttempts = 10;
+      let observer: MutationObserver | null = null;
+      let observerTimer: number | null = null;
+      const escapedItem = itemId ? escapeAttrValue(itemId) : null;
+      const escapedRegion = escapeAttrValue(regionId);
 
-      const tryFocus = () => {
+      const stopObserver = () => {
+        observer?.disconnect();
+        observer = null;
+        if (observerTimer !== null) {
+          window.clearTimeout(observerTimer);
+          observerTimer = null;
+        }
+      };
+
+      const finishFocus = () => {
         if (cancelled) return;
         const root = workbenchRef.current;
-        const escapedItem = itemId ? escapeAttrValue(itemId) : null;
-        const escapedRegion = escapeAttrValue(regionId);
         const canvasItem = escapedItem
           ? root?.querySelector<HTMLElement>(`[data-ui-placement="${escapedItem}"]`) ?? null
           : null;
@@ -623,13 +634,8 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
         const canvasZone = root?.querySelector<HTMLElement>(`[data-uil-slot="${escapedRegion}"]`) ?? null;
         const feedCard = feedCardRefs.current.get(regionId) ?? null;
 
-        if (itemId && !canvasItem && attempts < maxAttempts) {
-          attempts += 1;
-          rafId = window.requestAnimationFrame(tryFocus);
-          return;
-        }
-
         if (itemId && canvasItem) {
+          stopObserver();
           setFloatBar({ regionId, itemId, anchor: canvasItem });
           flashLocatePulse([canvasItem, deckRow]);
           if (fullscreen) {
@@ -641,6 +647,7 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
         }
 
         if (!itemId && canvasZone && (!fullscreen || !inspectorOpen)) {
+          stopObserver();
           setRegionPopover({ regionId, anchor: canvasZone });
           flashLocatePulse([canvasZone, feedCard]);
           if (!fullscreen) {
@@ -659,10 +666,50 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
         }
       };
 
+      const tryFocus = () => {
+        if (cancelled) return;
+        const root = workbenchRef.current;
+        const canvasItem = escapedItem
+          ? root?.querySelector<HTMLElement>(`[data-ui-placement="${escapedItem}"]`) ?? null
+          : null;
+        const canvasZone = root?.querySelector<HTMLElement>(`[data-uil-slot="${escapedRegion}"]`) ?? null;
+
+        const targetMissing = itemId ? !canvasItem : !canvasZone;
+        if (targetMissing && attempts < maxAttempts) {
+          attempts += 1;
+          rafId = window.requestAnimationFrame(tryFocus);
+          return;
+        }
+
+        // Lazy preview scenes (e.g. ChatScene, TasksScene) may still be suspended on cold deep-link loads.
+        // Wait for the region slot to mount instead of dropping ControlFloatBar/RegionQuickPopover early.
+        if (targetMissing && !canvasZone && root && typeof MutationObserver !== "undefined") {
+          observer = new MutationObserver(() => {
+            if (cancelled) return;
+            const ready =
+              Boolean(root.querySelector(`[data-uil-slot="${escapedRegion}"]`)) ||
+              (escapedItem ? Boolean(root.querySelector(`[data-ui-placement="${escapedItem}"]`)) : false);
+            if (ready) {
+              stopObserver();
+              finishFocus();
+            }
+          });
+          observer.observe(root, { childList: true, subtree: true });
+          observerTimer = window.setTimeout(() => {
+            stopObserver();
+            finishFocus();
+          }, 3000);
+          return;
+        }
+
+        finishFocus();
+      };
+
       rafId = window.requestAnimationFrame(tryFocus);
       locateCancelRef.current = () => {
         cancelled = true;
         window.cancelAnimationFrame(rafId);
+        stopObserver();
       };
     },
     [flashLocatePulse, fullscreen, inspectorOpen, syncCanvasToRegion],

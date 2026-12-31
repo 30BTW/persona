@@ -306,4 +306,69 @@ describe("Settings v2 search destinations", () => {
       await initI18n("zh-Hans");
     }
   });
+
+  it("filters unavailable module controls and regions from Interface Layout search and aligns unified composer search", async () => {
+    const voiceCallAnchor = interfaceLayoutItemAnchor("module/voice/call");
+    const onlineMeetingsRegionAnchor = interfaceLayoutRegionAnchor("core/media.online-meetings");
+    const onlineMeetingsAnchor = interfaceLayoutItemAnchor("module/recording/online-meetings");
+    const healthStarterRegionAnchor = interfaceLayoutRegionAnchor("core/media.health-starter");
+    const healthPromptAnchor = interfaceLayoutItemAnchor("module/health/starter-prompts");
+
+    // When modules are disabled/unavailable, neither their controls nor regions whose entries are all gated off appear.
+    const gatedOff = searchV2Settings("module/voice/call", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: (id) => !id.startsWith("module/voice/") && !id.startsWith("module/recording/") && !id.startsWith("module/health/"),
+    });
+    expect(gatedOff.items.map((item) => item.anchor)).not.toContain(voiceCallAnchor);
+
+    const gatedOffMeetings = searchV2Settings("core/media.online-meetings", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: (id) => !id.startsWith("module/recording/"),
+    });
+    expect(gatedOffMeetings.items.map((item) => item.anchor)).not.toContain(onlineMeetingsRegionAnchor);
+    expect(gatedOffMeetings.items.map((item) => item.anchor)).not.toContain(onlineMeetingsAnchor);
+
+    const gatedOffHealth = searchV2Settings("core/media.health-starter", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: (id) => !id.startsWith("module/health/"),
+    });
+    expect(gatedOffHealth.items.map((item) => item.anchor)).not.toContain(healthStarterRegionAnchor);
+    expect(gatedOffHealth.items.map((item) => item.anchor)).not.toContain(healthPromptAnchor);
+
+    // When enabled, the module controls and regions appear normally.
+    const gatedOn = searchV2Settings("module/voice/call", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: () => true,
+    });
+    expect(gatedOn.items.map((item) => item.anchor)).toContain(voiceCallAnchor);
+
+    const gatedOnHealth = searchV2Settings("core/media.health-starter", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: () => true,
+    });
+    expect(gatedOnHealth.items.map((item) => item.anchor)).toContain(healthStarterRegionAnchor);
+
+    // In unified composer mode, status-bar and trailing-actions regions are folded into core/composer.actions.
+    const unifiedStatusSearch = searchV2Settings("core/composer.status-bar", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: () => true,
+      unifiedComposer: true,
+    });
+    expect(unifiedStatusSearch.items.map((item) => item.anchor)).not.toContain(
+      interfaceLayoutRegionAnchor("core/composer.status-bar"),
+    );
+
+    const unifiedQuotaSearch = searchV2Settings("core/composer.status-quota", false, false, false, null, true, {
+      limit: Infinity,
+      isEntryAvailable: () => true,
+      unifiedComposer: true,
+    });
+    expect(unifiedQuotaSearch.items).toContainEqual(
+      expect.objectContaining({
+        category: "interface-layout",
+        anchor: interfaceLayoutItemAnchor("core/composer.status-quota"),
+        subtitle: `${t("settings-v2.cat_interface_layout")} › ${t("settings-ui-layout.slot_composer_unified")}`,
+      }),
+    );
+  });
 });
