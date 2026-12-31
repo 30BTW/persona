@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -52,7 +53,7 @@ func TestSweepAssistantsDoesNotReapAfterConcurrentActivity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := assistantNode(t)
-			n.state.put(compactID, sessionState{IsMain: true})
+			recordtest.Put(n.state, compactID, recordtest.Row{IsMain: true})
 			pCompact, compactIn := reapTestProc(compactID, nodeassistant.IdleTimeout+time.Minute, atCompactSize)
 
 			pIdle, idleIn := reapTestProc(idleID, nodeassistant.IdleTimeout+time.Minute)

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -15,13 +16,13 @@ func TestStartOpIDRecordedDeduplicatedAndPersisted(t *testing.T) {
 	n, hub := runtimeNode(t)
 	assistantHub(hub)
 
-	var persisted atomic.Pointer[sessionState]
-	n.state.persist = func(id string, v sessionState) {
+	var persisted atomic.Pointer[recordtest.Row]
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) {
 		if id == "sess-rt-1" {
 			cp := v
 			persisted.Store(&cp)
 		}
-	}
+	})
 
 	hello := dshHello()
 	rt := dialRuntime(t, n, hello)
@@ -134,23 +135,23 @@ func TestStartOpIDRecordedDeduplicatedAndPersisted(t *testing.T) {
 	}
 
 	// A later state.put without StartOpID preserves the recorded StartOpID.
-	n.state.put("sess-rt-1", sessionState{Launcher: "dsh", Cwd: n.home, Pane: "w1:p9"})
-	if cur, ok := n.state.get("sess-rt-1"); !ok || cur.StartOpID != opID {
+	recordtest.Put(n.state, "sess-rt-1", recordtest.Row{Launcher: "dsh", Cwd: n.home, Pane: "w1:p9"})
+	if cur, ok := recordtest.Get(n.state, "sess-rt-1"); !ok || cur.StartOpID != opID {
 		t.Fatalf("state.put lost StartOpID: %+v", cur)
 	}
 
-	// Simulate node restart: fresh Node loads persisted sessionState via state.load (empty in-memory startOps).
+	// Simulate node restart: fresh Node loads persisted session record via state.load (empty in-memory startOps).
 	n2, hub2 := runtimeNode(t)
 	assistantHub(hub2)
-	n2.state.beginLoad()
+	n2.state.BeginLoad()
 	statusDone := make(chan startRes, 1)
 	go func() {
 		r, e := nodeCall(t, n2, proto.MethodStartStatus, proto.StartStatusParams{OpID: opID})
 		statusDone <- startRes{r, e}
 	}()
 	// Complete state.load with the persisted state from before restart.
-	n2.state.merge(map[string]sessionState{"sess-rt-1": *saved})
-	n2.state.endLoad()
+	recordtest.Load(n2.state, map[string]recordtest.Row{"sess-rt-1": *saved})
+	n2.state.EndLoad()
 	afterRestart := <-statusDone
 	if afterRestart.err != nil {
 		t.Fatal(afterRestart.err)
@@ -246,7 +247,7 @@ func TestStartOpIDFailedStartReleasesOpForRetry(t *testing.T) {
 }
 
 func TestStartStatusRequiresOpID(t *testing.T) {
-	n := &Node{state: newState()}
+	n := &Node{state: newRecords()}
 	_, err := n.startStatus(context.Background(), json.RawMessage(`{}`))
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != "invalid_params" {
@@ -258,13 +259,13 @@ func TestAssistantSendOpIDRecordedDeduplicatedAndPersisted(t *testing.T) {
 	n, hub := runtimeNode(t)
 	assistantHub(hub)
 
-	var persisted atomic.Pointer[sessionState]
-	n.state.persist = func(id string, v sessionState) {
+	var persisted atomic.Pointer[recordtest.Row]
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) {
 		if id == "sess-asst-1" {
 			cp := v
 			persisted.Store(&cp)
 		}
-	}
+	})
 
 	hello := assistantRuntimeHello()
 	rt := dialRuntime(t, n, hello)
@@ -367,7 +368,7 @@ func TestAssistantSendOpIDRecordedDeduplicatedAndPersisted(t *testing.T) {
 	// Simulate node restart with persisted state: repeat assistant.send returns existing session without starting again.
 	restarted, hub2 := runtimeNode(t)
 	assistantHub(hub2)
-	restarted.state.put("sess-asst-1", *saved)
+	recordtest.Put(restarted.state, "sess-asst-1", *saved)
 	rt2 := dialRuntime(t, restarted, hello)
 	t.Cleanup(func() { _ = rt2.conn.Close() })
 	var restartCalls atomic.Int32

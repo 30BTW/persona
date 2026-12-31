@@ -152,7 +152,7 @@ func (n *Node) closePane(ctx context.Context, pane string) error {
 		if err := n.saveStopCause(ctx, mark, proto.StopUser); err != nil {
 			return err
 		}
-		defer n.state.stopped(mark, proto.StopUser)
+		defer n.state.Stopped(mark, proto.StopUser)
 	}
 	org, ref, err := paneCap[host.Organizer](n, pane)
 	if err != nil {

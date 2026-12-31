@@ -3211,10 +3211,13 @@ does not count, so the ratchets measure state, not only files:
   (`turnOwner`, `sessionexec.InterruptReply`). The check reads `handleMethod`, the functions its own code was split into
   (a start's `prepareSessionStart` and `startSession`, listed in the test) and one level of calls below an operation's
   branch; its comment says what it does not see.
-- **Session records**: `TestSessionRecordAccess` (`server/internal/archguard/record_access_test.go`) lists in
-  `record_access.txt` each function outside `session_state.go` that touches a field of the record store, its locks among
-  them. The list only gets shorter. Other code reads records through named queries there, which return copies, and
-  changes them through its operations.
+- **Session records**: `sessionexec/record` owns a session's record: its fields, the stored format, loading, merging,
+  saving and the rule that a restriction only tightens. Other code reads a `View`, a copy without fields, and changes a
+  record through a named operation of `record.Store`; anything else does not compile
+  (`TestRecordsCannotBeWrittenFromOutside`, `server/internal/archguard/record_groups_test.go`). Inside the package the
+  fields form eleven groups. `TestSessionRecordGroups` lets only the file that declares a group write its fields, and
+  refuses an exported name that takes or gives a whole record. Tests outside the package make and read records through
+  `record/recordtest`, in the stored format.
 
 With `CI_BASE_SHA` every count is also held to the merge base. `python3 scripts/ci/lower_baselines.py --only
 node-root,node-globals,node-interface-width,node-interface-escapes` lowers the baselines; nothing raises them.

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
 
@@ -43,7 +44,7 @@ func TestAssistantMCPRegistrationAtStart(t *testing.T) {
 					if err := os.MkdirAll(cwd, 0o700); err != nil {
 						t.Fatal(err)
 					}
-					n.state.put(id, sessionState{Guest: []string{"lark_agent_reply"}, Cwd: cwd})
+					recordtest.Put(n.state, id, recordtest.Row{Guest: []string{"lark_agent_reply"}, Cwd: cwd})
 				}
 				p, err := n.spawnClaude(id, cwd, "claude", resume, false)
 				if err != nil {

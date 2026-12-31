@@ -59,10 +59,10 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 		entries, _, err = agyCLI{plainCLI{n}}.discoverSkills(ctx, &in)
 	} else {
 		if in.Launcher == "" && in.SessionID != "" && n.state != nil {
-			if st, ok := n.state.get(in.SessionID); ok && st.Launcher != "" &&
-				n.assistantRuntime(st.Launcher) == nil && n.runtimeOf(st.Launcher) == nil {
-				if m, ok := n.managed.Launcher(st.Launcher); !ok || m.AgentType() != agyAgent {
-					in.Launcher = st.Launcher
+			if st, ok := n.state.Get(in.SessionID); ok && st.Launcher() != "" &&
+				n.assistantRuntime(st.Launcher()) == nil && n.runtimeOf(st.Launcher()) == nil {
+				if m, ok := n.managed.Launcher(st.Launcher()); !ok || m.AgentType() != agyAgent {
+					in.Launcher = st.Launcher()
 				}
 			}
 		}

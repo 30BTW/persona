@@ -137,9 +137,9 @@ func TestLiveHerdrResumesThroughTheLauncher(t *testing.T) {
 			t.Fatalf("%s: no claude runs %s", a.name, a.id)
 		}
 		t.Logf("LIVE started %s: pid %d, --settings %q --model %q CLAUDE_CONFIG_DIR=%q", a.name, a.start.pid, a.start.settings, a.start.model, a.start.configDir)
-		st, _ := n.state.get(a.id) // the record control.go keeps for the start
+		st, _ := recordtest.Get(n.state, a.id) // the record control.go keeps for the start
 		st.Launcher = a.spec.Launcher
-		n.state.put(a.id, st)
+		recordtest.Put(n.state, a.id, st)
 		n.holdResume(ctx, h, a.pane, a.id, a.spec) // as control.go does after a start
 		got, _ := n.launches.Of(a.pane)
 		if got.Server == "" || got.Server != c.ServerID() {

@@ -639,8 +639,8 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 		}
 	}
 	if !registered {
-		if st, ok := n.state.get(session); ok && st.Cwd != "" {
-			cwd = st.Cwd
+		if st, ok := n.state.Get(session); ok && st.Cwd() != "" {
+			cwd = st.Cwd()
 		} else if s, _, ok := n.runtimes.rowOf(session); ok && s.Cwd != "" {
 			cwd = s.Cwd
 		} else if n.runtimeAssistant(session) {

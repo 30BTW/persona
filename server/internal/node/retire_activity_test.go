@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -25,7 +26,7 @@ func TestAutomaticStopDoesNotOvertakeInputDuringStop(t *testing.T) {
 func testAutomaticStopDoesNotOvertakeInput(t *testing.T, closeTerminal bool) {
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "project"))
-	n.state.put(sidA, sessionState{Launcher: "cc", Cwd: cwd})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Cwd: cwd})
 	idle := claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")
 	f.reply("session.snapshot", snapshot(nil, nil, []any{idle}, nil))
 	listSessions(t, n)
@@ -86,7 +87,7 @@ func testAutomaticStopDoesNotOvertakeInput(t *testing.T, closeTerminal bool) {
 	if _, running := n.agent(sidA); !running {
 		t.Fatal("the Agent was stopped while input was queued")
 	}
-	if st, _ := n.state.get(sidA); st.StopCause.AllowsSupervisorResume() {
+	if st, _ := recordtest.Get(n.state, sidA); st.StopCause.AllowsSupervisorResume() {
 		t.Fatal("a refused stop granted automatic recovery")
 	}
 	if !n.readonlyReports.Get().Has(tok) {
@@ -101,7 +102,7 @@ func TestAutomaticStopRechecksFreshRuntimeAndInputGrace(t *testing.T) {
 			n, f, home := herdrNode(t)
 			cwd := mkdir(t, filepath.Join(home, "project"))
 			idle := claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")
-			n.state.put(sidA, sessionState{Launcher: "cc", Cwd: cwd})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Cwd: cwd})
 			f.reply("session.snapshot", snapshot(nil, nil, []any{idle}, nil))
 			listSessions(t, n)
 			f.reset()
@@ -142,7 +143,7 @@ func TestAutomaticStopRechecksFreshRuntimeAndInputGrace(t *testing.T) {
 				if change == "explicit stop" {
 					wantCause = proto.StopUser
 				}
-				if st, _ := n.state.get(sidA); st.StopCause != wantCause {
+				if st, _ := recordtest.Get(n.state, sidA); st.StopCause != wantCause {
 					t.Fatalf("confirmed stop lost its provenance: %v, want %v", st.StopCause, wantCause)
 				}
 				if n.readonlyReports.Get().Has(tok) {

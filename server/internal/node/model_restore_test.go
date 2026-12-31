@@ -21,6 +21,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -196,7 +197,7 @@ func TestRestoreModelClosesIdleSendsNothing(t *testing.T) {
 // No process running (it was let go already): nothing to close, the next start uses the configured model all the same.
 func TestRestoreModelWithoutProcess(t *testing.T) {
 	e := newRestoreEnv(t, rsUser, rsRefusal, rsNotFound)
-	e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home)})
+	recordtest.Put(e.n.state, rsID, recordtest.Row{Cwd: identity.AssistantDir(e.n.home)})
 	res, err := e.n.restoreModel(context.Background(), rsID)
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +469,7 @@ func TestRestoreMarkLifetime(t *testing.T) {
 // A half-written line after the restore is looked at again once whole: a reply that ends there still counts.
 func TestRestoreMarkPartialLine(t *testing.T) {
 	e := newRestoreEnv(t, rsUser, rsRefusal, rsNotFound)
-	e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home)})
+	recordtest.Put(e.n.state, rsID, recordtest.Row{Cwd: identity.AssistantDir(e.n.home)})
 	if _, err := e.n.restoreModel(context.Background(), rsID); err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +538,7 @@ func TestRestoreModelCancelledDuringReads(t *testing.T) {
 // compactIdle leaves a process a send, a restore or the user's compaction holds, and one no longer listed.
 func TestCompactIdleTakesTurns(t *testing.T) {
 	e := newRestoreEnv(t, rsUser)
-	e.n.state.put(rsID, sessionState{IsMain: true})
+	recordtest.Put(e.n.state, rsID, recordtest.Row{IsMain: true})
 	p, c := rsProc(rsID)
 	e.setProc(p)
 	unlock := e.n.assistantExec().Life().Take(rsID)
@@ -560,7 +561,7 @@ func TestCompactIdleTakesTurns(t *testing.T) {
 // The session list carries the pending restore on the wire, and a list built again says the same.
 func TestModelRestoreOnTheWire(t *testing.T) {
 	e := newRestoreEnv(t, rsUser, rsRefusal, rsNotFound)
-	e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home)})
+	recordtest.Put(e.n.state, rsID, recordtest.Row{Cwd: identity.AssistantDir(e.n.home)})
 	if _, err := e.n.restoreModel(context.Background(), rsID); err != nil {
 		t.Fatal(err)
 	}
@@ -639,7 +640,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newRestoreEnv(t, rsUser, rsReplyOld)
-			e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home), IsMain: true})
+			recordtest.Put(e.n.state, rsID, recordtest.Row{Cwd: identity.AssistantDir(e.n.home), IsMain: true})
 			e.n.processes.PutMark(markRecords{e.n}, rsID, &proto.ModelRecovery{From: "configured-model", To: "fallback-model", At: time.Now().UTC()})
 			var p *nodeassistant.Process
 			var counter *stopCounter

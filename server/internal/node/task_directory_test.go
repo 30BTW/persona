@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 func TestTaskDirectoryValidationNeverCreates(t *testing.T) {
@@ -46,7 +48,7 @@ func TestTaskResumeDoesNotChangeDirectoryOrLauncher(t *testing.T) {
 	n, _ := testNode(t)
 	first, second := t.TempDir(), t.TempDir()
 	id := newUUID()
-	n.state.put(id, sessionState{Cwd: first, Launcher: "claude"})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: first, Launcher: "claude"})
 	for _, launcher := range []string{"", "claude"} {
 		if err := n.checkTaskDirectory(id, first, launcher); err != nil {
 			t.Fatalf("valid resume with launcher %q refused: %v", launcher, err)

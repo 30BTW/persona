@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -97,7 +98,7 @@ func TestAgyInboxReadsOwnStepOutputs(t *testing.T) {
 	link(realBrain, filepath.Join(guestCfg, "brain"))
 
 	for _, id := range []string{sid, otherSid} {
-		n.state.put(id, sessionState{
+		recordtest.Put(n.state, id, recordtest.Row{
 			Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass,
 			Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
 		})

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -45,7 +46,7 @@ func checkControlState(t *testing.T, f *cliFixture, id, mode, effort string) {
 	if s := f.session(t, id); s.PermissionMode != mode || s.Effort != effort {
 		t.Fatalf("shown settings: mode %q effort %q, want %q %q", s.PermissionMode, s.Effort, mode, effort)
 	}
-	st, ok := f.n.state.get(id)
+	st, ok := recordtest.Get(f.n.state, id)
 	if !ok || st.AppMode != mode || st.AppEffort != effort || st.ModelEffort != effort {
 		t.Fatalf("saved settings: mode %q effort %q model effort %q, want %q %q", st.AppMode, st.AppEffort, st.ModelEffort, mode, effort)
 	}
@@ -134,7 +135,7 @@ func TestAssistantControlWaitsForMatchingResponse(t *testing.T) {
 	if s := f.session(t, id); s.PermissionMode != "default" {
 		t.Fatalf("unconfirmed mode shown: %q", s.PermissionMode)
 	}
-	if st, _ := f.n.state.get(id); st.AppMode != "default" {
+	if st, _ := recordtest.Get(f.n.state, id); st.AppMode != "default" {
 		t.Fatalf("unconfirmed mode persisted: %q", st.AppMode)
 	}
 	if err := os.Remove(filepath.Join(f.dir, "control-hold")); err != nil {
@@ -162,7 +163,7 @@ func TestAssistantControlExit(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatal("waited for the caller's deadline after claude exited")
 	}
-	if st, _ := f.n.state.get(id); st.AppMode != "default" {
+	if st, _ := recordtest.Get(f.n.state, id); st.AppMode != "default" {
 		t.Fatalf("mode after exit: %q", st.AppMode)
 	}
 	if nowOf(p).Mode != "default" || p.EditBlocked() {
@@ -191,7 +192,7 @@ func TestAssistantControlCancellationStopsProcess(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the unconfirmed process could still apply a late setting")
 	}
-	if st, _ := f.n.state.get(id); st.AppEffort != "medium" || st.ModelEffort != "medium" {
+	if st, _ := recordtest.Get(f.n.state, id); st.AppEffort != "medium" || st.ModelEffort != "medium" {
 		t.Fatalf("saved effort after cancellation: %q, model %q", st.AppEffort, st.ModelEffort)
 	}
 	if nowOf(p).Effort != "medium" || p.EditBlocked() {
@@ -214,7 +215,7 @@ func TestAssistantControlPendingModeThenBypass(t *testing.T) {
 		t.Fatalf("bypass overtook an unconfirmed mode: %v", err)
 	case <-time.After(30 * time.Millisecond):
 	}
-	if st, _ := f.n.state.get(id); st.AppMode != "default" {
+	if st, _ := recordtest.Get(f.n.state, id); st.AppMode != "default" {
 		t.Fatalf("a queued mode was recorded before the current request finished: %q", st.AppMode)
 	}
 	if err := os.Remove(filepath.Join(f.dir, "control-hold")); err != nil {
@@ -233,7 +234,7 @@ func TestAssistantControlPendingModeThenBypass(t *testing.T) {
 	if mode, _ := f.n.modesOf(id); mode != proto.ModeBypass {
 		t.Fatalf("old ACK replaced the later selection: %q", mode)
 	}
-	if st, _ := f.n.state.get(id); st.AppMode != proto.ModeBypass {
+	if st, _ := recordtest.Get(f.n.state, id); st.AppMode != proto.ModeBypass {
 		t.Fatalf("later bypass selection not saved: %q", st.AppMode)
 	}
 	if nowOf(p).Mode != "plan" || !p.Alive() {

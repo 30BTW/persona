@@ -10,6 +10,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 )
@@ -54,7 +56,7 @@ func TestOrcaTaskWorkspaceGroupsThreeAgentsAndKeepsUserTerminal(t *testing.T) {
 			t.Fatalf("start %s: %v", member.name, err)
 		}
 		placement, _ := result["task_workspace"].(map[string]any)
-		st, _ := w.n.state.get(member.id)
+		st, _ := recordtest.Get(w.n.state, member.id)
 		if placement["workspace_id"] != w.src || placement["task_id"] != task || st.OrcaTerminal == nil || st.OrcaTerminal.TaskID != task {
 			t.Fatalf("%s placement = %v, ownership = %+v", member.name, placement, st.OrcaTerminal)
 		}
@@ -89,7 +91,7 @@ func TestOrcaTaskWorkspaceGroupsThreeAgentsAndKeepsUserTerminal(t *testing.T) {
 	if err := w.n.refreshHosts(t.Context(), h); err != nil {
 		t.Fatal(err)
 	}
-	h.inspectCloseShell = func(_ context.Context, o orcaTerminalOwner, _ int) (orcaShell, bool) {
+	h.inspectCloseShell = func(_ context.Context, o recordwire.OrcaTerminal, _ int) (orcaShell, bool) {
 		cwd, ok := dirs[o.Handle]
 		return orcaShell{pid: 42, start: "shell", cwd: cwd}, ok
 	}

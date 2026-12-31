@@ -229,11 +229,11 @@ func (n *Node) paneFromMetadata(id string) string {
 		}
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && st.Pane != "" {
+		if st, ok := n.state.Get(id); ok && st.Pane() != "" {
 			for _, layout := range v.Layouts() {
 				for p := range layout.Panes() {
-					if p.PaneID == st.Pane {
-						return st.Pane
+					if p.PaneID == st.Pane() {
+						return st.Pane()
 					}
 				}
 			}
@@ -626,8 +626,8 @@ func (n *Node) queueModeRestart(ctx context.Context, id, mode string) error {
 		n.logf("session %s: restart in permission mode %s refused: its launcher is not known", id, mode)
 		return errRestartProcessUnknown
 	}
-	prev, _ := n.state.get(id)
-	if err := n.claudeStartSignInRefusal(ctx, own, modelExecution{Execution: n.ranExecution(id, launchRestoreOf(prev)).Execution}); err != nil {
+	prev, _ := n.state.Get(id)
+	if err := n.claudeStartSignInRefusal(ctx, own, modelExecution{Execution: n.ranExecution(id, prev.LaunchRestore()).Execution}); err != nil {
 		return err
 	}
 	n.terminalEdits().DropPermission(id, mode)
@@ -655,8 +655,8 @@ func (n *Node) restartInMode(ctx context.Context, id, mode string) error {
 	if !known || cwd == "" {
 		return modelswitch.SwitchUnsupported("Persona cannot tell the launcher or the folder to resume it with")
 	}
-	st, had := n.state.get(id)
-	prev, resume := launchRestoreOf(st), n.resumeWith(id, sendOpts{})
+	st, had := n.state.Get(id)
+	prev, resume := st.LaunchRestore(), n.resumeWith(id, sendOpts{})
 	execution := n.ranExecution(id, prev).Execution
 	// The last look before the first Ctrl+C.
 	if why := n.switchBusy(ctx, id); why != "" {
@@ -712,10 +712,10 @@ func (n *Node) restartInMode(ctx context.Context, id, mode string) error {
 		return nil
 	}
 	n.logf("session %s: the agent did not come up in %s: %v", id, mode, startErr)
-	n.state.undoLaunchSwitch(id, prev, had, own)
+	n.state.UndoLaunchSwitch(id, prev, had, own)
 	if shells, dir, err = n.clearPane(wctx, id, n.stillOpen("claude"), a, h, ref); err == nil {
 		err = start(resume.mode, shells, dir)
-		n.state.undoLaunchSwitch(id, prev, had, own)
+		n.state.UndoLaunchSwitch(id, prev, had, own)
 	}
 	if err != nil {
 		return refusal(proto.CodeSwitchFailedStopped, fmt.Sprintf("the agent did not come up in %s (%v), nor again as before (%v); it has stopped", mode, startErr, err), nil)

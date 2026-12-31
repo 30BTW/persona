@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -76,7 +77,7 @@ func TestWriteBoundaryStartsAfterARestart(t *testing.T) {
 	}
 	n.loadWriteBoundaryStarts() // a new Node
 	for _, id := range []string{"conv", "other"} {
-		n.state.put(id, sessionState{Origin: "", OriginKnown: true}) // the main mark lost, as after a reconnect
+		recordtest.Put(n.state, id, recordtest.Row{Origin: "", OriginKnown: true}) // the main mark lost, as after a reconnect
 	}
 	ctx := context.Background()
 	main := modelExecution{IsMain: true}

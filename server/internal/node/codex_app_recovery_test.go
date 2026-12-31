@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -346,7 +347,7 @@ func TestCodexAppAutomaticResumeProvenanceAndConsumption(t *testing.T) {
 	if file := got(); !strings.Contains(strings.Join(file.Argv, " "), "resume "+startThread) || file.Prompt != "Un-draft the MR" {
 		t.Fatalf("unexpected start file: %+v", file)
 	}
-	if state, ok := n.state.get(startThread); !ok || state.StopCause != proto.StopUnknown {
+	if state, ok := recordtest.Get(n.state, startThread); !ok || state.StopCause != proto.StopUnknown {
 		t.Fatalf("state after successful resume: present=%t, stop cause=%s", ok, state.StopCause)
 	}
 	// The saved unknown stop survives the pane's exit and supersedes the completed rollout.
@@ -361,7 +362,7 @@ func TestCodexAppAutomaticResumeProvenanceAndConsumption(t *testing.T) {
 	if row.Capabilities.StopCause == proto.StopTaskCompleted {
 		t.Fatal("listing restored task_completed from the rollout after resume")
 	}
-	n.state.stopped(startThread, proto.StopUser)
+	n.state.Stopped(startThread, proto.StopUser)
 	if _, err := request(t, n, "session.start", map[string]any{
 		"resume_session_id": startThread, "prompt": "After user stop", "resume_automatic": true,
 	}); refusalCode(err) != "resume_not_allowed" {
@@ -405,8 +406,8 @@ func TestCodexAppAutomaticResumeSettlesAfterConsumingSavedStop(t *testing.T) {
 			path := writeCodexAppFinishedRollout(t, n.codexHome(), thread, cwd, 4*time.Hour)
 			n.registerCodex(n.codexHome(), thread, path)
 			if tc.savedStop {
-				n.state.put(thread, sessionState{Cwd: cwd, Launcher: "codex", StopCause: proto.StopTaskCompleted})
-			} else if _, ok := n.state.get(thread); ok {
+				recordtest.Put(n.state, thread, recordtest.Row{Cwd: cwd, Launcher: "codex", StopCause: proto.StopTaskCompleted})
+			} else if _, ok := recordtest.Get(n.state, thread); ok {
 				t.Fatal("rollout thread already has saved state before resume")
 			}
 			if cause := n.effectiveStopCause(thread); cause != proto.StopTaskCompleted {

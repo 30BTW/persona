@@ -9,41 +9,24 @@ import (
 )
 
 func TestRetryKeepPreservesLaterWrites(t *testing.T) {
-	var tasks []string
-	id, ws, host, label := "", "", "", ""
-	sw := &proto.PendingSwitch{}
-	queued := &recordwire.QueuedModel{}
-
-	before := NewRetryGroup(nil, "", "", "", "", nil, nil)
-	cur := NewRetryGroup([]string{"task-written-during-restart"}, "tid", "ws", "host", "label", sw, queued)
-
-	NewRetryFieldSet(&tasks, &id, &ws, &host, &label, &sw, &queued).Keep(cur, before)
-
-	if !slices.Equal(tasks, []string{"task-written-during-restart"}) {
-		t.Fatalf("tasks = %v, want the later write", tasks)
+	sw, queued := &proto.PendingSwitch{}, &recordwire.QueuedModel{}
+	cur := decodeRow(wireRow{Tasks: []string{"task-written-during-restart"}, TaskID: "tid", WorkspaceID: "ws", WorkspaceHost: "host", WorkspaceLabel: "label",
+		PendingSwitch: sw, PendingModel: queued})
+	var v row
+	v.keepDuringRetry(cur, row{})
+	got := encodeRow(v)
+	if !slices.Equal(got.Tasks, []string{"task-written-during-restart"}) {
+		t.Fatalf("tasks = %v, want the later write", got.Tasks)
 	}
-	if id != "tid" || ws != "ws" || host != "host" || label != "label" {
-		t.Fatalf("placement = %q/%q/%q/%q", id, ws, host, label)
+	if got.TaskID != "tid" || got.WorkspaceID != "ws" || got.WorkspaceHost != "host" || got.WorkspaceLabel != "label" {
+		t.Fatalf("placement = %q/%q/%q/%q", got.TaskID, got.WorkspaceID, got.WorkspaceHost, got.WorkspaceLabel)
 	}
-	if sw == nil || queued == nil {
+	if got.PendingSwitch != sw || got.PendingModel != queued {
 		t.Fatal("pending pair was not preserved")
 	}
-}
-
-func TestRetryResetUnchangedClearsSameSnapshotGroups(t *testing.T) {
-	tasks := []string{"old-task"}
-	sw := &proto.PendingSwitch{}
-	queued := &recordwire.QueuedModel{}
-
-	before := NewRetryGroup(tasks, "tid", "ws", "host", "label", sw, queued)
-	// The row still equals the snapshot: the new conversation resets them.
-	NewRetryFieldSet(&tasks, new(string), new(string), new(string), new(string), &sw, &queued).
-		ResetUnchanged(before, before)
-
-	if tasks != nil {
-		t.Fatalf("tasks = %v, want nil after reset", tasks)
-	}
-	if sw != nil || queued != nil {
-		t.Fatal("pending pair was not cleared")
+	// What did not change since the snapshot stays as the start wrote it.
+	var fresh row
+	if fresh.keepDuringRetry(cur, cur); encodeRow(fresh).TaskID != "" || encodeRow(fresh).Tasks != nil || encodeRow(fresh).PendingModel != nil {
+		t.Fatalf("an unchanged group was kept: %+v", encodeRow(fresh))
 	}
 }

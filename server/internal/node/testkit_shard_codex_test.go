@@ -12,6 +12,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"io"
@@ -177,22 +178,22 @@ func requireOfflineCodexFrame(t *testing.T, trace, method string, want map[strin
 	}
 }
 
-func installCodexTaskFixture(t *testing.T, n *Node, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, map[string]sessionState) {
+func installCodexTaskFixture(t *testing.T, n *Node, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, map[string]recordtest.Row) {
 	t.Helper()
 	return installCodexTaskFixtureOn(t, n, agentexec.CodexLink{Thread: testThread}, started...)
 }
 
 // installCodexTaskFixtureOn is installCodexTaskFixture with a connection that begins from link.
-func installCodexTaskFixtureOn(t *testing.T, n *Node, link agentexec.CodexLink, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, map[string]sessionState) {
+func installCodexTaskFixtureOn(t *testing.T, n *Node, link agentexec.CodexLink, started ...func(*procNow)) (*nodeassistant.Process, *nodeassistant.CodexConn, *fakeAppServer, map[string]recordtest.Row) {
 	t.Helper()
 	cwd := identity.AssistantDir(n.home)
 	p, conn, server := newFakeCodexOn(t, n, cwd, link, append([]func(*procNow){func(v *procNow) {
 		v.ID, v.Tasks, v.TasksObserved = testThread, []string{"watch CI"}, true
 	}}, started...)...)
 	n.processes.Register(p.ID(), "", p)
-	hub := map[string]sessionState{}
+	hub := map[string]recordtest.Row{}
 	tasksHub(t, n, hub)
-	n.state.put(p.ID(), sessionState{Cwd: cwd, Launcher: p.StartedWith().Launcher, Tasks: []string{"watch CI"}})
+	recordtest.Put(n.state, p.ID(), recordtest.Row{Cwd: cwd, Launcher: p.StartedWith().Launcher, Tasks: []string{"watch CI"}})
 	return p, conn, server, hub
 }
 
@@ -286,11 +287,11 @@ func awaitCodexTaskSync(t *testing.T, done <-chan struct{}) {
 	}
 }
 
-func assertCodexTaskInventory(t *testing.T, n *Node, p *nodeassistant.Process, hub map[string]sessionState, want []string, observed bool, revision uint64) {
+func assertCodexTaskInventory(t *testing.T, n *Node, p *nodeassistant.Process, hub map[string]recordtest.Row, want []string, observed bool, revision uint64) {
 	t.Helper()
 	_, run, _ := p.Stands()
 	_, got, _ := p.ObservedTasks()
-	state, _ := n.state.get(p.ID())
+	state, _ := recordtest.Get(n.state, p.ID())
 	if run.TasksObserved != observed || got != revision || !slices.Equal(run.Tasks, want) ||
 		!slices.Equal(state.Tasks, want) || !slices.Equal(hub[p.ID()].Tasks, want) {
 		t.Fatalf("observed=%t (want %t) revision=%d (want %d), memory=%v state=%v hub=%v (want %v)",
@@ -328,7 +329,7 @@ func clearCodexNode(t *testing.T) (*Node, *fakeHerdr, string, string) {
 		f.reply("pane.process_info", foreground([2]string{"pwsh.exe", "pwsh.exe"}))
 	}
 	withShellLaunchers(t, "codex")
-	n.state.update(sidB, func(st *sessionState) bool {
+	recordtest.Edit(n.state, sidB, func(st *recordtest.Row) bool {
 		st.Pane, st.Model, st.ModelEffort, st.AppMode = clearPaneID, "gpt-6", "high", proto.ModeBypass
 		return true
 	})
@@ -368,7 +369,7 @@ func codexSwitchNode(t *testing.T) (n *Node, f *fakeHerdr, home, cwd string, unt
 	t.Helper()
 	n, f, home, cwd, _ = switchNode(t, proto.StatusIdle, longTurn)
 	until = time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	n.state.put(sidB, sessionState{Launcher: "codex", Cwd: cwd, StartedAt: until,
+	recordtest.Put(n.state, sidB, recordtest.Row{Launcher: "codex", Cwd: cwd, StartedAt: until,
 		EngineHistory: []proto.EngineLeg{{SessionID: sidA, Agent: "claude", Until: until}}})
 	// the Codex stretch's own words: what a switch back hands over (engineHandoff reads them)
 	writeRollout(t, home, sidB, cwd, until, until.Add(time.Minute),

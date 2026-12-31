@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -411,7 +412,7 @@ func TestRuntimeStartModel(t *testing.T) {
 	}
 }
 
-func TestRuntimeModeSwitchPatch(t *testing.T) {
+func TestRuntimeModelChange(t *testing.T) {
 	cases := []struct {
 		name                                      string
 		agent                                     string
@@ -499,9 +500,9 @@ func TestRuntimeModeSwitchPatch(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotM, gotE, gotFP, changed := RuntimeModeSwitchPatch(tc.agent, tc.curM, tc.curE, tc.curFP, tc.reqM, tc.reqE, tc.repM, tc.repE)
+			gotM, gotE, gotFP, changed := record.RuntimeModelPatch(tc.curM, tc.curE, tc.curFP, RuntimeModelChange(tc.agent, tc.reqM, tc.reqE, tc.repM, tc.repE))
 			if gotM != tc.wantM || gotE != tc.wantE || gotFP != tc.wantFP || changed != tc.wantChanged {
-				t.Fatalf("RuntimeModeSwitchPatch = (%q, %q, %q, %v), want (%q, %q, %q, %v)",
+				t.Fatalf("RuntimeModelPatch = (%q, %q, %q, %v), want (%q, %q, %q, %v)",
 					gotM, gotE, gotFP, changed, tc.wantM, tc.wantE, tc.wantFP, tc.wantChanged)
 			}
 		})
@@ -586,7 +587,7 @@ func TestInheritedModelProperties(t *testing.T) {
 		if eff != "" && eff != stateEffort {
 			t.Fatalf("unexpected effort mutation: got %q, stateEffort=%q", eff, stateEffort)
 		}
-		if strings.TrimSpace(stateModel) != "" && (got == "" || !sameLaunchModel(got, stateModel)) {
+		if strings.TrimSpace(stateModel) != "" && (got == "" || !record.SameLaunchModel(got, stateModel)) {
 			if eff != "" {
 				t.Fatalf("stale effort leaked: inherited=%q stateModel=%q stateEffort=%q got=%q",
 					got, stateModel, stateEffort, eff)
@@ -596,7 +597,7 @@ func TestInheritedModelProperties(t *testing.T) {
 					got, stateModel, stateFP, fp)
 			}
 		}
-		if strings.TrimSpace(stateModel) != "" && got != "" && sameLaunchModel(got, stateModel) {
+		if strings.TrimSpace(stateModel) != "" && got != "" && record.SameLaunchModel(got, stateModel) {
 			if eff != stateEffort {
 				t.Fatalf("matching model effort dropped: inherited=%q stateModel=%q stateEffort=%q got=%q",
 					got, stateModel, stateEffort, eff)
@@ -626,14 +627,14 @@ func TestInheritedModelProperties(t *testing.T) {
 			t.Fatalf("KeepRuntimeDefaultModel disagreed between empty string and default alias for agent=%q", agent)
 		}
 
-		// Invariant 7: Cursor ACP RuntimeModeSwitchPatch never clears currentModel on an unapplied model="default"
+		// Invariant 7: Cursor ACP RuntimeModelPatch never clears currentModel on an unapplied model="default"
 		// request and always records the bridge's confirmed (repModel, repEffort) readback when present.
 		if preferCanonicalRuntimeModel(agent) {
 			repE := effortGen.Draw(t, "cursorRepEffort")
 			reqE := effortGen.Draw(t, "cursorReqEffort")
 			curM := cleanInheritedModel(stateModel)
 			repM := cleanInheritedModel(reportedModel)
-			gotM, gotE, _, _ := RuntimeModeSwitchPatch(agent, curM, stateEffort, stateFP, "default", reqE, repM, repE)
+			gotM, gotE, _, _ := record.RuntimeModelPatch(curM, stateEffort, stateFP, RuntimeModelChange(agent, "default", reqE, repM, repE))
 			if repM != "" && gotM != repM {
 				t.Fatalf("cursor model=default ignored bridge reportedModel=%q: got %q", repM, gotM)
 			}

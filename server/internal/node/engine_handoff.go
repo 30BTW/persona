@@ -96,8 +96,8 @@ func (n *Node) agyHandoffConversation(id string) string {
 	}
 	stateLauncher := ""
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok {
-			stateLauncher = st.Launcher
+		if st, ok := n.state.Get(id); ok {
+			stateLauncher = st.Launcher()
 		}
 	}
 	if conv, ok := modelswitch.AgyManagedConversation(id, "", stateLauncher, n.isManagedAgyLauncher); ok {

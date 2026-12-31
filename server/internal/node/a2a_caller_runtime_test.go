@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -141,7 +142,7 @@ func TestA2AAgentCallerRuntimeAgyAndSecurityBoundaries(t *testing.T) {
 	setRuntimeConnPID(t, n, "agy-b", 2000)
 
 	// Mark sessAsst as an assistant conversation so non-assistant callers can never claim it.
-	n.state.put(sessAsst, sessionState{Cwd: identity.AssistantDir(n.home)})
+	recordtest.Put(n.state, sessAsst, recordtest.Row{Cwd: identity.AssistantDir(n.home)})
 	// Register a Codex thread victim so cross-runtime pivoting is tested.
 	n.codices = newCodexRegistry()
 	n.codices.threads[codexVictim] = codexSource{home: "/profiles/codex", thread: codexVictim}
@@ -454,7 +455,7 @@ func TestServeSockAgyAndCodexOnePasswordAndSecretStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	publishRuntimeSessions(t, n, agyRt, sessA, sessAsst)
-	n.state.put(sessAsst, sessionState{Cwd: identity.AssistantDir(n.home)})
+	recordtest.Put(n.state, sessAsst, recordtest.Row{Cwd: identity.AssistantDir(n.home)})
 
 	origLineage := nodeLineage
 	t.Cleanup(func() { nodeLineage = origLineage })

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,7 +25,7 @@ func TestPlanHookReportsSelectedMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := codexTestNode(t)
 			fh := withFakeHub(t, n)
-			n.state.put(decidedSession, sessionState{PlanThen: tc.then})
+			recordtest.Put(n.state, decidedSession, recordtest.Row{PlanThen: tc.then})
 			fh.answer = func(proto.Interaction) proto.Resolution {
 				r := proto.Resolution{Approve: &tc.approve, Mode: tc.explicit}
 				if tc.actor {

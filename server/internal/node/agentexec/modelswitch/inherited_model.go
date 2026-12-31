@@ -3,6 +3,8 @@ package modelswitch
 import (
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -110,7 +112,7 @@ func InheritedModelEffort(inheritedModel, stateModel, stateEffort string, sameMo
 		}
 		return stateEffort
 	}
-	if !sameLaunchModel(inheritedModel, stateModel) {
+	if !record.SameLaunchModel(inheritedModel, stateModel) {
 		return ""
 	}
 	return stateEffort
@@ -137,7 +139,7 @@ func InheritedModelFingerprint(inheritedModel, stateModel, stateFingerprint stri
 		}
 		return stateFingerprint
 	}
-	if !sameLaunchModel(inheritedModel, stateModel) {
+	if !record.SameLaunchModel(inheritedModel, stateModel) {
 		return ""
 	}
 	return stateFingerprint
@@ -171,72 +173,12 @@ func RuntimeStartModel(agent, requestedModel, reportedModel, insteadModel string
 	return rep
 }
 
-// RuntimeModeSwitchPatch computes the updated persisted (model, effort, fingerprint) after a runtime session.modes call
-// succeeds. requestedModel/requestedEffort are what the user asked the runtime to switch to; reportedModel/reportedEffort
-// are what the runtime confirmed in its response (which may be empty if the runtime only replied {"ok":true}).
-//
-//   - For canonical-readback runtimes (Cursor ACP), the bridge's confirmed (reportedModel, reportedEffort) reflects the
-//     actual session state (including ignoring an unapplied model="default" alias, where Cursor keeps its current model
-//     and may still apply a requested effort). Only when both reported fields are empty do we fall back to a non-default
-//     requestedModel/requestedEffort.
-//   - For all other runtimes, a requested model takes precedence over a gateway-echoed reportedModel so #10125 is
-//     preserved, and an explicit default alias clears Model and stale ModelEffort.
-//   - Any model change clears stale ModelFingerprint.
-func RuntimeModeSwitchPatch(agent, currentModel, currentEffort, currentFingerprint, requestedModel, requestedEffort, reportedModel, reportedEffort string) (model, effort, fingerprint string, changed bool) {
-	reqRaw := strings.TrimSpace(requestedModel)
-	reqModel := cleanInheritedModel(reqRaw)
-	reqEffort := strings.TrimSpace(requestedEffort)
-	repModel := cleanInheritedModel(reportedModel)
-	repEffort := strings.TrimSpace(reportedEffort)
-
-	model, effort, fingerprint = currentModel, currentEffort, currentFingerprint
-	if preferCanonicalRuntimeModel(agent) {
-		switch {
-		case repModel != "" || repEffort != "":
-			if repModel != "" {
-				model = repModel
-			}
-			effort = repEffort
-		case reqModel != "":
-			model = reqModel
-			if !sameLaunchModel(model, currentModel) && reqEffort == "" {
-				effort = ""
-			}
-			if reqEffort != "" {
-				effort = reqEffort
-			}
-		case reqEffort != "":
-			effort = reqEffort
-		}
-		if model != currentModel && !sameLaunchModel(model, currentModel) {
-			fingerprint = ""
-		}
-		return model, effort, fingerprint, model != currentModel || effort != currentEffort || fingerprint != currentFingerprint
+// RuntimeModelChange is what a runtime's answer to a session.modes call says of its model, for the session's record
+// (record.RuntimeModelPatch): requested is what the user asked for, reported what the runtime confirmed.
+func RuntimeModelChange(agent, requestedModel, requestedEffort, reportedModel, reportedEffort string) recordwire.RuntimeModel {
+	return recordwire.RuntimeModel{
+		Readback: preferCanonicalRuntimeModel(agent), Asked: strings.TrimSpace(requestedModel) != "",
+		RequestedModel: cleanInheritedModel(requestedModel), RequestedEffort: requestedEffort,
+		Model: cleanInheritedModel(reportedModel), Effort: reportedEffort,
 	}
-
-	switch {
-	case reqRaw != "":
-		model = reqModel
-		if !sameLaunchModel(model, currentModel) && reqEffort == "" && repEffort == "" {
-			effort = ""
-		}
-	case repModel != "":
-		model = repModel
-		if !sameLaunchModel(model, currentModel) && reqEffort == "" && repEffort == "" {
-			effort = ""
-		}
-	}
-	if eff := firstNonEmpty(repEffort, reqEffort); eff != "" {
-		effort = eff
-	}
-	if model != currentModel && !sameLaunchModel(model, currentModel) {
-		fingerprint = ""
-	}
-	return model, effort, fingerprint, model != currentModel || effort != currentEffort || fingerprint != currentFingerprint
-}
-
-func sameLaunchModel(a, b string) bool {
-	a = strings.TrimSpace(proto.TrimModelWindow(a))
-	b = strings.TrimSpace(proto.TrimModelWindow(b))
-	return a != "" && b != "" && strings.EqualFold(a, b)
 }

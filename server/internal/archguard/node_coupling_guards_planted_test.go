@@ -17,14 +17,11 @@ const codexName = "codex"
 const codexAlias = codexName
 const codexThrough = string(codexName)
 
-type sessionState struct{ Launcher string }
-type stateFile struct{}
+type store struct{}
 
-func (s *stateFile) update(id string, change func(*sessionState) bool) bool { return true }
-func (s *stateFile) put(id string, v sessionState) bool                 { return true }
-func (s *stateFile) Get() string                                        { return "" }
+func (s *store) Get() string { return "" }
 
-type Node struct{ state *stateFile }
+type Node struct{ state *store }
 type modes struct{ Codex int }
 type watch struct{ agy bool }
 
@@ -55,10 +52,6 @@ func (n *Node) work(x, kind string) {
 	case "agy":
 	case "codex-app":
 	}
-	n.state.update("id", func(v *sessionState) bool { return true })
-	stored := func(v *sessionState) bool { return true }
-	n.state.update("id", stored)
-	n.state.put("id", sessionState{})
 	_ = modes{}.Codex != nil
 	_ = watch{}.agy != nil
 }
@@ -79,7 +72,6 @@ func TestSeam(t *testing.T) {
 
 var plantedAllowed = map[string]int{
 	"agy": 1, "claude": 1, "codex": 3,
-	recordClosuresKey: 1, recordPutsKey: 1,
 	glueForwardersKey: 2, glueAliasesKey: 3, glueHooksKey: 1,
 }
 
@@ -103,10 +95,10 @@ func plantedInput(key string, now int) ratchetInput {
 func TestNodeCouplingPlanted(t *testing.T) {
 	counts := plantedScan(t, plantedProd, plantedTest)
 	want := nodeRootCounts{
-		cli:      map[string]int{"agy": 1, "claude": 1, "codex": 3},
-		closures: 1, puts: 1, forward: 2, aliases: 3, hooks: 1,
+		cli:     map[string]int{"agy": 1, "claude": 1, "codex": 3},
+		forward: 2, aliases: 3, hooks: 1,
 	}
-	if !maps.Equal(counts.cli, want.cli) || counts.closures != want.closures || counts.puts != want.puts ||
+	if !maps.Equal(counts.cli, want.cli) ||
 		counts.forward != want.forward || counts.aliases != want.aliases || counts.hooks != want.hooks {
 		t.Fatalf("counts = %+v, want %+v (hooks must exclude the alive function and local shadows)", counts, want)
 	}
@@ -146,20 +138,6 @@ func TestNodeCouplingPlanted(t *testing.T) {
 	}
 	switch kind {`, 1),
 			want: []string{"node-cli-name-judgements-only-shrink kimi", "allows 0"},
-		},
-		{
-			name: "one more closure", key: recordClosuresKey, now: 2,
-			prod: strings.Replace(plantedProd, `	n.state.update("id", stored)`,
-				`	n.state.update("id", stored)
-	n.state.update("id", func(v *sessionState) bool { return true })`, 1),
-			want: []string{recordClosuresKey, "2 now", "allows 1"},
-		},
-		{
-			name: "one more whole put", key: recordPutsKey, now: 2,
-			prod: strings.Replace(plantedProd, `	n.state.put("id", sessionState{})`,
-				`	n.state.put("id", sessionState{})
-	n.state.put("id", sessionState{})`, 1),
-			want: []string{recordPutsKey, "2 now", "allows 1"},
 		},
 		{
 			name: "one more forwarder", key: glueForwardersKey, now: 3,
@@ -231,7 +209,7 @@ func TestOther(t *testing.T) { otherSeam = "x" }
 	// Renaming the file and moving a function to another file in the package change nothing.
 	renamed := map[string][]byte{"renamed.go": []byte(plantedProd), "renamed_test.go": []byte(plantedTest)}
 	got := plantedScan(t, string(renamed["renamed.go"]), string(renamed["renamed_test.go"]))
-	if !maps.Equal(got.cli, want.cli) || got.closures != 1 || got.puts != 1 || got.forward != 2 || got.aliases != 3 || got.hooks != 1 {
+	if !maps.Equal(got.cli, want.cli) || got.forward != 2 || got.aliases != 3 || got.hooks != 1 {
 		t.Errorf("rename changed counts: %+v", got)
 	}
 	at := strings.Index(plantedProd, "func (n *Node) viaField()")
@@ -266,7 +244,7 @@ type anotherOutside = proto.IP`, 1), plantedTest)
 
 // TestRatchetBaseComparison covers the pure merge-base rules for one key of each group.
 func TestRatchetBaseComparison(t *testing.T) {
-	keys := []string{"codex", recordClosuresKey, glueForwardersKey}
+	keys := []string{"codex", glueForwardersKey}
 	for _, key := range keys {
 		def := ratchetKeyByName[key]
 		t.Run(key, func(t *testing.T) {

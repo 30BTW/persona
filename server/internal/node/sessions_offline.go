@@ -159,7 +159,7 @@ func (n *Node) scanOffline() []proto.Session {
 		inDesktop := desktop.Listed(id)
 		age := time.Since(st.ModTime())
 		if !inDesktop && (age > sessionexec.SpaceOfflineWindow ||
-			(st.Size() < 2048 && !forked[id] && (!ownedOnly || !n.state.ownsLaunch(id)))) {
+			(st.Size() < 2048 && !forked[id] && (!ownedOnly || !n.state.OwnsLaunch(id)))) {
 			continue
 		}
 		// Whether p is this node's own assistant conversation, another platform's run (agentfilters.go) or a
@@ -194,8 +194,8 @@ func (n *Node) scanOffline() []proto.Session {
 		}
 		var stateCwd string
 		if n.state != nil {
-			if state, ok := n.state.get(id); ok {
-				stateCwd = state.Cwd
+			if state, ok := n.state.Get(id); ok {
+				stateCwd = state.Cwd()
 			}
 		}
 		switch sessionexec.OfflineBucket(age, stateCwd, assistantSpace, base) {
@@ -239,7 +239,7 @@ func (n *Node) scanOffline() []proto.Session {
 		if !keep[id] && !forked[id] && desktop.Hidden(id, shown) {
 			continue // an archived session of the desktop app, or a transcript its session went on from
 		}
-		owned := ownedOnly && n.state.ownsLaunch(id)
+		owned := ownedOnly && n.state.OwnsLaunch(id)
 		if counted[c.count] >= limit[c.count] && (!owned || ownedCounted[c.count] >= limit[c.count]) {
 			continue
 		}
@@ -285,7 +285,7 @@ func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *listRound) []
 	if n.state == nil || n.codices == nil {
 		return nil
 	}
-	cwds := n.state.codexAssistantCwds()
+	cwds := n.state.CodexAssistantCwds()
 	keep := n.listPolicy.KeepSnapshot()
 	type cand struct {
 		id, path, cwd string
@@ -369,8 +369,8 @@ func (n *Node) assistantHome(id, cwd string) string {
 	if n.state == nil {
 		return cwd
 	}
-	if st, ok := n.state.get(id); ok && (identity.IsAssistantDir(st.Cwd) || identity.InSpace(st.Cwd)) && !n.unlistedAssistantDir(st.Cwd) {
-		return st.Cwd
+	if st, ok := n.state.Get(id); ok && (identity.IsAssistantDir(st.Cwd()) || identity.InSpace(st.Cwd())) && !n.unlistedAssistantDir(st.Cwd()) {
+		return st.Cwd()
 	}
 	return cwd
 }

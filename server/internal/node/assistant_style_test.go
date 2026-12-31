@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -101,7 +102,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 	// No card: Claude gets the supervision policy alone.
 	plain := send("", "Ordinary chat", map[string]any{"supervision_instructions": policy})
 	f.checkClaudeSystemPrompt(t, runtime.GOOS, policy)
-	if st, _ := f.n.state.get(plain); st.StyleInstructions != "" {
+	if st, _ := recordtest.Get(f.n.state, plain); st.StyleInstructions != "" {
 		t.Fatal("a conversation without a card stored one")
 	}
 
@@ -109,7 +110,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 	id := send("", "Toned chat", map[string]any{"supervision_instructions": policy, "style_instructions": testToneCard})
 	first := f.proc(id)
 	f.checkClaudeSystemPrompt(t, runtime.GOOS, nodeassistant.JoinInstructionRemainderAndPolicy(policy, testToneCard))
-	if st, _ := f.n.state.get(id); st.StyleInstructions != testToneCard || st.SupervisionInstructions != policy {
+	if st, _ := recordtest.Get(f.n.state, id); st.StyleInstructions != testToneCard || st.SupervisionInstructions != policy {
 		t.Fatal("state did not keep the card apart from the policy")
 	}
 
@@ -144,7 +145,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 	if args := f.file("cli-argv"); !strings.Contains(args, "--resume "+id) {
 		t.Fatalf("the cleared conversation did not resume: %q", args)
 	}
-	if st, _ := f.n.state.get(id); st.StyleInstructions != "" {
+	if st, _ := recordtest.Get(f.n.state, id); st.StyleInstructions != "" {
 		t.Fatal("state kept a cleared card")
 	}
 
@@ -170,7 +171,7 @@ func TestStyleInstructionsNeverReachAGuest(t *testing.T) {
 	if nowOf(f.proc(id)).Model.StyleInstructions != "" {
 		t.Fatal("a guest's process holds a card")
 	}
-	if st, _ := f.n.state.get(id); st.StyleInstructions != "" {
+	if st, _ := recordtest.Get(f.n.state, id); st.StyleInstructions != "" {
 		t.Fatal("a guest's state holds a card")
 	}
 }
@@ -251,7 +252,7 @@ func TestStyleInstructionsSurviveCompaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.idle(t, id)
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			if got := nowOf(f.proc(id)).Model.StyleInstructions; got != tc.want || st.StyleInstructions != tc.want {
 				t.Fatalf("card in process %q, state %q, want %q", got, st.StyleInstructions, tc.want)
 			}
@@ -336,7 +337,7 @@ func TestStyleInstructionsNeverReachAnAgentStart(t *testing.T) {
 		t.Fatalf("an Agent's start carried the card: %q %q", ran, *cmds)
 	}
 	s := decodeSessions(t, []any{res["session"]})[0]
-	if st, ok := n.state.get(s.SessionID); !ok || st.StyleInstructions != "" || st.TaskInstructions != rules {
+	if st, ok := recordtest.Get(n.state, s.SessionID); !ok || st.StyleInstructions != "" || st.TaskInstructions != rules {
 		t.Fatalf("an Agent's state = %+v", st)
 	}
 	if raw, err := os.ReadFile(n.codexPath(s.SessionID)); err == nil && strings.Contains(string(raw), "tone-card") {
@@ -387,7 +388,7 @@ func TestRuntimeStyleInstructionsJoinPolicyAndNeverRefuse(t *testing.T) {
 	if got := carried(host.got("session.send")[0]); got != joined {
 		t.Fatalf("session.send carried %q", got)
 	}
-	if st, _ := n.state.get(sid); st.SupervisionInstructions != policy || st.StyleInstructions != testToneCard {
+	if st, _ := recordtest.Get(n.state, sid); st.SupervisionInstructions != policy || st.StyleInstructions != testToneCard {
 		t.Fatalf("state mixed the policy and the card: %+v", st)
 	}
 	// The card can change only at an opening refresh.
@@ -408,7 +409,7 @@ func TestRuntimeStyleInstructionsJoinPolicyAndNeverRefuse(t *testing.T) {
 	if got := carried(host.got("session.send")[2]); got != policy {
 		t.Fatalf("the cleared card did not land once idle: %q", got)
 	}
-	if st, _ := n.state.get(sid); st.SupervisionInstructions != policy || st.StyleInstructions != "" {
+	if st, _ := recordtest.Get(n.state, sid); st.SupervisionInstructions != policy || st.StyleInstructions != "" {
 		t.Fatalf("state after the card was cleared: %+v", st)
 	}
 }

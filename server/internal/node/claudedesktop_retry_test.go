@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 func desktopRetryTerminalCall(f *fakeHerdr) string {
@@ -74,7 +75,7 @@ func TestClaudeDesktopOpenFailureNeverResumesTerminal(t *testing.T) {
 			first, _ := useDesktopDirs(t)
 			n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, home, sidA, time.Now(), fmt.Sprintf(`{"type":"user","cwd":%q,"sessionId":%q,"message":{"role":"user","content":"hello"}}`, home, sidA)))
 			if pending {
-				n.state.put(sidA, sessionState{Launcher: claudeDesktopLauncher, Cwd: home})
+				recordtest.Put(n.state, sidA, recordtest.Row{Launcher: claudeDesktopLauncher, Cwd: home})
 			} else {
 				writeDesktopEntry(t, first, sidA, sidA, false, nil, "")
 			}
@@ -115,7 +116,7 @@ func TestClaudeDesktopPendingImportChecksBeforeOpening(t *testing.T) {
 			n, home := testNode(t)
 			noPaneEnv(t)
 			first, _ := useDesktopDirs(t)
-			n.state.put(sidA, sessionState{Launcher: claudeDesktopLauncher, Cwd: home})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: claudeDesktopLauncher, Cwd: home})
 			switch tc.name {
 			case "open elsewhere":
 				writeOutsideClaude(t, home, sidA, "cli", "idle", nil, nil)
@@ -153,8 +154,8 @@ func TestClaudeDesktopPendingImportWaitsForPersistedOwnership(t *testing.T) {
 	n, home := testNode(t)
 	noPaneEnv(t)
 	useDesktopDirs(t)
-	n.state.beginLoad()
-	defer n.state.endLoad()
+	n.state.BeginLoad()
+	defer n.state.EndLoad()
 	opened := make(chan string, 1)
 	t.Cleanup(desktop.OverrideOpenLinkForTest(func(_ context.Context, link string) error {
 		opened <- link
@@ -178,8 +179,8 @@ func TestClaudeDesktopPendingImportWaitsForPersistedOwnership(t *testing.T) {
 		t.Fatal("send opened the app before ownership loaded")
 	case <-time.After(100 * time.Millisecond):
 	}
-	n.state.merge(map[string]sessionState{sidA: {Launcher: claudeDesktopLauncher, Cwd: home}})
-	n.state.endLoad()
+	recordtest.Load(n.state, map[string]recordtest.Row{sidA: {Launcher: claudeDesktopLauncher, Cwd: home}})
+	n.state.EndLoad()
 	select {
 	case got := <-done:
 		if !got.handled || refusalCode(got.err) != desktop.DesktopOpenFailedCode {

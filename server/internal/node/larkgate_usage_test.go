@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -188,7 +189,7 @@ func TestCommandGateUsageLeavesProxyWritesUnapproved(t *testing.T) {
 
 func TestCommandGateUsageRuntimeTool(t *testing.T) {
 	n, fh, cwd := commandGateUsageNode(t)
-	n.state.put(testThread, sessionState{Cwd: cwd})
+	recordtest.Put(n.state, testThread, recordtest.Row{Cwd: cwd})
 	res := n.assistantGateTool(context.Background(), &n.policyConfig().Gates[0], testThread, json.RawMessage(`{"args":["--help"]}`))
 	if out := resultText(res); !strings.HasPrefix(out, "usage: ats METHOD PATH") || strings.Contains(out, "script argument") || len(fh.interactions()) != 0 {
 		t.Fatalf("result=%q cards=%d, want usage without running the skill or asking for permission", out, len(fh.interactions()))
@@ -198,7 +199,7 @@ func TestCommandGateUsageRuntimeTool(t *testing.T) {
 func TestCommandGateUsageRuntimeBash(t *testing.T) {
 	n, fh, cwd := commandGateUsageNode(t)
 	n.processes.Forget(testThread, "", n.processes.Session(testThread))
-	n.state.put(testThread, sessionState{Cwd: cwd})
+	recordtest.Put(n.state, testThread, recordtest.Row{Cwd: cwd})
 	ix := proto.Interaction{
 		SessionID: testThread, ToolName: "Bash", ExpiresAt: time.Now().Add(time.Minute),
 		ToolInput: json.RawMessage(`{"command":"ats --help"}`),

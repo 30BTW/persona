@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -92,7 +93,7 @@ func TestHerdrSetModelMapsATierAliasOnAGatewayProvider(t *testing.T) {
 			n, f, _ := herdrNode(t)
 			n.setManaged([]proto.ManagedLauncher{tc.l})
 			seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-			n.state.put(sidA, sessionState{Launcher: "gw", Cwd: "/tmp/m"})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "gw", Cwd: "/tmp/m"})
 			empty, emptyANSI := screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi")
 			f.setScreens("w1:p1", empty, emptyANSI)
 			f.after(func(c herdrCall) {
@@ -212,7 +213,7 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 	if got := shownModelOf(t, n); got != "opus" {
 		t.Fatalf("shown once recorded: %q", got)
 	}
-	if got := n.ranExecution(sidA, launchRestoreOf(sessionState{})).Model; got != "opus" {
+	if got := n.ranExecution(sidA, recordtest.View(t, sidA, recordtest.Row{}).LaunchRestore()).Model; got != "opus" {
 		t.Fatalf("the pick a later start goes on with: %q", got)
 	}
 	n.mu.Lock()

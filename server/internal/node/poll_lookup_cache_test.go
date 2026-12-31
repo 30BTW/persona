@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -546,7 +547,7 @@ func BenchmarkListAssistantChecks(b *testing.B) {
 		id := "agy-" + conversation
 		room := filepath.Join(roomRoot, conversation)
 		mkdir(room)
-		n.state.put(id, sessionState{Cwd: room, Launcher: agyAgent})
+		recordtest.Put(n.state, id, recordtest.Row{Cwd: room, Launcher: agyAgent})
 		fixture[i] = proto.Session{SessionID: id, Cwd: room, Agent: agyAgent, SourceKind: proto.SourceRuntime, Status: proto.StatusDone, UpdatedAt: now}
 	}
 	n.runtimes = newRuntimeRegistry()
@@ -564,7 +565,7 @@ func BenchmarkListAssistantChecks(b *testing.B) {
 			b.Fatal(err)
 		}
 		n.localTranscripts.Paths().SetNow(id, path)
-		n.state.put(id, sessionState{Cwd: cwd})
+		recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd})
 		fixture[runtimeCount+i] = proto.Session{SessionID: id, Cwd: cwd, Agent: "claude", Status: proto.StatusOffline}
 	}
 

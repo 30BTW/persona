@@ -18,6 +18,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -59,23 +60,23 @@ func TestOfflineCodexAssistantColdOpaqueSend(t *testing.T) {
 	}
 	writeOfflineAssistantHeader(t, profile, raw, cwd, map[string]any{"source": "vscode"})
 	var persisted []byte
-	n.state.persist = func(_ string, row sessionState) {
+	recordtest.OnSave(n.state, func(_ string, row recordtest.Row) {
 		var err error
 		persisted, err = json.Marshal(row)
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	n.state.merge(map[string]sessionState{id: {Launcher: "codex", OriginKnown: true}})
+	})
+	recordtest.Load(n.state, map[string]recordtest.Row{id: {Launcher: "codex", OriginKnown: true}})
 	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 1 || rows[0].SessionID != id || rows[0].Cwd != cwd {
 		t.Fatalf("initial list = %+v", rows)
 	}
-	var saved sessionState
+	var saved recordtest.Row
 	if err := json.Unmarshal(persisted, &saved); err != nil || saved.Cwd != cwd {
 		t.Fatalf("expected a persisted Cwd after listing, got %+v (%v)", saved, err)
 	}
-	n.state = newState()
-	n.state.merge(map[string]sessionState{id: saved})
+	n.state = newRecords()
+	recordtest.Load(n.state, map[string]recordtest.Row{id: saved})
 	clearOfflineCodexSources(n)
 	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 1 || rows[0].SessionID != id || rows[0].Cwd != cwd {
 		t.Fatalf("list with persisted Cwd and cold registry = %+v", rows)
@@ -118,7 +119,7 @@ func TestOfflineCodexAssistantSameThreadInTwoHomes(t *testing.T) {
 	if got := n.registerCodex(homeB, raw, pathB); got == "" || got == raw {
 		t.Fatalf("alternate home registry ID = %q, want an opaque ID", got)
 	}
-	n.state.put(raw, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+	recordtest.Put(n.state, raw, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	if _, err := requestCtx(t, ctx, n, "session.send", map[string]any{"session_id": raw, "text": "Continue in A"}); err != nil {
@@ -191,7 +192,7 @@ func TestOfflineCodexAssistantColdArchivedLegacyHome(t *testing.T) {
 			if path := writeOfflineAssistantHeader(t, profileB, testThread, t.TempDir(), nil); rolloutThreadID(homeB, path) != testThread {
 				t.Fatal("alternate home fixture has no colliding raw ID")
 			}
-			n.state.put(testThread, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+			recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 			clearOfflineCodexSources(n)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
@@ -230,7 +231,7 @@ func TestOfflineCodexAssistantKnownOpaqueRolloutRemoved(t *testing.T) {
 	if id == "" || id == testThread || n.transcriptPath(id) != path {
 		t.Fatalf("failed to install readable opaque conversation %q", id)
 	}
-	n.state.put(id, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 	if err := os.Rename(path, filepath.Join(t.TempDir(), "moved.jsonl")); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +296,7 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 			n.configureCodex(proto.CodexConfig{})
 			cwd := filepath.Join(n.dir, identity.HealthDirName(manager))
 			writeOfflineAssistantHeader(t, n.home, testThread, cwd, nil)
-			n.state.put(testThread, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+			recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 			if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": manager}); err != nil {
 				t.Fatal(err)
 			}
@@ -350,7 +351,7 @@ func TestOfflineCodexAssistantColdOperationsRejectUnownedCwd(t *testing.T) {
 	if n.registerCodex(n.legacyCodexHome(), testThread, path) != testThread {
 		t.Fatal("failed to register the inaccessible rollout")
 	}
-	n.state.put(testThread, sessionState{Launcher: "codex", OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", OriginKnown: true})
 	if err := os.MkdirAll(n.assistantFallbackDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +362,7 @@ func TestOfflineCodexAssistantColdOperationsRejectUnownedCwd(t *testing.T) {
 			}); !errors.Is(err, errAssistantDirectoryUnverified) {
 				t.Fatalf("%s returned %v", method, err)
 			}
-			if st, _ := n.state.get(testThread); st.Cwd != "" {
+			if st, _ := recordtest.Get(n.state, testThread); st.Cwd != "" {
 				t.Fatalf("refused operation persisted cwd %q", st.Cwd)
 			}
 			requireNoOfflineCodexFrames(t, trace)
@@ -373,7 +374,7 @@ func TestOfflineCodexAssistantRejectsUnmappedOpaqueID(t *testing.T) {
 	n, trace := offlineCodexProcessTest(t, testThread)
 	id := codexSourceID(filepath.Join(t.TempDir(), ".codex"), testThread, n.codexHome())
 	cwd := identity.HealthDir(n.home)
-	n.state.put(id, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 	if _, err := n.admitAssistant(t.Context(), assistantMessage{id: id, text: "Do not send"}); !errors.Is(err, errCodexAssistantThreadUnresolved) {
 		t.Fatalf("unmapped public ID returned %v", err)
 	}
@@ -389,11 +390,11 @@ func TestOfflineCodexAssistantColdCompactAfterList(t *testing.T) {
 	n.configureCodex(proto.CodexConfig{})
 	cwd := identity.HealthDir(n.home)
 	writeOfflineAssistantHeader(t, n.home, testThread, cwd, nil)
-	n.state.put(testThread, sessionState{OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{OriginKnown: true})
 	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 1 || rows[0].SessionID != testThread {
 		t.Fatalf("list = %+v", rows)
 	}
-	if st, _ := n.state.get(testThread); st.Cwd != cwd || st.Launcher != "" {
+	if st, _ := recordtest.Get(n.state, testThread); st.Cwd != cwd || st.Launcher != "" {
 		t.Fatalf("state after listing = %+v", st)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

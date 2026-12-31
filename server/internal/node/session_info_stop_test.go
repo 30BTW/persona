@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/usagezst/zsttest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -43,7 +44,7 @@ func TestSessionInfoReportsSavedStopCause(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					if tc.saved {
-						n.state.put(remoteRaw, sessionState{Launcher: "codex", Cwd: n.home, StopCause: tc.cause})
+						recordtest.Put(n.state, remoteRaw, recordtest.Row{Launcher: "codex", Cwd: n.home, StopCause: tc.cause})
 					}
 					info, err := n.sessionInfo(t.Context(), remoteRaw)
 					if err != nil {
@@ -71,7 +72,7 @@ func stoppedCodexFixture(t *testing.T, ext string) (*Node, func(bool)) {
 	n.codexHanded()
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 	old := time.Now().Add(-8 * 24 * time.Hour)
-	n.state.put(remoteRaw, sessionState{Launcher: "codex", Cwd: n.home, StartedAt: old, Pane: "gone", StopCause: proto.StopTaskCompleted})
+	recordtest.Put(n.state, remoteRaw, recordtest.Row{Launcher: "codex", Cwd: n.home, StartedAt: old, Pane: "gone", StopCause: proto.StopTaskCompleted})
 	if ext != "" {
 		path := filepath.Join(n.codexHome(), "archived_sessions", "rollout-test-"+remoteRaw+ext)
 		zsttest.WriteRollout(t, path, zsttest.SyntheticCodexRollout(remoteRaw, n.home, old, "test", 1, time.Second), ext == ".jsonl.zst", old)
@@ -110,9 +111,9 @@ func TestSessionInfoCheckStopped(t *testing.T) {
 			n.inventory.SetProbe(probe, time.Now().Add(-sessionProbeInventoryMaxAge-time.Second))
 			check(false)
 			codexapptest.CheckPartialStopVeto(alias, func(list []proto.Session, incomplete bool) { n.inventory.RememberProbe(list, incomplete, time.Now()) }, check)
-			n.state.beginLoad()
+			n.state.BeginLoad()
 			check(false)
-			n.state.endLoad()
+			n.state.EndLoad()
 			n.takeovers.writers = func(codexSource) ([]codexWriter, error) {
 				n.execution().Input().Arrive(remoteRaw)()
 				return nil, nil

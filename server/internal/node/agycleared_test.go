@@ -474,7 +474,7 @@ func TestAgyClearedRound2EdgeCases(t *testing.T) {
 // A clear that comes as a look at the pane is settled ends the conversation with the alias of its row: requests that name
 // the row do not reach the conversation left behind once the row is gone.
 func TestAgyClearEndsTheAliasOfALookUnderWay(t *testing.T) {
-	n := &Node{state: newState()}
+	n := &Node{state: newRecords()}
 	a := host.Agent{Agent: agyAgent, PaneID: agyTestPane, AgentSession: &host.AgentSession{Source: "herdr:antigravity_cli", Agent: agyAgent, Kind: "id", Value: agyTestID}}
 	seedLiveAgent(n, agyTestRow, a)
 	seedHostAnswer(n, host.Herdr, 1, []host.Agent{a}, nil)
@@ -497,7 +497,7 @@ func TestAgyClearEndsTheAliasOfALookUnderWay(t *testing.T) {
 
 // What a stop goes by is who runs where as it looks, not as its helpers were put together.
 func TestAgyCompanionStopLooksAtThePanesNow(t *testing.T) {
-	n := &Node{state: newState()}
+	n := &Node{state: newRecords()}
 	deps := n.agyCompanionStopDeps()
 	seedLiveAgent(n, agyTestRow, host.Agent{Agent: agyAgent, PaneID: agyTestPane})
 	seedAgyReport(n, agyTestPane, panes.NewAgyReport(agyTestID, "", "", time.Now()))

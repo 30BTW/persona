@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -90,9 +91,7 @@ func TestAssistantCompactWarmOverflowHealsAndColdStarts(t *testing.T) {
 	f.n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	f.n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
 	f.n.mu.Unlock()
-	if !f.n.state.update(id, func(st *sessionState) bool { st.Tasks = []string{"stale background task"}; return true }) {
-		t.Fatal("the stale task inventory was not updated")
-	}
+	recordtest.Edit(f.n.state, id, func(st *recordtest.Row) bool { st.Tasks = []string{"stale background task"}; return true })
 	// The cold-start model decision must attest the origin so the healed cold branch is allowed to spawn.
 	f.fh.mu.Lock()
 	f.fh.model = map[string]any{"launcher": "claude", "origin_known": true}
@@ -129,7 +128,7 @@ func TestAssistantCompactWarmOverflowHealsAndColdStarts(t *testing.T) {
 	if ctxSent {
 		t.Fatal("ctxSent entry was not cleared for the healed conversation")
 	}
-	st, _ := f.n.state.get(id)
+	st, _ := recordtest.Get(f.n.state, id)
 	if len(st.Tasks) != 0 {
 		t.Fatalf("task inventory not remembered empty: %v", st.Tasks)
 	}
@@ -280,7 +279,7 @@ func TestAssistantCompactFirstTurnOverflowSettlesDone(t *testing.T) {
 	n.localTranscripts.Paths().SetNow(id, path)
 	n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	n.ctxSent = map[string]map[string]string{id: {"persona-context": "seen"}}
-	n.state.put(id, sessionState{
+	recordtest.Put(n.state, id, recordtest.Row{
 		Launcher: "claude", Cwd: dir, OriginKnown: true, IsMain: true,
 		AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 7, History: "old-history"}},
 	})
@@ -306,7 +305,7 @@ func TestAssistantCompactFirstTurnOverflowSettlesDone(t *testing.T) {
 	}
 	assertOverflowBackup(t, path, original)
 	// Compaction recorded Done with a finish time, and the pending automatic-compact record was closed.
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.Compaction == nil || st.Compaction.State != proto.CompactionDone || st.Compaction.FinishedAt == nil {
 		t.Fatalf("compaction not settled Done: %+v", st.Compaction)
 	}

@@ -46,7 +46,7 @@ func newReviewRepo(t *testing.T, files map[string]string) *reviewRepo {
 	remote, seed, local := filepath.Join(home, "remote.git"), filepath.Join(home, "seed"), filepath.Join(home, "code", "app")
 	runPullGit(t, home, "init", "-q", "--bare", "--initial-branch=main", remote)
 	runPullGit(t, home, "init", "-q", "--initial-branch=main", seed)
-	s := &reviewRepo{t: t, node: &Node{home: home, state: newState()}, dir: seed}
+	s := &reviewRepo{t: t, node: &Node{home: home, state: newRecords()}, dir: seed}
 	for name, body := range files {
 		s.write(name, body)
 	}

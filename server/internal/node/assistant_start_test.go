@@ -11,6 +11,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // A launcher that exits before reading the message (its node socket gone: "no persona node") lost it: the send says
@@ -106,7 +108,7 @@ func TestReplacedProcessLeavesItsSuccessorAlone(t *testing.T) {
 	n.exitErrors = map[string]assistantExitError{"conv": {text: "a later failure"}}
 	mustErr(t, n.compactAssistantProc(context.Background(), q, time.Now()))
 	n.readAssistant(p, strings.NewReader(`{"type":"result","subtype":"success"}`))
-	st, _ := n.state.get("conv")
+	st, _ := recordtest.Get(n.state, "conv")
 	w63Check(t, st.Compaction.Running() && n.exitErrors["conv"].text != "", "the replaced process's late result ended its successor's compaction or cleared its error")
 	q.WaitedFor()
 	n.AssistantExited(q, nil)

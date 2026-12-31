@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // The background supervisor's rounds (#7315, assistant_round.go). The transcripts below are reduced to what Claude Code
@@ -169,7 +170,7 @@ func roundTestHub(t *testing.T, lines *roundLines, failRound bool) (n *Node, arg
 	n = kindTestNode(t)
 	hub = withFakeHub(t, n)
 	lines.write(t, filepath.Join(n.home, ".claude", "projects", "-assistant", roundConversation+".jsonl"))
-	n.state.put(roundConversation, sessionState{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true, IsMain: true, CompactProfile: compaction.Delivery()})
+	recordtest.Put(n.state, roundConversation, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true, IsMain: true, CompactProfile: compaction.Delivery()})
 	t.Cleanup(func() { n.stopAssistant(roundConversation) })
 	return n, argv, input, hub
 }

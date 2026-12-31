@@ -109,7 +109,7 @@ func (n *Node) traexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 		if updated.IsZero() || !q.In(updated) {
 			continue
 		}
-		if ownedOnly && !n.state.ownsLaunch(id) {
+		if ownedOnly && !n.state.OwnsLaunch(id) {
 			continue
 		}
 		if !n.sessionScopeAllows(t.Cwd) || n.restBlocked(id, t.Cwd, keep) {

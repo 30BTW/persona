@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -94,7 +95,7 @@ func TestStartOpensInTheNamedHost(t *testing.T) {
 	// A retired TRAE CLI resume is refused at the canonical gate before any host is asked, so it opens neither in Orca
 	// nor herdr; a Claude resume of a session this computer has a record of still opens in the named Orca host.
 	const id = "0d000000-0000-4000-8000-0000000000ee"
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir()})
 	if _, err := n.start(withStartHost(context.Background(), "orca"), t.TempDir(), traexAgent, "", id, "", "", "", "", "", ""); err == nil || !strings.Contains(err.Error(), `unsupported agent type "traex"`) || oh.asked() != 1 || hh.asked() != 1 {
 		t.Errorf("retired TRAE resume into Orca: orca asked %d, herdr asked %d (%v)", oh.asked(), hh.asked(), err)
 	}
@@ -155,7 +156,7 @@ func TestResumeHostSelection(t *testing.T) {
 	n, _, _ := startNode(t)
 	choice := proto.EngineChoice{Hosts: []string{proto.EngineHerdr, proto.EngineOrca, proto.EnginePaseo}, Default: proto.EnginePaseo}
 	n.eng.name, n.eng.set = proto.LegacyEngine(choice), &choice
-	n.state.put(sidA, sessionState{Pane: "w1:p1"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1"})
 	for _, tc := range []struct {
 		name, id, explicit, want string
 	}{
@@ -176,7 +177,7 @@ func TestResumeHostSelection(t *testing.T) {
 		t.Fatalf("runtime ownership = %q", got)
 	}
 	delete(n.runtimes.known, sidA)
-	n.state.put(sidA, sessionState{Pane: "orca:t1:l1"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "orca:t1:l1"})
 	n.bindPaneSeen("orca:t1:l1", sidB, time.Now) // the tab it left runs another session: it is still where it was last
 	if got := n.startKind(n.withResumeHost(context.Background(), sidA)); got != proto.EngineOrca {
 		t.Fatalf("recorded Orca host = %q", got)
@@ -193,7 +194,7 @@ func TestSessionStartResumesInRecordedHost(t *testing.T) {
 			n, hh, oh := startNode(t)
 			choice := proto.EngineChoice{Hosts: []string{proto.EngineHerdr, proto.EngineOrca, proto.EnginePaseo}, Default: def}
 			n.eng.name, n.eng.set = proto.LegacyEngine(choice), &choice
-			n.state.put(sidA, sessionState{Pane: "w1:p1", Cwd: t.TempDir()})
+			recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Cwd: t.TempDir()})
 			_, err := request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
 			if hh.asked() != 1 || oh.asked() != 0 {
 				t.Fatalf("resume asked herdr %d, Orca %d: %v", hh.asked(), oh.asked(), err)

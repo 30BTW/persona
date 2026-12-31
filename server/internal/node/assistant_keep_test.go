@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -62,7 +63,7 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	w63Check(t, sent, "handover raced a held message")
 	w63Check(t, a.processes.Count() == 0, "ended connection retained conversations")
 	w63Check(t, cx.Alive() && p.Alive(), "handover stopped a conversation")
-	b.state.put(id, sessionState{Launcher: "claude", Cwd: "/home/u/.persona/assistant"})
+	recordtest.Put(b.state, id, recordtest.Row{Launcher: "claude", Cwd: "/home/u/.persona/assistant"})
 	adopted := b.takeOverAssistants()
 	w63Check(t, len(adopted) == 2 && b.processes.Session(id) == p && b.processes.Session(codexID) == cx && p.Adopted(), "adoption or runner marker missing")
 	w63Check(t, b.processes.Provisional("codex-key") == cx && a.processes.Count() == 0 && ownerOf(cx, a) == b, "Codex identity did not move")
@@ -71,7 +72,7 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if st, _ := b.state.get(id); len(st.Tasks) == 1 {
+		if st, _ := recordtest.Get(b.state, id); len(st.Tasks) == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -81,7 +82,7 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	}
 	w63Check(t, AssistantsBusy(), "background work must count as busy")
 	b.dir = t.TempDir()
-	b.state.put(codexID, sessionState{Launcher: "codex"})
+	recordtest.Put(b.state, codexID, recordtest.Row{Launcher: "codex"})
 	cx.HoldTurn()
 	b.handOverAssistants()
 	k.end() // the resident node itself ends
@@ -94,13 +95,13 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	w63Check(t, b.StopCause(id) == proto.StopUnknown && b.StopCause(codexID) == proto.StopRestart, "only a busy turn was interrupted")
 	c := assistantNode(t)
 	c.dir = b.dir
-	c.state.put(codexID, sessionState{Launcher: "codex"})
-	hub := map[string]sessionState{}
+	recordtest.Put(c.state, codexID, recordtest.Row{Launcher: "codex"})
+	hub := map[string]recordtest.Row{}
 	tasksHub(t, c, hub)
-	nodeassistant.ReplayRestarts(c.dir, c.state.replayRestart, c.logf)
+	nodeassistant.ReplayRestarts(c.dir, c.state.ReplayRestart, c.logf)
 	w63Check(t, c.StopCause(codexID) == proto.StopRestart && hub[codexID].StopCause == proto.StopRestart, "lost restart after disconnected shutdown")
-	c.state.acceptInput(codexID, hub[codexID].StopCauseAt, false, "")
-	nodeassistant.ReplayRestarts(c.dir, c.state.replayRestart, c.logf)
+	c.state.AcceptInput(codexID, hub[codexID].StopCauseAt, false, "")
+	nodeassistant.ReplayRestarts(c.dir, c.state.ReplayRestart, c.logf)
 	w63Check(t, c.StopCause(codexID) == proto.StopUnknown, "replayed a consumed restart")
 }
 
@@ -185,7 +186,7 @@ func TestShutdownKeepsExplicitStops(t *testing.T) {
 	n := assistantNode(t)
 	for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit, proto.StopIdle, proto.StopTaskCompleted} {
 		id := cause.String()
-		n.state.put(id, sessionState{StopCause: cause})
+		recordtest.Put(n.state, id, recordtest.Row{StopCause: cause})
 		n.publishSession(testProcAt(agentexec.ProcessStart{ID: agentexec.SessionID(id)}, agentexec.ProcessRun{Busy: true}, modelExecution{}))
 		n.stopAllAssistants()
 		w63Check(t, n.StopCause(id) == cause, "shutdown replaced "+id)
@@ -226,12 +227,12 @@ func TestRestartReceiptAgainstCurrentRecord(t *testing.T) {
 		{"marked already", started, proto.StopRestart, at, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, s := t.TempDir(), newState()
+			dir, s := t.TempDir(), newRecords()
 			mustNoErr(t, nodeassistant.QueueRestart(dir, "session", started, previous, at))
 			for range 2 { // the second time the first write was lost
-				s.Sessions["session"] = sessionState{Launcher: "codex", StartedAt: tc.started, StopCause: tc.cause, StopCauseAt: tc.revision}
-				nodeassistant.ReplayRestarts(dir, s.replayRestart, t.Errorf)
-				st, _ := s.get("session")
+				recordtest.Set(s, "session", recordtest.Row{Launcher: "codex", StartedAt: tc.started, StopCause: tc.cause, StopCauseAt: tc.revision})
+				nodeassistant.ReplayRestarts(dir, s.ReplayRestart, t.Errorf)
+				st, _ := recordtest.Get(s, "session")
 				if marked := st.StopCause == proto.StopRestart && st.StopCauseAt == at; tc.applies && !marked ||
 					!tc.applies && (st.StopCause != tc.cause || st.StopCauseAt != tc.revision) {
 					t.Fatalf("stopped by %q at %d", st.StopCause, st.StopCauseAt)

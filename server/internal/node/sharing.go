@@ -64,7 +64,7 @@ func (n *Node) creationResultWithTodo(s *proto.Session, err error, resume, creat
 		devicewire.ShareCreationLogWithReason(n.logf, id, "node_receipt", result, creationFailureReason(err))
 		return out, err
 	}
-	shown, persistAvailable, agreed := n.state.confirmCreation(s, n.resolveAlias, creation, incarnation, todoCreationID)
+	shown, persistAvailable, agreed := n.state.ConfirmCreation(s, n.resolveAlias, creation, incarnation, todoCreationID)
 	if !agreed {
 		devicewire.ShareCreationLog(n.logf, id, "node_receipt", "identity_conflict")
 		return out, err
@@ -176,10 +176,10 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 	if p.Incarnation == "" || (!validID(sessionID) && !codex && runtimeTranscript == "" && !agySupported) {
 		return deny("source_unsupported")
 	}
-	if state, ok := n.state.get(sessionID); ok && state.Incarnation != "" {
+	if state, ok := n.state.Get(sessionID); ok && state.Incarnation() != "" {
 		if p.Inspect {
-			p.Incarnation = state.Incarnation
-		} else if state.Incarnation != p.Incarnation {
+			p.Incarnation = state.Incarnation()
+		} else if state.Incarnation() != p.Incarnation {
 			return deny("source_changed")
 		}
 	}

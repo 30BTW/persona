@@ -177,7 +177,7 @@ func (n *Node) ownsSessionRecord(id string) bool {
 		return true
 	}
 	if n.state != nil {
-		if _, ok := n.state.get(id); ok {
+		if _, ok := n.state.Get(id); ok {
 			return true
 		}
 	}

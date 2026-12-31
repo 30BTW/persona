@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
@@ -45,7 +47,7 @@ func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
 			if snapshots.Load() != 0 || f.fh.ackCount() != 0 {
 				t.Fatal("empty start consumed or acknowledged context")
 			}
-			if st, ok := f.n.state.get(id); !ok || !st.AwaitingFirstMessage {
+			if st, ok := recordtest.Get(f.n.state, id); !ok || !st.AwaitingFirstMessage {
 				t.Fatal("empty start lost its pending first message")
 			}
 			const message = "First message after external allocation"
@@ -67,7 +69,7 @@ func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
 			if snapshots.Load() != 1 {
 				t.Fatalf("read %d snapshots for one message", snapshots.Load())
 			}
-			if st, _ := f.n.state.get(id); st.AwaitingFirstMessage {
+			if st, _ := recordtest.Get(f.n.state, id); st.AwaitingFirstMessage {
 				t.Fatal("delivered message still awaits its first input")
 			}
 		})

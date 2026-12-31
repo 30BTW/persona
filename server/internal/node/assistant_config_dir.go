@@ -155,8 +155,8 @@ func (d w12ProfileDeps) ReadyLocalLauncher(ctx context.Context, name string) err
 }
 
 func (d w12ProfileDeps) ReadySessionLauncher(ctx context.Context, id string) error {
-	st, _ := d.n.state.get(id)
-	return d.n.readyLocalLauncher(ctx, st.Launcher)
+	st, _ := d.n.state.Get(id)
+	return d.n.readyLocalLauncher(ctx, st.Launcher())
 }
 
 func (d w12ProfileDeps) ProviderEnv(l proto.ManagedLauncher, model, effort string, mainConversation bool) map[string]string {
@@ -184,8 +184,8 @@ func (d w12ProfileDeps) StateConfigDir(id string) string {
 	if d.n.state == nil {
 		return ""
 	}
-	st, _ := d.n.state.get(id)
-	return st.ConfigDir
+	st, _ := d.n.state.Get(id)
+	return st.ConfigDir()
 }
 
 func (d w12ProfileDeps) NodeLock()   { d.n.mu.Lock() }

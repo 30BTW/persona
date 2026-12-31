@@ -37,8 +37,8 @@ func externalAdapterError(ctx context.Context, err error) error {
 
 func (n *Node) externalRuntime(id, launcher, requested string) string {
 	if launcher == "" && n.state != nil {
-		if st, ok := n.state.get(id); ok {
-			launcher = st.Launcher
+		if st, ok := n.state.Get(id); ok {
+			launcher = st.Launcher()
 		}
 	}
 	if proto.IsExternalLauncher(launcher) {

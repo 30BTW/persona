@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // startingNoTranscript is a node with session s1 just started: known, but claude has not written its transcript.
@@ -12,7 +14,7 @@ import (
 func startingNoTranscript(t *testing.T) (n *Node, write func()) {
 	t.Helper()
 	n, home := testNode(t)
-	n.state.Sessions["s1"] = sessionState{}
+	recordtest.Set(n.state, "s1", recordtest.Row{})
 	tp := filepath.Join(home, ".claude", "projects", "-src-app", "s1.jsonl")
 	return n, func() {
 		if err := os.MkdirAll(filepath.Dir(tp), 0o700); err != nil {

@@ -35,12 +35,12 @@ func emptyUpdateCensus(context.Context) ([]doctor.UpdateProcess, error) {
 
 func TestUpdateInventoryProducerCoversUnloadedMainWithoutDisplayHistory(t *testing.T) {
 	n, target := updateInventoryFixture(t)
-	before := n.state.Sessions
+	before := n.state.SessionIDs()
 	out, err := n.collectUpdateInventory(context.Background(), target, emptyUpdateCensus)
 	if err != nil || !out.Complete || len(out.Revision) != 64 || len(out.Rows) != 1 || out.Rows[0].Session != target.Main || out.Rows[0].Live || out.Rows[0].Source != "not-loaded" {
 		t.Fatalf("unloaded main coverage: %+v %v", out, err)
 	}
-	if len(before) != len(n.state.Sessions) {
+	if len(before) != len(n.state.SessionIDs()) {
 		t.Fatal("read created persisted state")
 	}
 	again, err := n.collectUpdateInventory(context.Background(), target, emptyUpdateCensus)
@@ -62,7 +62,7 @@ func TestUpdateInventoryProducerRejectsIdentityUnknownAndPartialSources(t *testi
 			case "authority":
 				target.AuthorityRevision = ""
 			case "loading":
-				n.state.beginLoad()
+				n.state.BeginLoad()
 			case "scope":
 				n.sessionScope = &nodeSessionScope{}
 			case "runtime":

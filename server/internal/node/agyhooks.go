@@ -145,7 +145,7 @@ func (n *Node) hooksOrchDeps() agy.HooksOrchDeps {
 	d.DataRoot = n.agyDataRoot
 	d.Starting = func(pane string) bool { return n.agyStarting.Has(pane) }
 	d.PaneCaller = n.paneCaller
-	d.StateOwnsLaunch = func(id string) bool { return n.state != nil && n.state.ownsLaunch(id) }
+	d.StateOwnsLaunch = func(id string) bool { return n.state != nil && n.state.OwnsLaunch(id) }
 	d.Agent = n.agent
 	d.Lock = n.mu.Lock
 	d.Unlock = n.mu.Unlock

@@ -18,8 +18,8 @@ func (n *Node) steerBlocked(id string) bool {
 		return true
 	}
 	if n.state != nil {
-		st, _ := n.state.get(id)
-		if st.PendingSwitch != nil || st.Compaction.Running() {
+		st, _ := n.state.Get(id)
+		if st.PendingSwitch() != nil || st.Compaction().Running() {
 			return true
 		}
 	}

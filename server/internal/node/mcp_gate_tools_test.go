@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodecmd/localrpc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -72,7 +73,7 @@ func TestCompactDiscussionSocketOwnership(t *testing.T) {
 	proc, _ := reapTestProc(sid, 0)
 	nowOf(proc).Cmd.Process = &os.Process{Pid: os.Getpid()}
 	n.processes.Register(sid, "", proc)
-	n.state.put(sid, sessionState{Launcher: "claude", CompactProfile: compaction.Discussion(), CompactInstructions: "discussion"})
+	recordtest.Put(n.state, sid, recordtest.Row{Launcher: "claude", CompactProfile: compaction.Discussion(), CompactInstructions: "discussion"})
 	n.localTranscripts.Paths().SetNow(sid, writeRefusalTranscript(t, n, sid, `{"type":"user","sessionId":"`+sid+`","message":{"content":"Scope?"}}`))
 	call := func(event string, claimedPID int) any {
 		// Only the parent is registered. The child must authenticate through the kernel peer.
@@ -430,7 +431,7 @@ func newMCPGateProxyRig(t *testing.T, pathPrefix string, rules ...proto.LarkRule
 	host := dialRuntime(t, n, assistantRuntimeHello())
 	sid := startedAssistant(t, n, host)
 	n.noteModes(sid, proto.ModeDefault, "") // these tests are about the card: Full access lets writes through (#25228)
-	st, _ := n.state.get(sid)
+	st, _ := recordtest.Get(n.state, sid)
 	rig.host = host
 	rig.sid = sid
 	rig.cwd = st.Cwd

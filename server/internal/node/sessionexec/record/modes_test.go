@@ -97,8 +97,8 @@ func TestClaudeStartModeAndBackfill(t *testing.T) {
 
 // A write changes what it asks for and nothing else, and says whether it did. The session may be bound read-only, either
 // way, after a runtime was asked for more: that late answer keeps the mode and still records the effort.
-func TestApplyModeWrite(t *testing.T) {
-	type row struct {
+func TestSaveModesProperty(t *testing.T) {
+	type written struct {
 		mode                     string
 		explicit                 bool
 		effort, model, then, cwd string
@@ -107,7 +107,7 @@ func TestApplyModeWrite(t *testing.T) {
 	modes := []string{"", proto.ModeDefault, proto.ModePlan, "acceptEdits", proto.ModeBypass}
 	rapid.Check(t, func(t *rapid.T) {
 		word := func(name string, of ...string) string { return rapid.SampledFrom(of).Draw(t, name) }
-		was := row{
+		was := written{
 			mode: word("mode", modes...), explicit: rapid.Bool().Draw(t, "explicit"), effort: word("effort", "", "low", "high"),
 			model: word("model effort", "", "low", "high"), then: word("then", "", "acceptEdits"), cwd: word("cwd", "", "/was"),
 			self: rapid.Bool().Draw(t, "self"),
@@ -116,9 +116,12 @@ func TestApplyModeWrite(t *testing.T) {
 		mode, effort, cwd := word("asked mode", modes...), word("asked effort", "", "low", "high"), word("asked cwd", "", "/asked")
 		explicit, model := rapid.Bool().Draw(t, "asked explicit"), rapid.Bool().Draw(t, "asked model effort")
 
-		got := was
-		changed := ApplyModeWrite(&got.mode, &got.explicit, &got.effort, &got.model, &got.then, &got.self,
-			dispatch, runtime, &got.cwd, mode, effort, "", cwd, explicit, model)
+		s, changed := testStore(map[string]wireRow{"s": {Launcher: "cl", AppMode: was.mode, AppModeExplicit: was.explicit, AppEffort: was.effort, ModelEffort: was.model,
+			PlanThen: was.then, PlanSelfEntered: was.self, Cwd: was.cwd, DispatchReadonly: dispatch, EnforceReadonlyRuntime: runtime}}), false
+		s.Connect(func(string, Saved) { changed = true }, nil)
+		s.SaveModes("s", cwd, mode, effort, "", explicit, model)
+		now, _ := s.stored("s")
+		got := written{mode: now.AppMode, explicit: now.AppModeExplicit, effort: now.AppEffort, model: now.ModelEffort, then: now.PlanThen, cwd: now.Cwd, self: now.PlanSelfEntered}
 
 		want := was
 		refused := (dispatch || runtime != "") && mode != "" && mode != proto.ModeDefault && mode != proto.ModePlan
@@ -132,7 +135,7 @@ func TestApplyModeWrite(t *testing.T) {
 				want.model = effort
 			}
 		}
-		if was.cwd == "" {
+		if was.cwd == "" && (mode != "" || effort != "") {
 			want.cwd = cwd
 		}
 		if got != want || changed != (got != was) {

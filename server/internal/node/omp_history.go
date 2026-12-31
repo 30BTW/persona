@@ -48,7 +48,7 @@ func (n *Node) ompHistory(q historywire.Query, ownedOnly bool, runtimeIDs map[st
 		if d.ID == "" || runtimeIDs[d.ID] || n.ompDiskWrittenByLivePane(d) {
 			continue
 		}
-		if ownedOnly && !n.state.ownsLaunch(d.ID) {
+		if ownedOnly && !n.state.OwnsLaunch(d.ID) {
 			continue
 		}
 		updated := d.Modified

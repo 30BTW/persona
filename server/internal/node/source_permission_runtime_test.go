@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,8 +19,8 @@ func TestRuntimeAssistantSourcePermission(t *testing.T) {
 	n, _ := runtimeNode(t)
 	const id, other = "agy-owner-attested", "agy-other-conversation"
 	cwd := identity.AssistantDir(n.home)
-	n.state.put(id, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
-	n.state.put(other, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
+	recordtest.Put(n.state, other, recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
 	h := n.runtimes.add(nil)
 	h.ready, h.builtinAgy, h.hello.Runtime, h.hello.Caps.Assistant, h.pid = true, true, agyRuntimeID, true, 100
 	saidHello(h)
@@ -87,7 +88,7 @@ func TestRuntimeAssistantSourcePermission(t *testing.T) {
 	if got := class(id, "agent_send", line); got != peerModeBypass {
 		t.Errorf("the row agrees: %q", got)
 	}
-	n.state.put(id, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
 	if got := class(id, "agent_send", line); got != "" {
 		t.Errorf("an Inbox conversation stated bypass: %q", got)
 	}
@@ -109,7 +110,7 @@ func TestRuntimeModeAckFollowsSessionModes(t *testing.T) {
 	runtime := dialRuntime(t, n, hello)
 	const id = "session-modes-ack"
 	cwd := identity.AssistantDir(n.home)
-	n.state.put(id, sessionState{Cwd: cwd, RuntimeAssistant: true, AppMode: proto.ModeDefault})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, RuntimeAssistant: true, AppMode: proto.ModeDefault})
 	if err := runtime.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{{SessionID: id, Cwd: cwd, Status: proto.StatusIdle}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestReadonlyEffortEditClearsAckAndPendingPlan(t *testing.T) {
 			hello["caps"].(map[string]any)["modes"], hello["caps"].(map[string]any)["enforce_readonly"] = true, true
 			runtime := dialRuntime(t, n, hello)
 			const id = "readonly-effort"
-			n.state.put(id, sessionState{Launcher: "dsh", RuntimeAssistant: assistant, Origin: "user", OriginKnown: true, DispatchReadonly: true})
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: "dsh", RuntimeAssistant: assistant, Origin: "user", OriginKnown: true, DispatchReadonly: true})
 			h := n.runtimes.ready()[0]
 			n.runtimes.claim(h, id)
 			n.setRuntimeModeAck(id, h, proto.ModeBypass)

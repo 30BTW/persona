@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 const (
@@ -60,7 +62,7 @@ func TestAssistantResumeLauncherKeepsTheConversationsAgent(t *testing.T) {
 		{"no launcher asked: its own as before", testThread, "", claudeKindLauncher, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, switched, err := n.assistantResumeLauncher(context.Background(), c.id, c.asked, sessionState{Launcher: c.own})
+			got, switched, err := n.assistantResumeLauncher(context.Background(), c.id, c.asked, recordtest.View(t, c.id, recordtest.Row{Launcher: c.own}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +80,7 @@ func TestAssistantSendResumesAClaudeConversationOnClaude(t *testing.T) {
 	fakeClaudeHome(t, "printf '%s\\n' \"$@\" > "+argv+"\nread line\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
 	n := kindTestNode(t)
 	withFakeHub(t, n)
-	n.state.put(claudeConversation, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+	recordtest.Put(n.state, claudeConversation, recordtest.Row{Launcher: "claude", Cwd: t.TempDir()})
 	id, err := n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "hello"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-binding"})
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +97,7 @@ func TestAssistantSendResumesAClaudeConversationOnClaude(t *testing.T) {
 	if strings.Contains(args, "gpt-model") {
 		t.Fatalf("started with the other launcher's model: %q", args)
 	}
-	if st, _ := n.state.get(claudeConversation); st.Launcher != "claude" {
+	if st, _ := recordtest.Get(n.state, claudeConversation); st.Launcher != "claude" {
 		t.Fatalf("its launcher is now %q", st.Launcher)
 	}
 }
@@ -110,7 +112,7 @@ func TestAssistantPublicSendSurvivesLauncherKindNormalization(t *testing.T) {
 	fh.mu.Lock()
 	fh.onContext = func(context.Context) { calls++ }
 	fh.mu.Unlock()
-	n.state.put(claudeConversation, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+	recordtest.Put(n.state, claudeConversation, recordtest.Row{Launcher: "claude", Cwd: t.TempDir()})
 	id, err := n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "public mention"}, modelExecution{Public: true})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +132,7 @@ func TestAssistantSendNeverResumesACodexThreadOnClaude(t *testing.T) {
 	fakeClaudeHome(t, "touch "+ran+"\nread line\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
 	n := kindTestNode(t)
 	withFakeHub(t, n)
-	n.state.put(testThread, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude", Cwd: t.TempDir()})
 	// There is no codex on this PATH: the start fails, but as Codex's.
 	if id, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, launcher: "claude", text: "hello"}); err == nil {
 		n.stopAssistant(id)

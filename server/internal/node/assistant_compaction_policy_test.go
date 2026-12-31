@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -63,7 +64,7 @@ func TestAssistantCompactionRPCAndSpare(t *testing.T) {
 				params["is_main"] = true
 			} else {
 				params["session_id"] = "11111111-2222-3333-4444-555555555555"
-				n.state.put(params["session_id"].(string), sessionState{IsMain: true})
+				recordtest.Put(n.state, params["session_id"].(string), recordtest.Row{IsMain: true})
 			}
 			raw, err := nodeCall(t, n, "assistant.send", params)
 			if err != nil {
@@ -81,7 +82,7 @@ func TestAssistantCompactionRPCAndSpare(t *testing.T) {
 			if nowOf(p).CompactIdleAt != 750_000 || envValue(nowOf(p).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "" {
 				t.Fatalf("process limits: idle %d, env %v", nowOf(p).CompactIdleAt, nowOf(p).Cmd.Env)
 			}
-			st, _ := n.state.get(out.SessionID)
+			st, _ := recordtest.Get(n.state, out.SessionID)
 			if st.IsMain != main {
 				t.Fatalf("stored scope %v", st.IsMain)
 			}

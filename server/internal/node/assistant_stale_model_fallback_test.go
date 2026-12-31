@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -31,7 +32,7 @@ func TestAssistantCrossEngineResumeKeepsCompatibleSettingFollowingModel(t *testi
 		Models:  []proto.ProviderModel{{ID: savedModel}},
 	}})
 	writeFakeClaudeTranscript(t, f.n, claudeConversation)
-	f.n.state.put(claudeConversation, sessionState{
+	recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 		Launcher:         launcher,
 		Cwd:              t.TempDir(),
 		Model:            savedModel,
@@ -51,7 +52,7 @@ func TestAssistantCrossEngineResumeKeepsCompatibleSettingFollowingModel(t *testi
 		!strings.Contains(argv, "--model "+savedModel) || strings.Contains(argv, "gpt-model") {
 		t.Fatalf("expected resume with the original launcher's saved model, got: %q", argv)
 	}
-	st, ok := f.n.state.get(claudeConversation)
+	st, ok := recordtest.Get(f.n.state, claudeConversation)
 	if !ok || st.Launcher != launcher || st.Model != savedModel || st.ModelEffort != "high" ||
 		st.ModelFingerprint != "fp-saved" || !st.FollowsSetting {
 		t.Fatalf("resume changed the saved launcher or model execution: %+v (ok=%v)", st, ok)
@@ -80,7 +81,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 			},
 		}})
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "gw_claude",
 			Cwd:              t.TempDir(),
 			Model:            "claude-haiku-5-5",
@@ -101,7 +102,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 		if strings.Contains(argv, "claude-haiku-5-5") || strings.Contains(argv, "gpt-model") {
 			t.Fatalf("resurrected stale or foreign model on cross-engine resume: %q", argv)
 		}
-		st, ok := f.n.state.get(claudeConversation)
+		st, ok := recordtest.Get(f.n.state, claudeConversation)
 		if !ok || st.Launcher != "gw_claude" || st.Model != "" || st.ModelFingerprint != "launcher-default" {
 			t.Fatalf("unexpected persisted state after dropping stale model: %+v (ok=%v)", st, ok)
 		}
@@ -121,7 +122,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 			HaikuModel: "claude-haiku-5-5",
 		}})
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "gw_claude_nomodels",
 			Cwd:              t.TempDir(),
 			Model:            "claude-haiku-5-5",
@@ -138,7 +139,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 		if strings.Contains(argv, "claude-haiku-5-5") {
 			t.Fatalf("resurrected residual small/haiku model on managed launcher: %q", argv)
 		}
-		if st, _ := f.n.state.get(claudeConversation); st.Model != "" {
+		if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "" {
 			t.Fatalf("stale model remained persisted: %+v", st)
 		}
 	})
@@ -159,7 +160,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 			},
 		}})
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "gw_claude_valid",
 			Cwd:              t.TempDir(),
 			Model:            "claude-sonnet-5-5",
@@ -176,7 +177,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 		if !strings.Contains(argv, "--model claude-sonnet-5-5") {
 			t.Fatalf("expected valid configured model to be kept, got: %q", argv)
 		}
-		if st, _ := f.n.state.get(claudeConversation); st.Model != "claude-sonnet-5-5" {
+		if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "claude-sonnet-5-5" {
 			t.Fatalf("valid persisted model was unexpectedly cleared: %+v", st)
 		}
 	})
@@ -237,7 +238,7 @@ func assertCachedCatalogCrossEngineResumeUsesDefault(t *testing.T) {
 	})
 
 	writeFakeClaudeTranscript(t, f.n, claudeConversation)
-	f.n.state.put(claudeConversation, sessionState{
+	recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 		Launcher:         "claude",
 		Cwd:              t.TempDir(),
 		Model:            "stale-haiku",
@@ -257,7 +258,7 @@ func assertCachedCatalogCrossEngineResumeUsesDefault(t *testing.T) {
 	if !strings.Contains(argv, "--model default") {
 		t.Fatalf("expected --model default to override transcript stickiness, got: %q", argv)
 	}
-	if st, _ := f.n.state.get(claudeConversation); st.Model != "" {
+	if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "" {
 		t.Fatalf("unlisted stale model remained persisted: %+v", st)
 	}
 }
@@ -267,14 +268,14 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 		name            string
 		askedLauncher   string
 		askedExec       []modelExecution
-		state           sessionState
+		state           recordtest.Row
 		expectNoModelID string
 	}{
 		{
 			name:          "setting-following conversation drops legacy st.Model on cross-engine resume",
 			askedLauncher: codexKindLauncher,
 			askedExec:     []modelExecution{{Model: "gpt-model", Fingerprint: "codex-fp", FollowsSetting: true}},
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:         "claude",
 				Model:            "legacy-haiku",
 				ModelFingerprint: "fp-legacy",
@@ -286,7 +287,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			name:          "main conversation drops legacy st.Model on cross-engine resume",
 			askedLauncher: codexKindLauncher,
 			askedExec:     []modelExecution{{Model: "gpt-model", Fingerprint: "codex-fp", IsMain: true}},
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:         "claude",
 				Model:            "legacy-haiku",
 				ModelFingerprint: "fp-legacy",
@@ -298,7 +299,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			name:          "ModelFromRecovery drops stale model on cross-engine resume",
 			askedLauncher: codexKindLauncher,
 			askedExec:     []modelExecution{{Model: "gpt-model", Fingerprint: "codex-fp"}},
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:          "claude",
 				Model:             "recovered-haiku",
 				ModelFingerprint:  "fp-rec",
@@ -310,7 +311,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			name:          "ModelFromRecovery drops stale model on same-engine empty-options resume",
 			askedLauncher: "claude",
 			askedExec:     nil,
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:          "claude",
 				Model:             "recovered-haiku",
 				ModelFingerprint:  "fp-rec",
@@ -322,7 +323,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			name:          "ModelRecovery marker targeting stale model drops on cross-engine resume",
 			askedLauncher: codexKindLauncher,
 			askedExec:     []modelExecution{{Model: "gpt-model", Fingerprint: "codex-fp"}},
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:         "claude",
 				Model:            "recovered-haiku",
 				ModelFingerprint: "fp-rec",
@@ -339,7 +340,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			name:          "ModelRecovery exhausted Tried fallback model drops on cross-engine resume",
 			askedLauncher: codexKindLauncher,
 			askedExec:     []modelExecution{{Model: "gpt-model", Fingerprint: "codex-fp"}},
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:         "claude",
 				Model:            "recovered-haiku",
 				ModelFingerprint: "fp-rec",
@@ -356,7 +357,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			name:          "ModelRecovery exhausted fallback without From drops on same-engine resume",
 			askedLauncher: "claude",
 			askedExec:     nil,
-			state: sessionState{
+			state: recordtest.Row{
 				Launcher:         "claude",
 				Model:            "recovered-haiku",
 				ModelFingerprint: "fp-rec",
@@ -380,7 +381,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			writeFakeClaudeTranscript(t, f.n, claudeConversation)
 			st := tc.state
 			st.Cwd = t.TempDir()
-			f.n.state.put(claudeConversation, st)
+			recordtest.Put(f.n.state, claudeConversation, st)
 
 			id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: tc.askedLauncher, text: "hello"}, tc.askedExec...)
 			if err != nil {
@@ -392,7 +393,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			if strings.Contains(argv, tc.expectNoModelID) {
 				t.Fatalf("resurrected %q on resume: %q", tc.expectNoModelID, argv)
 			}
-			got, _ := f.n.state.get(claudeConversation)
+			got, _ := recordtest.Get(f.n.state, claudeConversation)
 			if got.Model != "" || got.ModelFromRecovery {
 				t.Fatalf("stale model remained persisted: %+v", got)
 			}
@@ -401,7 +402,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 }
 
 // When automatic model recovery falls back to a candidate model that fails with model_not_found, that failing candidate
-// must not poison sessionState.Model; a subsequent cross-engine resume must recover cleanly on the launcher default
+// must not poison record.View.Model; a subsequent cross-engine resume must recover cleanly on the launcher default
 // instead of looping forever on model_not_found (#15622).
 func TestAssistantRecoveryModelNotFoundDoesNotPoisonSessionState(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -460,12 +461,12 @@ done
 	})
 	f.idle(t, id)
 
-	st, ok := f.n.state.get(id)
+	st, ok := recordtest.Get(f.n.state, id)
 	if !ok {
 		t.Fatalf("session state missing for %s", id)
 	}
 	if st.Model == "bad-haiku" {
-		t.Fatalf("failed recovery fallback model poisoned sessionState.Model: %+v", st)
+		t.Fatalf("failed recovery fallback model poisoned record.View.Model: %+v", st)
 	}
 	if !f.n.processes.Unavailable("claude", "bad-haiku", oneMillionSuffix) {
 		t.Fatalf("expected bad-haiku to be marked unavailable on claude")
@@ -542,7 +543,7 @@ done
 			replaceFakeClaude(t, script)
 
 			writeFakeClaudeTranscript(t, f.n, claudeConversation)
-			f.n.state.put(claudeConversation, sessionState{
+			recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 				Launcher:         "claude",
 				Cwd:              t.TempDir(),
 				Model:            "stale-model",
@@ -555,7 +556,7 @@ done
 			}
 			f.idle(t, claudeConversation)
 
-			st, ok := f.n.state.get(claudeConversation)
+			st, ok := recordtest.Get(f.n.state, claudeConversation)
 			if !ok || st.Model != "" || st.ModelFingerprint != "launcher-default" {
 				t.Fatalf("expected stale st.Model to be cleared after %s, got: %+v (ok=%v)", tc.name, st, ok)
 			}
@@ -596,7 +597,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 			v.Model, v.Busy = modelExecution{Model: "stale-codex", PersistedModel: true}, true
 		})
 		n.processes.Register(testThread, "", p)
-		n.state.put(testThread, sessionState{
+		recordtest.Put(n.state, testThread, recordtest.Row{
 			Launcher:         "codex",
 			Cwd:              p.StartedWith().Cwd,
 			Model:            "stale-codex",
@@ -616,7 +617,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 		}
 		n.codexNotified(c, "turn/completed", params)
 
-		st, _ := n.state.get(testThread)
+		st, _ := recordtest.Get(n.state, testThread)
 		if st.Model != "" || st.ModelFingerprint != "launcher-default" {
 			t.Fatalf("expected persisted codex model to be cleared, got: %+v", st)
 		}
@@ -631,7 +632,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 			v.Model, v.Busy = modelExecution{Model: "explicit-codex", Fingerprint: "fp-pick", PersistedModel: false, FromRecovery: false}, true
 		})
 		n.processes.Register(testThread, "", p)
-		n.state.put(testThread, sessionState{
+		recordtest.Put(n.state, testThread, recordtest.Row{
 			Launcher:         "codex",
 			Cwd:              p.StartedWith().Cwd,
 			Model:            "explicit-codex",
@@ -651,7 +652,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 		}
 		n.codexNotified(c, "turn/completed", params)
 
-		st, _ := n.state.get(testThread)
+		st, _ := recordtest.Get(n.state, testThread)
 		if st.Model != "explicit-codex" {
 			t.Fatalf("explicit codex pick was unexpectedly cleared: %+v", st)
 		}
@@ -667,7 +668,7 @@ func TestAssistantSameEngineFollowUpAndExplicitModelPickUnaffected(t *testing.T)
 		t.Setenv("CLAUDE_CONFIG_DIR", "")
 		f := cliTest(t)
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "claude",
 			Cwd:              t.TempDir(),
 			Model:            "kept-sonnet",
@@ -691,7 +692,7 @@ func TestAssistantSameEngineFollowUpAndExplicitModelPickUnaffected(t *testing.T)
 		if f.proc(claudeConversation) != firstProc {
 			t.Fatal("same-engine follow-up restarted an already-matching process")
 		}
-		if st, _ := f.n.state.get(claudeConversation); st.Model != "kept-sonnet" {
+		if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "kept-sonnet" {
 			t.Fatalf("valid persisted model was modified: %+v", st)
 		}
 	})
@@ -719,7 +720,7 @@ done
 		}
 		f.idle(t, id)
 
-		st, _ := f.n.state.get(id)
+		st, _ := recordtest.Get(f.n.state, id)
 		if st.Model != "explicit-missing" {
 			t.Fatalf("explicit model pick was cleared on failure: %+v", st)
 		}
@@ -737,7 +738,7 @@ done
 		} {
 			n := assistantNode(t)
 			const id = "11111111-2222-3333-4444-555555555555"
-			n.state.put(id, sessionState{
+			recordtest.Put(n.state, id, recordtest.Row{
 				Launcher:         "claude",
 				Cwd:              t.TempDir(),
 				Model:            "kept-model",
@@ -745,7 +746,7 @@ done
 			})
 			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "kept-model", PersistedModel: true})
 			n.handleModelRouteFailure(p, errText)
-			if st, _ := n.state.get(id); st.Model != "kept-model" {
+			if st, _ := recordtest.Get(n.state, id); st.Model != "kept-model" {
 				t.Fatalf("%q unexpectedly cleared persisted model: %+v", errText, st)
 			}
 			if n.processes.Unavailable("claude", "kept-model", oneMillionSuffix) {
@@ -819,7 +820,7 @@ done
 				t.Setenv("CLAUDE_CONFIG_DIR", "")
 				f := cliTest(t)
 				writeFakeClaudeTranscript(t, f.n, claudeConversation)
-				f.n.state.put(claudeConversation, sessionState{
+				recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 					Launcher:         "claude",
 					Cwd:              t.TempDir(),
 					Model:            "primary-model",
@@ -849,7 +850,7 @@ done
 				if gotExec.Model != "primary-model" || gotExec.Effort != "high" || !gotExec.UseEffort || gotExec.Fingerprint != "fp-primary" {
 					t.Fatalf("unexpected process execution after same-engine resume: %+v", gotExec)
 				}
-				st, ok := f.n.state.get(claudeConversation)
+				st, ok := recordtest.Get(f.n.state, claudeConversation)
 				if !ok || st.Model != "primary-model" || st.ModelEffort != "high" || st.ModelFingerprint != "fp-primary" {
 					t.Fatalf("persisted original model/effort/fingerprint was modified: %+v (ok=%v)", st, ok)
 				}
@@ -862,7 +863,7 @@ done
 		f := cliTest(t)
 		probedLaunchers(t, map[string]string{codexKindLauncher: "codex"})
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "claude",
 			Cwd:              t.TempDir(),
 			Model:            "primary-model",
@@ -886,7 +887,7 @@ done
 		if strings.Contains(argv, "primary-model") || strings.Contains(argv, "gpt-model") {
 			t.Fatalf("cross-engine resume did not drop setting-following model: %q", argv)
 		}
-		if st, _ := f.n.state.get(claudeConversation); st.Model != "" || st.ModelFingerprint != "launcher-default" {
+		if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "" || st.ModelFingerprint != "launcher-default" {
 			t.Fatalf("expected cleared model state on cross-engine resume, got: %+v", st)
 		}
 	})
@@ -895,7 +896,7 @@ done
 		t.Setenv("CLAUDE_CONFIG_DIR", "")
 		f := cliTest(t)
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "claude",
 			Cwd:              t.TempDir(),
 			Model:            "recovered-haiku",
@@ -917,7 +918,7 @@ done
 		if strings.Contains(argv, "recovered-haiku") || !strings.Contains(argv, "--model primary-model") {
 			t.Fatalf("expected same-engine resume to restore r.From, got: %q", argv)
 		}
-		if st, _ := f.n.state.get(claudeConversation); st.Model != "primary-model" {
+		if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "primary-model" {
 			t.Fatalf("expected restored original model to be persisted, got: %+v", st)
 		}
 	})
@@ -929,7 +930,7 @@ done
 		f.n.mu.Lock()
 		f.n.processes.ModelUnavailable("claude", time.Now(), "primary-model")
 		f.n.mu.Unlock()
-		f.n.state.put(claudeConversation, sessionState{
+		recordtest.Put(f.n.state, claudeConversation, recordtest.Row{
 			Launcher:         "claude",
 			Cwd:              t.TempDir(),
 			Model:            "recovered-haiku",
@@ -951,7 +952,7 @@ done
 		if strings.Contains(argv, "recovered-haiku") || strings.Contains(argv, "primary-model") {
 			t.Fatalf("expected fallback model to drop to launcher default, got: %q", argv)
 		}
-		if st, _ := f.n.state.get(claudeConversation); st.Model != "" || st.ModelFingerprint != "launcher-default" {
+		if st, _ := recordtest.Get(f.n.state, claudeConversation); st.Model != "" || st.ModelFingerprint != "launcher-default" {
 			t.Fatalf("expected cleared model state, got: %+v", st)
 		}
 	})
@@ -959,7 +960,7 @@ done
 	t.Run("explicit pick matching From equal to To is not treated as stale recovery", func(t *testing.T) {
 		n := assistantNode(t)
 		const id = "11111111-2222-3333-4444-555555555555"
-		n.state.put(id, sessionState{
+		recordtest.Put(n.state, id, recordtest.Row{
 			Launcher:         "claude",
 			Cwd:              t.TempDir(),
 			Model:            "primary-model",
@@ -973,7 +974,7 @@ done
 		})
 		p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model", PersistedModel: false, FromRecovery: false})
 		n.handleModelRouteFailure(p, "API Error: 404 model_not_found: primary-model")
-		if st, _ := n.state.get(id); st.Model != "primary-model" {
+		if st, _ := recordtest.Get(n.state, id); st.Model != "primary-model" {
 			t.Fatalf("explicit pick matching r.From == r.To was unexpectedly cleared: %+v", st)
 		}
 		if n.processes.Unavailable("claude", "primary-model", oneMillionSuffix) {

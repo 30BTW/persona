@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -62,7 +63,7 @@ func TestNormalizeSessionRowModel(t *testing.T) {
 	t.Run("decorateIn keeps the echoed route on Model and the launch id on RequestedModel", func(t *testing.T) {
 		n := normNode(t)
 		setManagedEntries(n, map[string]proto.ManagedLauncher{"gw": {Name: "gw", Model: carbonModel}})
-		n.state.put("s-routed", sessionState{Launcher: "gw", Cwd: "/code", Model: carbonModel})
+		recordtest.Put(n.state, "s-routed", recordtest.Row{Launcher: "gw", Cwd: "/code", Model: carbonModel})
 		echoed := "route-a/" + carbonModel
 		s := &proto.Session{SessionID: "s-routed", Cwd: "/code", Model: echoed}
 		n.decorateIn(s, nil)

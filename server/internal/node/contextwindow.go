@@ -271,8 +271,8 @@ func (n *Node) sessionManagedLauncher(id, explicit string) (proto.ManagedLaunche
 	name := explicit
 	if name == "" && id != "" {
 		if n.state != nil {
-			if st, ok := n.state.get(id); ok && st.Launcher != "" {
-				name = st.Launcher
+			if st, ok := n.state.Get(id); ok && st.Launcher() != "" {
+				name = st.Launcher()
 			}
 		}
 		if name == "" {
@@ -300,8 +300,8 @@ func (n *Node) sessionFallbackModels(s *proto.Session, m quickMeta) []string {
 	if s.RequestedModel != nil && *s.RequestedModel != "" {
 		requested = *s.RequestedModel
 	} else if n != nil && n.state != nil && s.SessionID != "" {
-		if st, ok := n.state.get(s.SessionID); ok && st.Model != "" {
-			requested = st.Model
+		if st, ok := n.state.Get(s.SessionID); ok && st.Model() != "" {
+			requested = st.Model()
 		}
 	}
 	hasShown := s.Model != "" && s.Model != m.model
@@ -349,8 +349,8 @@ func (n *Node) sessionAutoCompactThreshold(id, explicitLauncher string, window i
 	threshold := 0
 	if id != "" && n.state != nil {
 		// The window the manager held it to: the main conversation's or a leader conversation's (#15318).
-		if st, ok := n.state.get(id); ok && st.MainCompactWindow > 0 {
-			threshold = smallerCapacity(threshold, st.MainCompactWindow)
+		if st, ok := n.state.Get(id); ok && st.MainCompactWindow() > 0 {
+			threshold = smallerCapacity(threshold, st.MainCompactWindow())
 		}
 	}
 	if l, ok := n.sessionManagedLauncher(id, explicitLauncher); ok && l.CompactWindow > 0 {

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -193,7 +194,7 @@ func TestAgyStartRoutesHerdrAndCompanion(t *testing.T) {
 			if len(matching) != 1 || matching[0] != want {
 				t.Fatalf("pane input = %v, want %s", matching, want)
 			}
-			if st, _ := n.state.get(started.Session.SessionID); st.Model != tc.model || st.ModelEffort != tc.effort {
+			if st, _ := recordtest.Get(n.state, started.Session.SessionID); st.Model != tc.model || st.ModelEffort != tc.effort {
 				t.Fatalf("recorded model and effort = %q, %q", st.Model, st.ModelEffort)
 			}
 			if companion == nil {
@@ -985,9 +986,9 @@ func TestAgyManagedChannelForwardedOnModesRewindAndFork(t *testing.T) {
 	)
 	extCwd := filepath.Join(n.home, "work")
 	asstCwd := filepath.Join(n.home, ".persona", "assistant")
-	n.state.put(extID, sessionState{Launcher: wantChannel, Cwd: extCwd, AppMode: "acceptEdits"})
-	n.state.put(extNoModeID, sessionState{Launcher: wantChannel, Cwd: extCwd})
-	n.state.put(asstID, sessionState{Launcher: wantChannel, Cwd: asstCwd, RuntimeAssistant: true, AppMode: "default"})
+	recordtest.Put(n.state, extID, recordtest.Row{Launcher: wantChannel, Cwd: extCwd, AppMode: "acceptEdits"})
+	recordtest.Put(n.state, extNoModeID, recordtest.Row{Launcher: wantChannel, Cwd: extCwd})
+	recordtest.Put(n.state, asstID, recordtest.Row{Launcher: wantChannel, Cwd: asstCwd, RuntimeAssistant: true, AppMode: "default"})
 
 	host.mu.Lock()
 	host.answer = func(method string, params json.RawMessage) (any, error) {
@@ -1115,7 +1116,7 @@ func TestAgyManagedChannelForwardedOnModesRewindAndFork(t *testing.T) {
 		t.Fatalf("session.fork count = %d, want 1", len(forkCalls))
 	}
 	checkChannel(t, "non-assistant session.fork", forkCalls[0])
-	if st, ok := n.state.get(extForkID); !ok || st.Launcher != wantChannel {
+	if st, ok := recordtest.Get(n.state, extForkID); !ok || st.Launcher != wantChannel {
 		t.Fatalf("forked non-assistant state = (%+v, ok=%v), want Launcher=%q", st, ok, wantChannel)
 	}
 	if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": extForkID, "permission_mode": "default"}); err != nil {
@@ -1131,7 +1132,7 @@ func TestAgyManagedChannelForwardedOnModesRewindAndFork(t *testing.T) {
 	if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": extNoModeID}); err != nil {
 		t.Fatalf("non-assistant empty-mode session.fork: %v", err)
 	}
-	if st, ok := n.state.get(extNoModeForkID); !ok || st.Launcher != wantChannel || st.AppMode != "" {
+	if st, ok := recordtest.Get(n.state, extNoModeForkID); !ok || st.Launcher != wantChannel || st.AppMode != "" {
 		t.Fatalf("forked empty-mode non-assistant state = (%+v, ok=%v), want Launcher=%q AppMode=\"\"", st, ok, wantChannel)
 	}
 
@@ -1144,7 +1145,7 @@ func TestAgyManagedChannelForwardedOnModesRewindAndFork(t *testing.T) {
 		t.Fatalf("assistant session.fork count = %d, want 3", len(forkCalls))
 	}
 	checkChannel(t, "assistant session.fork", forkCalls[2])
-	if st, ok := n.state.get(asstForkID); !ok || st.Launcher != wantChannel {
+	if st, ok := recordtest.Get(n.state, asstForkID); !ok || st.Launcher != wantChannel {
 		t.Fatalf("forked assistant state = (%+v, ok=%v), want Launcher=%q", st, ok, wantChannel)
 	}
 	if err := n.setModes(context.Background(), asstForkID, "acceptEdits", ""); err != nil {
@@ -1190,8 +1191,8 @@ func TestAgyManagedChannelFailClosedAndRemoteLatch(t *testing.T) {
 		)
 		extCwd := filepath.Join(n.home, "work")
 		asstCwd := filepath.Join(n.home, ".persona", "assistant")
-		n.state.put(extID, sessionState{Launcher: "agy-locked", Cwd: extCwd, AppMode: "default"})
-		n.state.put(asstID, sessionState{Launcher: "agy-locked", Cwd: asstCwd, RuntimeAssistant: true, AppMode: "default"})
+		recordtest.Put(n.state, extID, recordtest.Row{Launcher: "agy-locked", Cwd: extCwd, AppMode: "default"})
+		recordtest.Put(n.state, asstID, recordtest.Row{Launcher: "agy-locked", Cwd: asstCwd, RuntimeAssistant: true, AppMode: "default"})
 
 		_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
 			{"session_id": extID, "agent": agyAgent, "launcher": agyAgent, "cwd": extCwd, "status": proto.StatusIdle, "can_fork": true, "capabilities": map[string]any{"rewind": true}},
@@ -1210,7 +1211,7 @@ func TestAgyManagedChannelFailClosedAndRemoteLatch(t *testing.T) {
 		if err := n.setModes(context.Background(), asstID, "acceptEdits", ""); err == nil {
 			t.Fatal("assistant setModes succeeded when channel resolution failed")
 		}
-		if st, _ := n.state.get(asstID); st.AppMode != "default" {
+		if st, _ := recordtest.Get(n.state, asstID); st.AppMode != "default" {
 			t.Fatalf("assistant AppMode mutated to %q on failed channel resolution, want default", st.AppMode)
 		}
 		if _, err := n.rewind(context.Background(), extID, rewindOpts{TargetItemID: "item-1", Restore: RestoreConversation}); err == nil {
@@ -1256,7 +1257,7 @@ func TestAgyManagedChannelFailClosedAndRemoteLatch(t *testing.T) {
 			forkID = "agy-33333333-2222-4333-8444-555555555502"
 		)
 		cwd := filepath.Join(n.home, "remote-work")
-		n.state.put(srcID, sessionState{Launcher: "agy-work", Cwd: cwd, RemoteAgent: true})
+		recordtest.Put(n.state, srcID, recordtest.Row{Launcher: "agy-work", Cwd: cwd, RemoteAgent: true})
 
 		host.mu.Lock()
 		host.answer = func(method string, params json.RawMessage) (any, error) {
@@ -1287,7 +1288,7 @@ func TestAgyManagedChannelFailClosedAndRemoteLatch(t *testing.T) {
 		if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": srcID}); err != nil {
 			t.Fatalf("remote non-assistant fork: %v", err)
 		}
-		if st, ok := n.state.get(forkID); !ok || st.Launcher != "agy-work" || !st.RemoteAgent {
+		if st, ok := recordtest.Get(n.state, forkID); !ok || st.Launcher != "agy-work" || !st.RemoteAgent {
 			t.Fatalf("remote forked state = (%+v, ok=%v), want Launcher=agy-work RemoteAgent=true", st, ok)
 		}
 	})

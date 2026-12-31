@@ -20,6 +20,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
@@ -32,17 +33,17 @@ func TestOfflineCodexAssistantRestartDiscoveryAndRecovery(t *testing.T) {
 			n := remoteAssistantTestNode(t)
 			cwd := filepath.Join(n.dir, "tracks", "research")
 			path := writeOfflineAssistantHeader(t, n.home, id, cwd, nil)
-			st := sessionState{Launcher: "codex", Tasks: []string{"watch CI"}, AppMode: "plan",
+			st := recordtest.Row{Launcher: "codex", Tasks: []string{"watch CI"}, AppMode: "plan",
 				SegmentOperation: "segment-receipt", SegmentInputs: []string{"client-input"}, OriginKnown: true}
-			saved, err := json.Marshal(map[string]sessionState{id: st})
+			saved, err := json.Marshal(map[string]recordtest.Row{id: st})
 			if err != nil {
 				t.Fatal(err)
 			}
-			var loaded map[string]sessionState
+			var loaded map[string]recordtest.Row
 			if err := json.Unmarshal(saved, &loaded); err != nil {
 				t.Fatal(err)
 			}
-			n.state.merge(loaded)
+			recordtest.Load(n.state, loaded)
 			if first == "list" {
 				count := 0
 				for _, row := range n.sessionList(context.Background(), false) {
@@ -65,12 +66,12 @@ func TestOfflineCodexAssistantRestartDiscoveryAndRecovery(t *testing.T) {
 			told := 0
 			n.recoverAssistantTasks(func(gotID, text string) error {
 				told++
-				if row, _ := n.state.get(gotID); gotID != id || row.Cwd != cwd || !strings.Contains(text, "watch CI") {
+				if row, _ := recordtest.Get(n.state, gotID); gotID != id || row.Cwd != cwd || !strings.Contains(text, "watch CI") {
 					t.Fatalf("lost task routed to %s with state %+v and text %q", gotID, row, text)
 				}
 				return errors.New("keep the task receipt for retry")
 			})
-			got, _ := n.state.get(id)
+			got, _ := recordtest.Get(n.state, id)
 			if told != 1 || got.Cwd != cwd || !slices.Equal(got.Tasks, st.Tasks) || got.AppMode != st.AppMode ||
 				got.SegmentOperation != st.SegmentOperation || !slices.Equal(got.SegmentInputs, st.SegmentInputs) {
 				t.Fatalf("lost-task attempts = %d, state = %+v", told, got)
@@ -86,7 +87,7 @@ func TestRecoverAssistantTasksAfterConfigReady(t *testing.T) {
 	n.sessionListingPending.Store(true)
 	cwd := identity.HealthDir(n.home)
 	writeOfflineAssistantHeader(t, n.home, id, cwd, nil)
-	n.state.put(id, sessionState{Launcher: "codex", Tasks: []string{"watch CI"}})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex", Tasks: []string{"watch CI"}})
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": "assistant"}); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestRecoverAssistantTasksAfterConfigReady(t *testing.T) {
 		}
 		return nil
 	})
-	if st, _ := n.state.get(id); told != 1 || st.Cwd != cwd || len(st.Tasks) != 0 {
+	if st, _ := recordtest.Get(n.state, id); told != 1 || st.Cwd != cwd || len(st.Tasks) != 0 {
 		t.Fatalf("told %d times, state = %+v", told, st)
 	}
 }
@@ -113,8 +114,8 @@ func TestRecoverAssistantTasksAfterConfigTimeoutThenLate(t *testing.T) {
 	n.sessionListingPending.Store(true)
 	cwd := identity.HealthDir(n.home)
 	writeOfflineAssistantHeader(t, n.home, deferred, cwd, nil)
-	n.state.put(deferred, sessionState{Launcher: "codex", Tasks: []string{"watch CI"}})
-	n.state.put(early, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home), Tasks: []string{"early task"}})
+	recordtest.Put(n.state, deferred, recordtest.Row{Launcher: "codex", Tasks: []string{"watch CI"}})
+	recordtest.Put(n.state, early, recordtest.Row{Launcher: "claude", Cwd: identity.AssistantDir(n.home), Tasks: []string{"early task"}})
 	attempted := make(chan string, 4)
 	done := make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -154,10 +155,10 @@ func TestRecoverAssistantTasksAfterConfigTimeoutThenLate(t *testing.T) {
 	if !slices.Equal(ids, []string{deferred}) {
 		t.Fatalf("late attempts = %v, want only %s", ids, deferred)
 	}
-	if st, _ := n.state.get(deferred); st.Cwd != cwd || len(st.Tasks) != 0 {
+	if st, _ := recordtest.Get(n.state, deferred); st.Cwd != cwd || len(st.Tasks) != 0 {
 		t.Fatalf("deferred state = %+v", st)
 	}
-	if st, _ := n.state.get(early); len(st.Tasks) != 1 {
+	if st, _ := recordtest.Get(n.state, early); len(st.Tasks) != 1 {
 		t.Fatalf("attempt with unconfirmed delivery was lost: %+v", st)
 	}
 }
@@ -165,7 +166,7 @@ func TestRecoverAssistantTasksAfterConfigTimeoutThenLate(t *testing.T) {
 func TestRecoverAssistantTasksAfterConfigCanceled(t *testing.T) {
 	n := assistantNode(t)
 	n.assistantConfigReady = make(chan struct{})
-	n.state.put(testThread, sessionState{Cwd: "/home/u/.persona/assistant", Tasks: []string{"would be sent"}})
+	recordtest.Put(n.state, testThread, recordtest.Row{Cwd: "/home/u/.persona/assistant", Tasks: []string{"would be sent"}})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -188,14 +189,14 @@ func TestRecoverAssistantTasksAfterConfigCanceled(t *testing.T) {
 func TestAssistantWithBackgroundTasksIsNotReaped(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: "/home/u/.persona/assistant"})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: "/home/u/.persona/assistant"})
 	p := testProc(agentexec.ProcessStart{ID: id})
 	n.publishSession(p)
 	stream := func(lines ...string) { n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n")) }
 
 	stream(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"Sleep 23 minutes"}]}`,
 		`{"type":"result","subtype":"success"}`)
-	if st, _ := n.state.get(id); len(st.Tasks) != 1 || st.Tasks[0] != "Sleep 23 minutes" {
+	if st, _ := recordtest.Get(n.state, id); len(st.Tasks) != 1 || st.Tasks[0] != "Sleep 23 minutes" {
 		t.Fatalf("remembered tasks %v", st.Tasks)
 	}
 	later := time.Now().Add(nodeassistant.IdleTimeout + time.Minute)
@@ -213,7 +214,7 @@ func TestAssistantWithBackgroundTasksIsNotReaped(t *testing.T) {
 	if !reap {
 		t.Fatal("with its tasks done the process is reaped after the idle timeout again")
 	}
-	if st, _ := n.state.get(id); len(st.Tasks) != 0 {
+	if st, _ := recordtest.Get(n.state, id); len(st.Tasks) != 0 {
 		t.Fatalf("finished tasks still remembered: %v", st.Tasks)
 	}
 }
@@ -224,24 +225,24 @@ func TestAssistantTaskStateKeepsCodexVisibleAfterRestart(t *testing.T) {
 	next := remoteTestNode(t)
 	cwd := identity.AssistantDir(next.home)
 	start := time.Now().UTC().Truncate(time.Second)
-	legacy := sessionState{Cwd: cwd, Launcher: "codex", StartedAt: start}
-	hub := map[string]sessionState{id: legacy}
+	legacy := recordtest.Row{Cwd: cwd, Launcher: "codex", StartedAt: start}
+	hub := map[string]recordtest.Row{id: legacy}
 	tasksHub(t, n, hub)
 
-	n.state.put(id, sessionState{Pane: "pane-1"})
-	n.state.merge(map[string]sessionState{id: legacy})
-	n.state.put(id, sessionState{})
+	recordtest.Put(n.state, id, recordtest.Row{Pane: "pane-1"})
+	recordtest.Load(n.state, map[string]recordtest.Row{id: legacy})
+	recordtest.Put(n.state, id, recordtest.Row{})
 	tasks := []string{"watch a build"}
-	n.state.update(id, func(st *sessionState) bool { st.Tasks = tasks; return true })
+	recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.Tasks = tasks; return true })
 	saved, err := json.Marshal(hub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var loaded map[string]sessionState
+	var loaded map[string]recordtest.Row
 	if err := json.Unmarshal(saved, &loaded); err != nil {
 		t.Fatal(err)
 	}
-	next.state.merge(loaded)
+	recordtest.Load(next.state, loaded)
 	row := loaded[id]
 	if row.Cwd != cwd || row.Launcher != "codex" || !row.StartedAt.Equal(start) ||
 		row.Pane != "" || !slices.Equal(row.Tasks, tasks) {
@@ -283,8 +284,8 @@ func TestCommitTasksFillsMissingLaunchMetadataFromProcess(t *testing.T) {
 	cwd := identity.AssistantDir(n.home)
 	p := testProcAt(agentexec.ProcessStart{ID: id, Cwd: cwd, Launcher: "codex"}, agentexec.ProcessRun{Tasks: []string{"watch a build"}}, modelExecution{})
 	n.processes.Register(id, "", p)
-	n.state.put(id, sessionState{Tasks: nowOf(p).Tasks})
-	hub := map[string]sessionState{}
+	recordtest.Put(n.state, id, recordtest.Row{Tasks: nowOf(p).Tasks})
+	hub := map[string]recordtest.Row{}
 	tasksHub(t, n, hub)
 
 	n.commitAssistantTasks(p, nodeassistant.TasksTakenOver(n))
@@ -298,16 +299,16 @@ func TestRecoverAssistantTasksAfterRestart(t *testing.T) {
 	n := assistantNode(t)
 	const lost, alive, herdrOne = "11111111-2222-3333-4444-000000000001", "11111111-2222-3333-4444-000000000002", "11111111-2222-3333-4444-000000000003"
 	cwd := identity.AssistantDir(n.home)
-	n.state.put(lost, sessionState{Cwd: cwd, Tasks: []string{"tail the deploy log", "Sleep 23 minutes"}})
-	n.state.put(alive, sessionState{Cwd: cwd, Tasks: []string{"still mine"}})
-	n.state.put(herdrOne, sessionState{Cwd: filepath.Join(n.home, "src"), Tasks: []string{"not an assistant"}})
+	recordtest.Put(n.state, lost, recordtest.Row{Cwd: cwd, Tasks: []string{"tail the deploy log", "Sleep 23 minutes"}})
+	recordtest.Put(n.state, alive, recordtest.Row{Cwd: cwd, Tasks: []string{"still mine"}})
+	recordtest.Put(n.state, herdrOne, recordtest.Row{Cwd: filepath.Join(n.home, "src"), Tasks: []string{"not an assistant"}})
 	n.processes.Register(alive, "", testProc(agentexec.ProcessStart{ID: alive}))
 	sent := map[string]string{}
 	n.recoverAssistantTasks(func(id, text string) error { sent[id] = text; return nil })
 	if len(sent) != 1 || !strings.Contains(sent[lost], "tail the deploy log") || !strings.Contains(sent[lost], "Sleep 23 minutes") {
 		t.Fatalf("sent %v", sent)
 	}
-	if st, _ := n.state.get(lost); len(st.Tasks) != 0 {
+	if st, _ := recordtest.Get(n.state, lost); len(st.Tasks) != 0 {
 		t.Fatal("the lost tasks should be forgotten once told")
 	}
 	n.recoverAssistantTasks(func(id, text string) error { t.Fatalf("told %s twice", id); return nil })
@@ -404,9 +405,9 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 			residentOf(first, next)
 
 			p, conn, _, firstHub := installCodexTaskFixture(t, first)
-			nextHub := map[string]sessionState{}
+			nextHub := map[string]recordtest.Row{}
 			tasksHub(t, next, nextHub)
-			next.state.put(p.ID(), firstHub[p.ID()])
+			recordtest.Put(next.state, p.ID(), firstHub[p.ID()])
 			requests := captureCodexTaskRequests(p)
 			done := requestTaskSync(conn.Process())
 			list := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/list")
@@ -451,7 +452,7 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 			if gap {
 				restarted := assistantNode(t)
 				restarted.home = first.home
-				restarted.state.merge(nextHub)
+				recordtest.Load(restarted.state, nextHub)
 				var recovered []string
 				restarted.recoverAssistantTasks(func(id, text string) error {
 					if id != p.ID() {
@@ -470,17 +471,17 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 
 // checkTaskOwner has a conversation on real nodes take steps, comparing it with the model after each.
 func checkTaskOwner(t *testing.T, tb rapid.TB, w codexapptest.TaskOwner, steps []codexapptest.TaskStep) {
-	nodes, hubs, procs := []*Node{}, []map[string]sessionState{}, []*nodeassistant.Process{}
+	nodes, hubs, procs := []*Node{}, []map[string]recordtest.Row{}, []*nodeassistant.Process{}
 	keeper, answers := map[bool]*residentShare{false: newResidentShare()}[w.Standalone], make(chan string, 1)
 	node := func() *Node { return nodes[len(nodes)-1] }
 	w.Check(tb, codexapptest.TaskNodes{
 		Connect: func() {
-			n, hub, record := assistantNode(t), map[string]sessionState{}, sessionState{Launcher: "claude", Cwd: "/home/u/.persona/assistant"}
+			n, hub, record := assistantNode(t), map[string]recordtest.Row{}, recordtest.Row{Launcher: "claude", Cwd: "/home/u/.persona/assistant"}
 			if len(nodes) > 0 {
-				record, _ = node().state.get(testThread)
+				record, _ = recordtest.Get(node().state, testThread)
 			}
 			tasksHub(t, n, hub)
-			n.state.put(testThread, record)
+			recordtest.Put(n.state, testThread, record)
 			if nodes, hubs = append(nodes, n), append(hubs, hub); keeper != nil {
 				keeper.joins(n)
 				n.resumeAssistants(n.takeOverAssistants())
@@ -515,7 +516,7 @@ func checkTaskOwner(t *testing.T, tb rapid.TB, w codexapptest.TaskOwner, steps [
 			go func() { defer close(done); first.readAssistant(p, strings.NewReader(line+"\n")) }()
 			return done
 		},
-		Hold:  func() func() { n := node(); n.state.persistMu.Lock(); return n.state.persistMu.Unlock },
+		Hold:  func() func() { return recordtest.HoldWrites(node().state) },
 		Held:  func() { waitForTaskGoroutine(t, "sync.Mutex.Lock", "node.(*Node).commitAssistantTasks(") },
 		Await: func(done <-chan struct{}) { awaitCodexTaskSync(t, done) },
 		Tasks: func(process int) []string {
@@ -527,7 +528,7 @@ func checkTaskOwner(t *testing.T, tb rapid.TB, w codexapptest.TaskOwner, steps [
 			return nowOf(p).Tasks
 		},
 		Record: func(connection int) (here, hub []string) {
-			st, _ := nodes[connection].state.get(testThread)
+			st, _ := recordtest.Get(nodes[connection].state, testThread)
 			return st.Tasks, hubs[connection][testThread].Tasks
 		},
 	}, steps)
@@ -555,7 +556,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 			residentOf(old, next)
 			p, conn, _, oldHub := installCodexTaskFixture(t, old)
 			oldState := oldHub[p.ID()]
-			nextHub := map[string]sessionState{}
+			nextHub := map[string]recordtest.Row{}
 			tasksHub(t, next, nextHub)
 			requests := captureCodexTaskRequests(p)
 			done := make(chan error, 1)
@@ -564,7 +565,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 			old.handOverAssistants()
 			var replacement *nodeassistant.Process
 			if timing != "kept" {
-				next.state.put(p.ID(), oldState)
+				recordtest.Put(next.state, p.ID(), oldState)
 				if adopted := next.takeOverAssistants(); len(adopted) != 1 || adopted[0] != p {
 					t.Fatalf("adopted %v, want original process", adopted)
 				}
@@ -572,7 +573,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 					replacement = testProc(agentexec.ProcessStart{ID: agentexec.SessionID(p.ID())})
 					next.processes.Register(p.ID(), "", replacement)
 					next.seat().Keep(replacement) // replacement generation owns the authority
-					next.state.update(p.ID(), func(st *sessionState) bool { st.Tasks = []string{"replacement task"}; return true })
+					recordtest.Edit(next.state, p.ID(), func(st *recordtest.Row) bool { st.Tasks = []string{"replacement task"}; return true })
 				}
 			}
 			conn.Receive(agentexec.CodexMessage{ID: clean.ID, Error: &nodeproto.CodexError{Code: -32000, Message: "cleanup refused"}})
@@ -583,8 +584,8 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 				if adopted := next.takeOverAssistants(); len(adopted) != 0 {
 					t.Fatalf("failed Stop left the keeper able to adopt %v", adopted)
 				}
-				next.state.merge(map[string]sessionState{p.ID(): oldState})
-				next.clearStoppedTasks()
+				recordtest.Load(next.state, map[string]recordtest.Row{p.ID(): oldState})
+				next.state.ClearStoppedTasks(next.takeStoppedTasks)
 			}
 			if !p.Stopped() || codexTaskProcess(next, p.ID()) != replacement {
 				t.Fatal("failed Stop did not stop and detach the exact process")
@@ -593,7 +594,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 			if replacement != nil {
 				want = []string{"replacement task"}
 			}
-			st, exists := next.state.get(p.ID())
+			st, exists := recordtest.Get(next.state, p.ID())
 			saved, persisted := nextHub[p.ID()]
 			if !exists || !persisted || !slices.Equal(st.Tasks, want) || !slices.Equal(saved.Tasks, want) {
 				t.Fatalf("failed Stop ledger: state=%v hub=%v, want %v", st.Tasks, saved.Tasks, want)
@@ -639,14 +640,14 @@ func TestAdoptedTasksPersistAfterStateReload(t *testing.T) {
 				conn.Receive(reply)
 				awaitCodexTaskSync(t, done)
 			}
-			if _, exists := next.state.get(p.ID()); exists {
+			if _, exists := recordtest.Get(next.state, p.ID()); exists {
 				t.Fatal("fixture loaded a session before the retry")
 			}
 			fh.mu.Lock()
 			fh.state = oldHub
 			fh.mu.Unlock()
 			awaitCodexTaskSync(t, next.stateReady)
-			if st, exists := next.state.get(p.ID()); !exists || !slices.Equal(st.Tasks, want) {
+			if st, exists := recordtest.Get(next.state, p.ID()); !exists || !slices.Equal(st.Tasks, want) {
 				t.Fatalf("reloaded session tasks: %v, want %v", st.Tasks, want)
 			}
 			if observe {
@@ -694,7 +695,7 @@ func TestCodexSegmentRetireWaitsForPhaseOneInventory(t *testing.T) {
 			if err := <-result; test.retired && err != nil || !test.retired && rpcCode(err) != "busy" {
 				t.Fatalf("retire with %s inventory: %v", test.name, err)
 			}
-			st, ok := n.state.get(p.ID())
+			st, ok := recordtest.Get(n.state, p.ID())
 			if !ok || st.SegmentRetired != test.retired || hub[p.ID()].SegmentRetired != test.retired || codexTaskProcess(n, p.ID()) != p {
 				t.Fatalf("retire with %s inventory: state=%+v", test.name, st)
 			}
@@ -711,7 +712,7 @@ func TestCodexSegmentRetireWaitsForPhaseOneInventory(t *testing.T) {
 		if _, err := nodeassistant.W122SegmentRetire(w122SegmentDeps{n}, n.state, t.Context(), p.ID(), 4, 0); rpcCode(err) != "busy" {
 			t.Fatalf("retire allowed the new turn: %v", err)
 		}
-		st, exists := n.state.get(p.ID())
+		st, exists := recordtest.Get(n.state, p.ID())
 		saved, persisted := hub[p.ID()]
 		if !exists || !persisted || st.SegmentRetired || saved.SegmentRetired {
 			t.Fatal("retire changed the node or hub ledger during the new turn")
@@ -725,7 +726,7 @@ func TestCodexRecoveryRechecksInventoryAtDetach(t *testing.T) {
 			n := codexTestNode(t)
 			hub := withFakeHub(t, n)
 			p, conn, _, ledger := installCodexTaskFixture(t, n, func(s *procNow) { s.Launcher = "codex" })
-			n.state.update(p.ID(), func(st *sessionState) bool { st.Launcher = "codex"; return true })
+			recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool { st.Launcher = "codex"; return true })
 			p.HoldTurn()
 			requests := captureCodexTaskRequests(p)
 			preflight := make(chan struct{})
@@ -820,7 +821,7 @@ func TestCodexOrdinarySendPreservesConcurrentTaskInventory(t *testing.T) {
 	hub := withFakeHub(t, n)
 	cwd := resolved(t, t.TempDir())
 	p, _, _, ledger := installCodexTaskFixture(t, n, func(s *procNow) { s.Cwd, s.Launcher = cwd, "codex" })
-	n.state.update(p.ID(), func(st *sessionState) bool {
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 		st.Cwd, st.Launcher = cwd, "codex"
 		return true
 	})
@@ -853,7 +854,7 @@ func TestCodexOrdinarySendPreservesConcurrentTaskInventory(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("send did not reach metadata persistence")
 	}
-	state, exists := n.state.get(p.ID())
+	state, exists := recordtest.Get(n.state, p.ID())
 	saved, persisted := ledger[p.ID()]
 	cancel()
 	release()
@@ -910,7 +911,7 @@ func TestCodexCloseAndDisconnectHaveDifferentTaskRecovery(t *testing.T) {
 			}
 			next := assistantNode(t)
 			next.home, next.dir = n.home, n.dir // the same computer: the same home and data directory
-			next.state.merge(hub)
+			recordtest.Load(next.state, hub)
 			var woken []string
 			next.recoverAssistantTasks(func(id, text string) error {
 				if id != p.ID() || !strings.Contains(text, "watch CI") {
@@ -932,9 +933,9 @@ func TestCodexCloseAndDisconnectHaveDifferentTaskRecovery(t *testing.T) {
 func TestRecoverAssistantTasksKeptWhenTheTellFails(t *testing.T) {
 	const lost = "11111111-2222-3333-4444-000000000001"
 	n := assistantNode(t)
-	hub := map[string]sessionState{lost: {Cwd: identity.AssistantDir(n.home), Tasks: []string{"watch CI until it finishes"}}}
+	hub := map[string]recordtest.Row{lost: {Cwd: identity.AssistantDir(n.home), Tasks: []string{"watch CI until it finishes"}}}
 	tasksHub(t, n, hub)
-	n.state.merge(hub)
+	recordtest.Load(n.state, hub)
 	tries := 0
 	n.recoverAssistantTasks(func(id, text string) error {
 		tries++
@@ -943,7 +944,7 @@ func TestRecoverAssistantTasksKeptWhenTheTellFails(t *testing.T) {
 	if tries != 1 {
 		t.Fatalf("tried to tell it %d times, want 1", tries)
 	}
-	if st, _ := n.state.get(lost); !slices.Equal(st.Tasks, []string{"watch CI until it finishes"}) {
+	if st, _ := recordtest.Get(n.state, lost); !slices.Equal(st.Tasks, []string{"watch CI until it finishes"}) {
 		t.Fatalf("after a failed tell the node remembers %v", st.Tasks)
 	}
 	if got := hub[lost].Tasks; !slices.Equal(got, []string{"watch CI until it finishes"}) {
@@ -953,7 +954,7 @@ func TestRecoverAssistantTasksKeptWhenTheTellFails(t *testing.T) {
 	next := assistantNode(t)            // the next connection loads what the hub kept
 	next.home, next.dir = n.home, n.dir // the same computer: the same home and data directory
 	tasksHub(t, next, hub)
-	next.state.merge(hub)
+	recordtest.Load(next.state, hub)
 	told := map[string]int{}
 	next.recoverAssistantTasks(func(id, text string) error {
 		told[id]++
@@ -976,12 +977,12 @@ func TestRecoverAssistantTasksClearedOnceTold(t *testing.T) {
 	const lost, rearmed = "11111111-2222-3333-4444-000000000001", "11111111-2222-3333-4444-000000000002"
 	n := assistantNode(t)
 	cwd := identity.AssistantDir(n.home)
-	hub := map[string]sessionState{
+	hub := map[string]recordtest.Row{
 		lost:    {Cwd: cwd, Tasks: []string{"tail the deploy log"}},
 		rearmed: {Cwd: cwd, Tasks: []string{"watch CI until it finishes"}},
 	}
 	tasksHub(t, n, hub)
-	n.state.merge(hub)
+	recordtest.Load(n.state, hub)
 	told := map[string]int{}
 	n.recoverAssistantTasks(func(id, text string) error {
 		told[id]++
@@ -995,10 +996,10 @@ func TestRecoverAssistantTasksClearedOnceTold(t *testing.T) {
 	if told[lost] != 1 || told[rearmed] != 1 || len(told) != 2 {
 		t.Fatalf("told %v, want each conversation once", told)
 	}
-	if st, _ := n.state.get(lost); len(st.Tasks) != 0 || len(hub[lost].Tasks) != 0 {
+	if st, _ := recordtest.Get(n.state, lost); len(st.Tasks) != 0 || len(hub[lost].Tasks) != 0 {
 		t.Fatalf("told, still remembered: node %v, hub %v", st.Tasks, hub[lost].Tasks)
 	}
-	if st, _ := n.state.get(rearmed); !slices.Equal(st.Tasks, []string{"watch CI again"}) || !slices.Equal(hub[rearmed].Tasks, st.Tasks) {
+	if st, _ := recordtest.Get(n.state, rearmed); !slices.Equal(st.Tasks, []string{"watch CI again"}) || !slices.Equal(hub[rearmed].Tasks, st.Tasks) {
 		t.Fatalf("the re-armed list was lost: node %v, hub %v", st.Tasks, hub[rearmed].Tasks)
 	}
 	n.recoverAssistantTasks(func(id, text string) error { t.Fatalf("told %s twice", id); return nil })

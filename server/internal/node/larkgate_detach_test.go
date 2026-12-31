@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,7 +28,7 @@ func TestRuntimeGateCardKeepsTheCompleteToolInput(t *testing.T) {
 	g := r.n.policyConfig().Gates[0]
 	g.Tool = &proto.GateTool{Name: "example_gate"}
 	r.n.mu.Unlock()
-	r.n.state.put(testThread, sessionState{Cwd: cwd, Launcher: "claude"})
+	recordtest.Put(r.n.state, testThread, recordtest.Row{Cwd: cwd, Launcher: "claude"})
 	raw := json.RawMessage(`{"args":["POST","/conversations/F1/messages","{\"text\":\"first body\"}"]}`)
 	result := r.n.assistantGateTool(context.Background(), &g, testThread, raw)
 	r.hub.mu.Lock()

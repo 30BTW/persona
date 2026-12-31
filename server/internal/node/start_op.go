@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -44,11 +45,11 @@ func (n *Node) resumeSessionOnce(ctx context.Context, raw json.RawMessage) (any,
 // already exists (in memory or loaded from state.load), existing is returned and no new start should run. Otherwise finish
 // must be called with the started session (or nil if the start failed, which releases opID for retry).
 func (n *Node) beginStartOp(ctx context.Context, opID string) (existing *proto.Session, finish func(*proto.Session), err error) {
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return nil, nil, err
 	}
 	existing, end, err := n.startOps.Begin(ctx, opID, func() (proto.Session, bool) {
-		sid, st, ok := n.state.byStartOp(opID)
+		sid, st, ok := n.state.ByStartOp(opID)
 		if !ok {
 			return proto.Session{}, false
 		}
@@ -59,19 +60,19 @@ func (n *Node) beginStartOp(ctx context.Context, opID string) (existing *proto.S
 	}
 	return nil, func(s *proto.Session) {
 		owner := startOwner(ctx, n)
-		owner.state.identifyStart(s, owner.resolveAlias, opID) // before a waiting call or start.status reads the end
+		owner.state.IdentifyStart(s, owner.resolveAlias, opID) // before a waiting call or start.status reads the end
 		end(s)
 	}, nil
 }
 
-func (n *Node) reconciledSession(sid string, st sessionState) proto.Session {
+func (n *Node) reconciledSession(sid string, st record.View) proto.Session {
 	if rec := n.starts.get(sid); rec != nil && rec.session.SessionID != "" {
 		return rec.session
 	}
 	return proto.Session{
 		SessionID: sid,
-		Launcher:  st.Launcher,
-		Cwd:       st.Cwd,
+		Launcher:  st.Launcher(),
+		Cwd:       st.Cwd(),
 		Status:    proto.StatusIdle,
 	}
 }
@@ -80,10 +81,10 @@ func (n *Node) reconciledSession(sid string, st sessionState) proto.Session {
 // opened.
 func (n *Node) startRequestStatus(ctx context.Context, key proto.StartIdempotencyKey) (proto.StartStatus, error) {
 	return n.switches().starts.Status(ctx, n.dir, key, func(ctx context.Context) (string, bool, error) {
-		if err := n.state.loaded(ctx); err != nil {
+		if err := n.state.Loaded(ctx); err != nil {
 			return "", false, err
 		}
-		sid, _, ok := n.state.byStartOp(string(key))
+		sid, _, ok := n.state.ByStartOp(string(key))
 		return sid, ok, nil
 	})
 }
@@ -112,7 +113,7 @@ func (n *Node) startStatus(ctx context.Context, raw json.RawMessage) (any, error
 		}
 		return status, nil
 	}
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return nil, err
 	}
 	sid, running := n.startOps.State(opID)
@@ -120,7 +121,7 @@ func (n *Node) startStatus(ctx context.Context, raw json.RawMessage) (any, error
 		return proto.StartStatus{State: proto.StartStatusPending}, nil
 	}
 	if sid == "" {
-		sid, _, _ = n.state.byStartOp(opID)
+		sid, _, _ = n.state.ByStartOp(opID)
 	}
 	if sid != "" {
 		return proto.StartStatus{State: proto.StartStatusStarted, SessionID: wireids.SessionID(sid)}, nil
@@ -570,7 +571,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		origin := cmp.Or(strings.TrimSpace(p.SubagentOrigin), proto.SubagentOriginDispatch)
 		defer func() {
 			if sess := nodekit.StartResultSession(result, resultErr); sess != nil && sess.SessionID != "" {
-				n.state.attachParent(sess, n.resolveAlias, parentSID, parentMID, origin)
+				n.state.AttachParent(sess, n.resolveAlias, parentSID, parentMID, origin)
 				n.applySubagentState(sess, parentSID, parentMID, origin)
 			}
 		}()
@@ -694,7 +695,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		work, p.Host = opts, opts.host
 	}
 	if (p.CreationID != "" || p.TodoCreationID != "") && p.ResumeSessionID == "" && p.SessionID != "" {
-		if _, exists := n.state.get(p.SessionID); exists {
+		if _, exists := n.state.Get(p.SessionID); exists {
 			return nil, errors.New("creation identifier requires a new session")
 		}
 		if n.transcriptPath(p.SessionID) != "" {
@@ -946,12 +947,20 @@ func startOwner(ctx context.Context, original *Node) *Node {
 	return original
 }
 
-func (n *Node) reviewOwner() *Node {
+// whileConnected is n while the hub it serves is there: a start or a review that outlived its connection goes on under it.
+func (n *Node) whileConnected() *Node {
 	if n.peer != nil && n.peer.Err() == nil {
 		return n
 	}
-	if next := n.switches().serving(); next != nil && next.peer != nil && next.peer.Err() == nil {
-		return next
+	return nil
+}
+
+func (n *Node) reviewOwner() *Node {
+	if own := n.whileConnected(); own != nil {
+		return own
+	}
+	if next := n.switches().serving(); next != nil {
+		return next.whileConnected()
 	}
 	return nil
 }

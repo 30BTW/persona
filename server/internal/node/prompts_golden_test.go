@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -67,7 +68,7 @@ func TestGoldenRuntimeInstructions(t *testing.T) {
 func TestGoldenLostTasksNotice(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-000000000001"
-	n.state.put(id, sessionState{Cwd: filepath.Join(n.home, ".persona", "assistant"), Tasks: []string{"tail the deploy log", "Sleep 23 minutes"}})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: filepath.Join(n.home, ".persona", "assistant"), Tasks: []string{"tail the deploy log", "Sleep 23 minutes"}})
 	var got string
 	n.recoverAssistantTasks(func(_, text string) error { got = text; return nil })
 	path := filepath.Join("testdata", "prompts", "lost_tasks.golden")

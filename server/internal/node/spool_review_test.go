@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -125,7 +126,7 @@ func TestReplayWaitsForTheSessionState(t *testing.T) {
 	n, rec, sp := newReplayNode(t)
 	_, _ = sp.Add(hooks.NewEntry("h1", time.Now(), "hook", hookReq("Stop", "", func(r *sockRequest) { r.ReportOnly = true })))
 	n.replayed, n.stateReady = make(chan struct{}), make(chan struct{})
-	n.state.Sessions[reportSession] = sessionState{} // Persona's own session: its report-only events are not taken
+	recordtest.Set(n.state, reportSession, recordtest.Row{}) // Persona's own session: its report-only events are not taken
 	go n.replaySpool(context.Background(), sp)
 	time.Sleep(100 * time.Millisecond) // nothing but the state (or the connection ending) lets it go on
 	select {

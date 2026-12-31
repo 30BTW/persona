@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -240,7 +241,7 @@ func TestAssistantRuntimeCompactionClaimsUnlistedSession(t *testing.T) {
 	hello["runtime"], hello["name"], hello["launcher"] = "agy", "Antigravity", "agy"
 	host := dialRuntime(t, n, hello)
 	id := runtimeCompactTestID
-	n.state.put(id, sessionState{Cwd: filepath.Join(n.home, ".persona", "assistant"), Launcher: "agy"})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: filepath.Join(n.home, ".persona", "assistant"), Launcher: "agy"})
 	if err := n.assistantCompact(t.Context(), id, true); refusalCode(err) != "not_running" {
 		t.Fatalf("only running: %v", err)
 	}

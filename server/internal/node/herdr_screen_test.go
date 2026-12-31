@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -664,7 +665,7 @@ func TestTerminalRestartResumesWithMergedPicks(t *testing.T) {
 			t.Fatalf("missing %q in %q, events=%+v trace=%v", want, typed, events(), drove(f))
 		}
 	}
-	st, _ := n.state.get(sidA)
+	st, _ := recordtest.Get(n.state, sidA)
 	if st.PendingModel != nil || st.Model != "opus" || st.ModelEffort != "high" {
 		t.Fatalf("resume state = %q %q pending=%+v", st.Model, st.ModelEffort, st.PendingModel)
 	}
@@ -678,7 +679,7 @@ func TestTerminalEffortEnvironmentWins(t *testing.T) {
 func TestTerminalEffortValidatesThePendingModel(t *testing.T) {
 	n, _, _ := modelQueueFixture(t, proto.StatusWorking, true)
 	n.setManaged([]proto.ManagedLauncher{{Name: "work", Model: "small", Models: []proto.ProviderModel{{ID: "small", NoEffort: true}, {ID: "large", Efforts: []string{"low", "high"}}}}})
-	n.state.update(sidA, func(s *sessionState) bool { s.Launcher = "work"; s.Model = "small"; return true })
+	recordtest.Edit(n.state, sidA, func(s *recordtest.Row) bool { s.Launcher = "work"; s.Model = "small"; return true })
 	queueTestModel(t, n, "large", "high")
 	if err := setModes(t, n, sidA, "", "xhigh"); err == nil {
 		t.Fatal("accepted a missing level")

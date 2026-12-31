@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -32,7 +33,7 @@ func TestSegmentEpochFenceRefusesLateRestoreAndSend(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.segment.retire", map[string]any{"session_id": id, "segment_epoch": 4}); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := n.state.get(id); !st.SegmentRetired || st.RetiredAtEpoch != 4 {
+	if st, _ := recordtest.Get(n.state, id); !st.SegmentRetired || st.RetiredAtEpoch != 4 {
 		t.Fatalf("retire did not record its epoch: %+v", st)
 	}
 	if _, err := nodeCall(t, n, "assistant.segment.restore", map[string]any{"session_id": id, "segment_epoch": 3}); !retired(err) {
@@ -49,7 +50,7 @@ func TestSegmentEpochFenceRefusesLateRestoreAndSend(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.segment.retire", map[string]any{"session_id": id, "segment_epoch": 5, "superseded_at_epoch": 5}); err != nil {
 		t.Fatalf("seal: %v", err)
 	}
-	if st, _ := n.state.get(id); !st.SegmentRetired || st.MinSegmentEpoch != 5 {
+	if st, _ := recordtest.Get(n.state, id); !st.SegmentRetired || st.MinSegmentEpoch != 5 {
 		t.Fatalf("seal did not move the fence: %+v", st)
 	}
 
@@ -57,7 +58,7 @@ func TestSegmentEpochFenceRefusesLateRestoreAndSend(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.segment.restore", map[string]any{"session_id": id, "segment_epoch": 4}); !retired(err) {
 		t.Fatalf("late restore passed the fence: %v", err)
 	}
-	if st, _ := n.state.get(id); !st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, id); !st.SegmentRetired {
 		t.Fatal("late restore lifted the retirement")
 	}
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"session_id": id, "text": "late", "client_msg_id": "late-1", "segment_epoch": 4}); !retired(err) {
@@ -65,18 +66,18 @@ func TestSegmentEpochFenceRefusesLateRestoreAndSend(t *testing.T) {
 	}
 
 	// The fence survives a restart: the state the node persists keeps it.
-	persisted, _ := n.state.get(id)
+	persisted, _ := recordtest.Get(n.state, id)
 	n2, _ := runtimeNode(t)
-	n2.state.merge(map[string]sessionState{id: persisted})
-	if st, _ := n2.state.get(id); st.MinSegmentEpoch != 5 || st.RetiredAtEpoch != 4 {
+	recordtest.Load(n2.state, map[string]recordtest.Row{id: persisted})
+	if st, _ := recordtest.Get(n2.state, id); st.MinSegmentEpoch != 5 || st.RetiredAtEpoch != 4 {
 		t.Fatalf("restart lost the fence: %+v", st)
 	}
 
 	// A stale put never lowers it.
 	stale := persisted
 	stale.MinSegmentEpoch, stale.RetiredAtEpoch = 0, 0
-	n.state.put(id, stale)
-	if st, _ := n.state.get(id); st.MinSegmentEpoch != 5 || st.RetiredAtEpoch != 4 {
+	recordtest.Put(n.state, id, stale)
+	if st, _ := recordtest.Get(n.state, id); st.MinSegmentEpoch != 5 || st.RetiredAtEpoch != 4 {
 		t.Fatalf("stale put lowered the fence: %+v", st)
 	}
 

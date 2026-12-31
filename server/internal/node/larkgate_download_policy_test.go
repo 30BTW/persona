@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -269,9 +270,9 @@ func TestLarkDownloadPolicyMatrix(t *testing.T) {
 
 		// 3. Guest session -> card
 		nGuest, fhGuest, _, workGuest := newDownloadPolicyTestNode(t, proto.CommandGatePolicy{AllowLocalDownloadPaths: true}, proto.ModeBypass)
-		stGuest, _ := nGuest.state.get(testThread)
+		stGuest, _ := recordtest.Get(nGuest.state, testThread)
 		stGuest.Guest = []string{"kb_search"}
-		nGuest.state.put(testThread, stGuest)
+		recordtest.Put(nGuest.state, testThread, stGuest)
 		res, err = nGuest.larkCheckOutcome(context.Background(), testThread, workGuest, cmd,
 			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 		if err != nil || res.decision == "allow" || len(fhGuest.interactions()) != 1 {

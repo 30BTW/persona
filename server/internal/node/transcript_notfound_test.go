@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -33,7 +34,7 @@ func notFoundReason(err error) string {
 // not_found send as "the session is gone" and withdraws its card, which a missing file alone must not do.
 func TestReadsOfAnUnknownSessionAreNotFound(t *testing.T) {
 	home := t.TempDir()
-	n := &Node{home: home, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: &stateFile{Sessions: map[string]sessionState{}}}
+	n := &Node{home: home, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: newRecords()}
 	const unknown = "99999999-2222-3333-4444-555555555555"
 	const words = "transcript for session " + unknown + " not found"
 	for _, method := range []string{"session.items", "session.item", "session.image", "session.visualization"} {
@@ -55,13 +56,13 @@ func TestReadsOfAnUnknownSessionAreNotFound(t *testing.T) {
 
 	// While the node is still loading its records from the hub, an id missing from them may still be Persona's: no
 	// reason is claimed.
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	_, err := n.handle(context.Background(), "session.items", json.RawMessage(`{"session_id":"`+unknown+`","turns":2}`))
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != codeNotFound || err.Error() != words || len(re.Data) != 0 {
 		t.Errorf("loading: want not_found %q without data, got %v", words, err)
 	}
-	n.state.endLoad()
+	n.state.EndLoad()
 }
 
 // A session the node knows (here one Persona started an hour ago, and an assistant conversation) whose transcript is
@@ -72,8 +73,8 @@ func TestReadsOfAGoneTranscriptAreNotFound(t *testing.T) {
 	n, home := testNode(t)
 	long := time.Now().Add(-time.Hour).UTC()
 	const agent, chat = "11111111-2222-3333-4444-555555555555", "22222222-2222-3333-4444-555555555555"
-	n.state.put(agent, sessionState{Launcher: "claude", Cwd: home, StartedAt: long})
-	n.state.put(chat, sessionState{Launcher: "claude", Cwd: home + "/.persona/assistant", StartedAt: long})
+	recordtest.Put(n.state, agent, recordtest.Row{Launcher: "claude", Cwd: home, StartedAt: long})
+	recordtest.Put(n.state, chat, recordtest.Row{Launcher: "claude", Cwd: home + "/.persona/assistant", StartedAt: long})
 	for _, id := range []string{agent, chat} {
 		words := "transcript for session " + id + " not found"
 		for _, call := range []struct{ method, params string }{
@@ -105,7 +106,7 @@ func TestReadsOfAGoneTranscriptAreNotFound(t *testing.T) {
 func TestReadsOfANodeOwnedRuntimeShapedIDAreNotFound(t *testing.T) {
 	n, home := testNode(t)
 	const id = "omp-w1-p2"
-	n.state.put(id, sessionState{Launcher: "omp", Cwd: home, StartedAt: time.Now().Add(-time.Hour).UTC()})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "omp", Cwd: home, StartedAt: time.Now().Add(-time.Hour).UTC()})
 	_, err := n.handle(context.Background(), "session.items", json.RawMessage(`{"session_id":"`+id+`","turns":2}`))
 	if rpcCode(err) != codeNotFound || notFoundReason(err) != proto.NotFoundNoTranscript {
 		t.Fatalf("a recorded node-owned fallback id: want not_found no_transcript, got code %q reason %q: %v", rpcCode(err), notFoundReason(err), err)
@@ -124,7 +125,7 @@ func TestReadsGiveNoReasonTheyCannotKnow(t *testing.T) {
 		return err
 	}
 	const runtime = "session-11111111-2222-3333-4444-555555555555" // a runtime's own id (DSH)
-	n.state.put(runtime, sessionState{Launcher: "dsh", Cwd: home + "/.persona/assistant", StartedAt: time.Now().Add(-time.Hour).UTC()})
+	recordtest.Put(n.state, runtime, recordtest.Row{Launcher: "dsh", Cwd: home + "/.persona/assistant", StartedAt: time.Now().Add(-time.Hour).UTC()})
 	if err := read(runtime); rpcCode(err) != codeNotFound || err.Error() != fmt.Sprintf(words, runtime) || notFoundReason(err) != "" {
 		t.Errorf("a runtime's conversation while it is away: want not_found without a reason, got %q %v", notFoundReason(err), err)
 	}
@@ -149,7 +150,7 @@ func TestReadsGiveNoReasonTheyCannotKnow(t *testing.T) {
 func TestAnOlderPageOfAGoneTranscriptEndsPaging(t *testing.T) {
 	n, home := testNode(t)
 	const known, unknown = "11111111-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555"
-	n.state.put(known, sessionState{Launcher: "claude", Cwd: home, StartedAt: time.Now().Add(-time.Hour).UTC()})
+	recordtest.Put(n.state, known, recordtest.Row{Launcher: "claude", Cwd: home, StartedAt: time.Now().Add(-time.Hour).UTC()})
 	page := func(id, params string) (any, error) {
 		return n.handle(context.Background(), "session.items", json.RawMessage(`{"session_id":"`+id+`",`+params+`}`))
 	}

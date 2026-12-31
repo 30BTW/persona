@@ -142,8 +142,8 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		}
 		launcher := ""
 		if n.state != nil {
-			if st, ok := n.state.get(id); ok {
-				launcher = st.Launcher
+			if st, ok := n.state.Get(id); ok {
+				launcher = st.Launcher()
 			}
 		}
 		params := o.runtimeParams(id, o.Restore)

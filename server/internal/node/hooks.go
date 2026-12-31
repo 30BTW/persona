@@ -90,8 +90,8 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			scan, cancel := context.WithTimeout(ctx, 1300*time.Millisecond)
 			defer cancel()
 			if !req.Resume && in.AgentID == "" && validID(sid) && n.awaitStateLoaded(scan) == nil {
-				if st, ok := n.state.get(sid); n.isAssistantSession(sid) {
-					if guest, _, _, _, _ := n.guestSessionInfo(sid, in.Cwd); ok && !guest && (st.CompactProfile != compaction.Discussion() || owns != nil && owns(sid)) {
+				if st, ok := n.state.Get(sid); n.isAssistantSession(sid) {
+					if guest, _, _, _, _ := n.guestSessionInfo(sid, in.Cwd); ok && !guest && (st.CompactProfile() != compaction.Discussion() || owns != nil && owns(sid)) {
 						return n.preCompact(scan, sid, st), nil
 					}
 				} else if !n.claudeTranscriptOpen(sid, in.TranscriptPath, nil) && n.hooks.BeginIdleCompact(sid, time.Now()) {
@@ -171,7 +171,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	if !req.ReportOnly && in.PermissionMode != "" {
 		n.followClaudeResumeMode(sid, in.PermissionMode, false) // herdr's restore resumes it in this mode (#18250)
 		if in.PermissionMode != proto.ModePlan {
-			n.state.clearPlanSelfEntered(sid)
+			n.state.ClearPlanSelfEntered(sid)
 		}
 	}
 	n.rememberTranscript(in)
@@ -186,7 +186,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			return preToolDecision("deny", reason), nil
 		}
 		if in.ToolName == "EnterPlanMode" {
-			n.state.enterPlanMode(sid, in.PermissionMode)
+			n.state.EnterPlanMode(sid, in.PermissionMode)
 		}
 		if name, ok := compat.PersonaMCPTool(in.ToolName); ok && !n.localToolVisibleThrough(ctx, n.canonicalAssistantSession(sid), name, toolfold.SOTAAuthority(name)) {
 			return preToolDecision("deny", i18n.Err("assistant-tool_visibility.refused").Error()), nil
@@ -232,7 +232,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	switch {
 	case in.HookEventName == "SessionStart":
 		if in.Source == "compact" {
-			if st, _ := n.state.get(sid); st.CompactProfile == compaction.Discussion() && (owns == nil || !owns(sid)) {
+			if st, _ := n.state.Get(sid); st.CompactProfile() == compaction.Discussion() && (owns == nil || !owns(sid)) {
 				return nil, nil
 			}
 		}
@@ -373,7 +373,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		}
 		var input map[string]any
 		_ = json.Unmarshal(in.ToolInput, &input)
-		n.state.clearPlanSelfEntered(sid)
+		n.state.ClearPlanSelfEntered(sid)
 		n.receipts.Save(ix, res, hooks.PermissionScope(in), hooks.PermissionKey(in))
 		input["answers"] = res.Answers
 		return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": input}), nil
@@ -445,9 +445,9 @@ func (n *Node) dispatchReadonlyDecision(ctx context.Context, req sockRequest, in
 	sid, stCwd := string(in.SessionID), ""
 	classify := n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd })
 	lookup := func() (string, bool, bool) {
-		st, ok := n.state.get(sid)
-		stCwd = st.Cwd
-		return st.Cwd, st.DispatchReadonly, ok
+		st, ok := n.state.Get(sid)
+		stCwd = st.Cwd()
+		return st.Cwd(), st.DispatchReadonly(), ok
 	}
 	mcpServer := in.MCPServerName
 	if in.MCPServer != nil && in.MCPServer.Name != "" {
@@ -471,12 +471,12 @@ func (n *Node) dispatchBoundaryDecision(ctx context.Context, req sockRequest, in
 	if !bc.Active() {
 		return nil, false
 	}
-	st, _ := n.state.get(sid)
+	st, _ := n.state.Get(sid)
 	mcpServer := in.MCPServerName
 	if in.MCPServer != nil && in.MCPServer.Name != "" {
 		mcpServer = in.MCPServer.Name
 	}
-	dec := taskboundary.Evaluate(bc, n.home, st.Cwd, in.Cwd, in.ToolName, mcpServer, json.RawMessage(in.ToolInput), nil, n.dispatchReadonlyClassifier(ctx, sid, func() string { return st.Cwd }), n.dir, identity.DataDir(n.home))
+	dec := taskboundary.Evaluate(bc, n.home, st.Cwd(), in.Cwd, in.ToolName, mcpServer, json.RawMessage(in.ToolInput), nil, n.dispatchReadonlyClassifier(ctx, sid, func() string { return st.Cwd() }), n.dir, identity.DataDir(n.home))
 	if !dec.Denied() {
 		return nil, false
 	}
@@ -492,7 +492,7 @@ func (n *Node) takesReport(in hookInput) bool {
 	if !validID(sid) || !hooks.ReportedEvent(in) {
 		return false
 	}
-	_, ours := n.state.get(sid)
+	_, ours := n.state.Get(sid)
 	return !ours && !n.isAssistantSession(sid)
 }
 

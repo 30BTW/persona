@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,12 +21,12 @@ func freshBranch(t *testing.T) (n *Node, f *fakeHerdr, branch string) {
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(strings.Replace(forkLines, `"uuid":"u1"`,
 		`"uuid":"u1","cwd":`+strconv.Quote(cwd), 1), `"S"`, strconv.Quote(sidA))), "\n")
 	writeTranscript(t, home, cwd, sidA, time.Now(), lines...)
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd})
 	branch, err := n.fork(context.Background(), sidA, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := n.state.get(branch); !st.FreshFork || !n.freshFork(branch) {
+	if st, _ := recordtest.Get(n.state, branch); !st.FreshFork || !n.freshFork(branch) {
 		t.Fatalf("a new branch is not marked fresh in its state: %+v", st)
 	}
 	return n, f, branch
@@ -53,7 +54,7 @@ func TestBranchStaysFreshAcrossANodeRestart(t *testing.T) {
 		t.Fatalf("the branch's first message after a restart: %v", err)
 	}
 	assertAgentCommand(t, startTypedInto(t, f, "w7:p1"), "claude", shellQuote, "--resume", branch)
-	if st, _ := n.state.get(branch); st.FreshFork || n.freshFork(branch) {
+	if st, _ := recordtest.Get(n.state, branch); st.FreshFork || n.freshFork(branch) {
 		t.Error("the branch is still fresh after it ran: a later stop would leave it writable")
 	}
 }
@@ -63,7 +64,7 @@ func TestBranchStaysFreshAcrossANodeRestart(t *testing.T) {
 func TestBranchSeenRunningIsNoLongerFresh(t *testing.T) {
 	n, _, branch := freshBranch(t)
 	n.recordRunning(branch)
-	if st, _ := n.state.get(branch); st.FreshFork || n.freshFork(branch) {
+	if st, _ := recordtest.Get(n.state, branch); st.FreshFork || n.freshFork(branch) {
 		t.Errorf("a branch seen running is still fresh: %+v", st)
 	}
 }

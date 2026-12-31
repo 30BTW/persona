@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -14,7 +15,7 @@ import (
 
 func TestRetireAfterExitClosesTheKeptShell(t *testing.T) {
 	n, f, _ := closeAfterExitFixture(t)
-	n.state.stopped(sidA, proto.StopExit)
+	n.state.Stopped(sidA, proto.StopExit)
 	res, err := request(t, n, "session.retire", map[string]any{"session_id": sidA, "close_terminal": true, "after_exit": true})
 	if err != nil || res["closed"] != true {
 		t.Fatalf("retire after exit = %v, %v", res, err)
@@ -31,7 +32,7 @@ func TestRetireAfterExitAcceptsShellDisappearingDuringClose(t *testing.T) {
 	for _, method := range []string{"pane.process_info", "pane.close"} {
 		t.Run(method, func(t *testing.T) {
 			n, f, _ := closeAfterExitFixture(t)
-			n.state.stopped(sidA, proto.StopExit)
+			n.state.Stopped(sidA, proto.StopExit)
 			f.reply(method, herdrFail{Code: "pane_not_found", Message: "pane w1:p1 not found"})
 			f.after(func(c herdrCall) {
 				if c.Method == method {
@@ -100,7 +101,7 @@ func TestRetireCloseKeepsAnAutomaticCause(t *testing.T) {
 			`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]},"uuid":"a1","parentUuid":"u1"}`,
 			`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","durationMs":1000}`)
 	}
-	n.state.put(sidA, sessionState{Launcher: "cc", Cwd: cwd})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Cwd: cwd})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""),
 		claudeAgent(sidB, proto.StatusWorking, "w1:p2", "w1:t2", "w1", cwd, ""),

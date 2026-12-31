@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -87,7 +88,7 @@ func newRotationRuntime(t *testing.T, rotating bool) *rotationRuntime {
 func (r *rotationRuntime) send(text, policy, style string) {
 	r.t.Helper()
 	p := map[string]any{"launcher": "opencode", "cwd": r.dir, "text": text, "supervision_instructions": policy, "style_instructions": style}
-	if _, ok := r.n.state.get(rotationSession); ok {
+	if _, ok := recordtest.Get(r.n.state, rotationSession); ok {
 		p["session_id"] = rotationSession
 	}
 	if _, err := nodeCall(r.t, r.n, "assistant.send", p); err != nil {
@@ -138,7 +139,7 @@ func (r *rotationRuntime) lastField(field string) string {
 }
 
 func (r *rotationRuntime) recoveryPending() bool {
-	st, _ := r.n.state.get(rotationSession)
+	st, _ := recordtest.Get(r.n.state, rotationSession)
 	return st.RecoveryPending != ""
 }
 

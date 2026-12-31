@@ -21,6 +21,7 @@ import (
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -420,7 +421,7 @@ func TestPersonaClaudeIsNotResumedBare(t *testing.T) {
 // their resume command once the node sees them; the user's own claude in the next pane does not.
 func TestRunningPersonaClaudeGetsItsResumeCommand(t *testing.T) {
 	n, f, home := herdrNode(t)
-	n.state.put(startID, sessionState{Pane: "w1:p2", Launcher: "work_claude", Cwd: home, StartedAt: time.Now()})
+	recordtest.Put(n.state, startID, recordtest.Row{Pane: "w1:p2", Launcher: "work_claude", Cwd: home, StartedAt: time.Now()})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		claudeAgent(startID, proto.StatusIdle, "w1:p2", "w1:t2", "w1", home, ""),
 		claudeAgent(sidB, proto.StatusIdle, "w1:p3", "w1:t3", "w1", home, ""), // the user's own
@@ -531,7 +532,7 @@ func TestPersonaOtherAgentsResumeWithLauncher(t *testing.T) {
 
 	// 2. Backfill for running Codex agent
 	f.reset()
-	n.state.put(sidB, sessionState{Pane: "w1:p5", Launcher: "custom_traex", Cwd: home, StartedAt: time.Now()})
+	recordtest.Put(n.state, sidB, recordtest.Row{Pane: "w1:p5", Launcher: "custom_traex", Cwd: home, StartedAt: time.Now()})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		agentOf("traex", sidB, proto.StatusIdle, "w1:p5", "w1:t5", "w1", home, ""),
 		agentOf("codex", "00000000-0000-4000-8000-000000000099", proto.StatusIdle, "w1:p6", "w1:t6", "w1", home, ""), // user's own

@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -502,12 +503,12 @@ func TestScheduledInboxSourceRefusesSelectedFilesWithoutChangingTask(t *testing.
 	}
 
 	// An existing saved selection is checked again when the source acquires the Inbox policy.
-	state, ok := f.n.state.get(source.SessionID)
+	state, ok := recordtest.Get(f.n.state, source.SessionID)
 	if !ok {
 		t.Fatal("source has no Node state")
 	}
 	state.Origin, state.OriginKnown = originInbox, true
-	f.n.state.put(source.SessionID, state)
+	recordtest.Put(f.n.state, source.SessionID, state)
 	if rec := call(http.MethodPut, route, map[string]any{"structured_prompt": selection + "\n\nEdited prompt"}); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "file_unavailable") {
 		t.Errorf("Inbox source did not refuse the edit with the file error: %d %s", rec.Code, rec.Body)
 	}

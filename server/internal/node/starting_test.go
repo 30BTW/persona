@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,8 +35,8 @@ func TestItemsOfStartingSession(t *testing.T) {
 		"a start that just failed":      "11111111-2222-3333-4444-555555555506",
 		"an external start under way":   "11111111-2222-3333-4444-555555555507",
 	}
-	n.state.put(sessions["just started"], sessionState{Cwd: home + "/.persona/assistant", StartedAt: time.Now().UTC()})
-	n.state.put(sessions["waiting for its first message"], sessionState{Cwd: home + "/.persona/assistant", StartedAt: long, AwaitingFirstMessage: true})
+	recordtest.Put(n.state, sessions["just started"], recordtest.Row{Cwd: home + "/.persona/assistant", StartedAt: time.Now().UTC()})
+	recordtest.Put(n.state, sessions["waiting for its first message"], recordtest.Row{Cwd: home + "/.persona/assistant", StartedAt: long, AwaitingFirstMessage: true})
 	seedLiveAgent(n, sessions["a live agent"], host.Agent{PaneID: "w1:p1"})
 	n.processes.Register(sessions["a running assistant process"], "", testProc(agentexec.ProcessStart{}))
 	if err := n.starts.add(sessions["a start under way"], &startRec{done: make(chan struct{})}); err != nil {
@@ -85,7 +86,7 @@ func TestStartAsyncReportsRequestedModelBeforeProcessStarts(t *testing.T) {
 			if s.RequestedModel == nil || *s.RequestedModel != tc.requested {
 				t.Fatalf("starting session requested_model = %v, want %q", s.RequestedModel, tc.requested)
 			}
-			st, ok := n.state.get(id)
+			st, ok := recordtest.Get(n.state, id)
 			if !ok || st.Model != tc.requested {
 				t.Fatalf("initial start state = %+v, ok=%v; want Model %q", st, ok, tc.requested)
 			}
@@ -245,9 +246,9 @@ func TestItemsOfMoreSessionsThatHaveNotWrittenYet(t *testing.T) {
 
 	// A Codex waiting row long open, which no host refresh has registered again yet; once it left its pane, gone.
 	row := codexWaitID()
-	n.state.put(row, sessionState{Pane: "w1:p1", Launcher: "codex", Cwd: home, StartedAt: long})
+	recordtest.Put(n.state, row, recordtest.Row{Pane: "w1:p1", Launcher: "codex", Cwd: home, StartedAt: long})
 	empty("a Codex waiting row", row)
-	n.state.detachPane(row)
+	n.state.DetachPane(row)
 	gone("a Codex waiting row that left its pane", row)
 }
 
@@ -262,7 +263,7 @@ func TestItemsOfASessionWhileItsResumeRuns(t *testing.T) {
 			n, f, home := herdrNode(t)
 			cwd := mkdir(t, filepath.Join(home, "proj"))
 			const id = "33333333-2222-3333-4444-555555555555"
-			n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().Add(-time.Hour).UTC()})
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().Add(-time.Hour).UTC()})
 			if refused {
 				writeTranscript(t, home, cwd, id, time.Now().Add(-time.Hour), refusalTurnLines("one")...)
 			}

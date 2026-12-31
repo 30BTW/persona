@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +33,7 @@ func TestSwitchNowCarriesTheSwitchOut(t *testing.T) {
 	if got := f.trace("agent.prompt"); len(got) != 1 || !strings.Contains(got[0], "go on") {
 		t.Errorf("prompts = %q", got)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" || st.PendingSwitch != nil {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" || st.PendingSwitch != nil {
 		t.Errorf("record after the switch = %+v", st)
 	}
 }
@@ -42,7 +43,7 @@ func TestSwitchNowCarriesTheSwitchOut(t *testing.T) {
 func TestSwitchNowRefusedAndDroppedWhenItCannotGoNow(t *testing.T) {
 	t.Run("working", func(t *testing.T) {
 		n, f, _, _, _ := switchNode(t, proto.StatusWorking, nil)
-		n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+		n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 		f.reset()
 		err := tellNow(t, n, sidA, "go on")
 		if code, data := refusalOf(t, err); code != proto.CodeSwitchBusy || data["delivered"] != deliveredNone {
@@ -57,7 +58,7 @@ func TestSwitchNowRefusedAndDroppedWhenItCannotGoNow(t *testing.T) {
 	})
 	t.Run("a draft in the box", func(t *testing.T) {
 		n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-		n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+		n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 		f.setScreens("w1:p1", screenFixture(t, "claude-2.1.312-typed-162.txt"), screenFixture(t, "claude-2.1.312-typed-162.ansi"))
 		f.reset()
 		err := tellNow(t, n, sidA, "go on")
@@ -81,7 +82,7 @@ func TestSwitchNowNeedsARunningAgentWithASwitch(t *testing.T) {
 		t.Fatalf("no switch: refused with %q (%v)", code, err)
 	}
 	const other = "0f1e2d3c-4b5a-4968-8776-655443322110"
-	n.state.queueSwitch(other, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+	n.state.QueueLauncher(other, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 	err = tellNow(t, n, other, "go on")
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchUnsupported {
 		t.Fatalf("not running: refused with %q (%v)", code, err)
@@ -114,12 +115,12 @@ func TestSessionSwitchWithNoMessage(t *testing.T) {
 	if got := f.trace("agent.prompt", "pane.send_text"); len(got) != 0 {
 		t.Errorf("sent something: %q", got)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" || st.PendingSwitch != nil {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" || st.PendingSwitch != nil {
 		t.Errorf("record after the switch = %+v", st)
 	}
 
 	busy, bf, _, _, _ := switchNode(t, proto.StatusWorking, nil)
-	busy.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+	busy.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 	bf.reset()
 	_, err := request(t, busy, "session.switch", map[string]any{"session_id": sidA})
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchBusy {
@@ -150,7 +151,7 @@ func TestSessionSwitchPointsAStoppedSessionAtTheLauncher(t *testing.T) {
 	if got := drove(f); len(got) != 0 {
 		t.Errorf("drove the terminal: %q", got)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" || st.Model != "opus" {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" || st.Model != "opus" {
 		t.Fatalf("record = %+v", st)
 	}
 	if r := n.resumeWith(sidA, sendOpts{}); r.launcher != "work" || r.execution.Model != "opus" {
@@ -164,7 +165,7 @@ func TestSessionSwitchPointsAStoppedSessionAtTheLauncher(t *testing.T) {
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchLauncherMissing {
 		t.Errorf("missing launcher: %q (%v)", code, err)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" {
 		t.Errorf("a refusal changed the record: %+v", st)
 	}
 }

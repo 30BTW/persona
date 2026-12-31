@@ -234,7 +234,7 @@ title and answered `ok`, the Agent read the empty title as "not synced yet", and
 session waited for the owner. A link whose id the computer never lists is a link no state reaches. Answer
 `agent_not_listed` with `Retry-After` when the computer is on and the live node confirms the id missing, so a session
 that has just started gets linked on a retry and a wrong id fails where the caller can see it. Confirm absence with
-`probeUnlistedSession` (or `sessionState`), never with the hub's cached read alone: that read also misses a session the
+`probeUnlistedSession` (or the session's record), never with the hub's cached read alone: that read also misses a session the
 node has during a reconnect or a slow list push, and refusing on it rejected valid links (#27139). Callers read ids
 from the session list; they never build them from another tool's ids.
 
@@ -1540,7 +1540,7 @@ Quota can recover before the reported reset. Skipping every on-demand probe unti
 - On many computers, `claude` itself isn't logged in; launchers (functions in `~/.zshrc`, or Persona-added launchers) supply the gateway and key.
   For exited sessions created outside Persona, if the launcher can't be inferred (different gateway URL spelling, `inferLauncher` doesn't match), a bare `claude --resume`
   yields only "Not logged in · Please run /login". If the user selected a working launcher in "New Agent", use it (hub passes it to node, which uses it only when neither of the first two choices exists).
-- Keep the session's original model on resume (`sessionState.Model`); switch to the "New Agent" model only when using the hub-selected launcher.
+- Keep the session's original model on resume (`record.View.Model`); switch to the "New Agent" model only when using the hub-selected launcher.
 
 ## `--resume` without `--model` brings back the session's last model (2026-11-09, #2487, 2.1.296)
 
@@ -1912,7 +1912,7 @@ Claiming a resolution and persisting it are separate operations. A timeout or di
 ## A node state record means "Persona started it": never write one for an observation (2026-11-06, #5510)
 
 `takesReport`, `close`, `decorate`'s `StartedByPersona` and `markInterrupted` all read "the session has a node state record" as "Persona started it and reports through its plugin". The first ultracode server (#3782) stored its process observations by `state.get` + `state.put` on any session: the first report-only `SessionStart` (`source` `startup` / `resume`) of a Claude the user started by hand created a record, and every later `UserPromptSubmit` / `Stop` / `Notification` of that session was dropped as a duplicate of the plugin's. Existing tests sent hook input without `source`, so they never got that far.
-Keep observations of sessions Persona did not start in node memory (or in a store of their own), and write a single field into a record that already exists (`stateFile.setUltracode`), never a whole `sessionState` read earlier: a copy read before `state.load` finished is nearly empty and would overwrite the launcher, directory and model in Postgres, and `merge` keeps a record the node already has. `loadState` runs in a goroutine next to lists and hooks, so anything that reads the stored state once and caches it has to wait for the load (`stateFile.loading`), not cache an empty result. An explicit request that changes the stored observation (dismissing the resume notice, a switch's verdict) waits for the load as well (`stateFile.loaded`): taken before it, it is overwritten when the stored record is read in, after the client was told it worked. Records #3782 already wrote for the user's sessions (no launcher, no directory, zero start time) are dropped when loaded (`observationOnly`): nothing writes them again, so keeping their observation would bring back a dismissed notice, or an old process's value, with every node restart.
+Keep observations of sessions Persona did not start in node memory (or in a store of their own), and write a single field into a record that already exists (`record.Store.SetUltracode`), never a whole record read earlier: a copy read before `state.load` finished is nearly empty and would overwrite the launcher, directory and model in Postgres, and `merge` keeps a record the node already has. `loadState` runs in a goroutine next to lists and hooks, so anything that reads the stored state once and caches it has to wait for the load (`record.Store.IsLoading`), not cache an empty result. An explicit request that changes the stored observation (dismissing the resume notice, a switch's verdict) waits for the load as well (`record.Store.loaded`): taken before it, it is overwritten when the stored record is read in, after the client was told it worked. Records #3782 already wrote for the user's sessions (no launcher, no directory, zero start time) are dropped when loaded (`observationOnly`): nothing writes them again, so keeping their observation would bring back a dismissed notice, or an old process's value, with every node restart.
 Test report-only hooks with real input: `SessionStart` always carries `source`.
 
 ## One SIGKILL to a process group can miss a child forked meanwhile (macOS, 2026-11-06, #5942)
@@ -3062,7 +3062,7 @@ directory it starts on, although the quota needs none of them: at 1,800 conversa
 
 The launcher a session row shows for a Claude Code the user typed into a terminal (an alias or wrapper that sets
 `IS_SANDBOX`, a gateway, its own `CLAUDE_CONFIG_DIR`) is inferred from the running claude's environment
-(`inferLauncher`); `sessionState.Launcher` is empty. Anything that starts a new claude from such a session (a branch,
+(`inferLauncher`); `record.View.Launcher` is empty. Anything that starts a new claude from such a session (a branch,
 a resume) must ask `resumeLauncher`, not copy the record, and must ask while the original still runs: a branch made
 from the record alone resumed on plain `claude` in the default profile, and its first message failed ("No
 conversation found", a root account's bypass refused, another account). Carry the transcript's profile as well, but
@@ -3071,7 +3071,7 @@ Mac). When such a start fails, return a coded refusal with the reason: an uncode
 "the computer could not do it", and the reason is lost.
 - A mark the node keeps only in memory is gone after every node deploy. The branch's "nothing has started it yet"
   (`freshForks`) was one: a branch made before a deploy turned into a read-only stopped Agent (#23004). Anything a
-  later message depends on goes into `sessionState` and the hub's `node_sessions` (a new key in `PutNodeSession`'s
+  later message depends on goes into the session's record (`sessionexec/record`) and the hub's `node_sessions` (a new key in `PutNodeSession`'s
   JSON and in `nodeModel`), and is cleared where the node sees the session run (`recordRunning`), not only on the
   path that usually starts it.
 - Claude Code writes "No response requested." (model `<synthetic>`, zero usage) itself when a conversation it resumes

@@ -62,7 +62,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		if !resume {
 			return nil, errCodexAssistantThreadUnresolved
 		}
-		st, _ := n.state.get(id)
+		st, _ := n.state.Get(id)
 		var err error
 		if cwd, err = n.codexAssistantResumeDir(id, st); err != nil {
 			return nil, err
@@ -236,7 +236,7 @@ func (n *Node) realDir(dir string) string {
 type codexSparePort struct{ n *Node }
 
 func (p codexSparePort) AbandonFreshStart(id string) {
-	p.n.state.abandonStart(id)
+	p.n.state.AbandonStart(id)
 	p.n.mu.Lock()
 	p.n.localTranscripts.Paths().Delete(id)
 	p.n.settings.Delete(id)

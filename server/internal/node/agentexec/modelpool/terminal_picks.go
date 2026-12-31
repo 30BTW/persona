@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -162,7 +163,7 @@ func (s *TerminalPicks) setPermission(id string, pick terminalPermission) {
 type ModeSite struct {
 	id, pane    string
 	connection  uint64
-	launch      *time.Time // the launch this node confirmed, nil when it confirmed none
+	launch      record.PaneRun // the launch this node confirmed, the zero one when it confirmed none
 	started     int64
 	incarnation string
 	pid         int
@@ -170,7 +171,7 @@ type ModeSite struct {
 }
 
 // NewModeSite names the run of session id in pane: what its record says of the start, and the process its hooks name.
-func NewModeSite(id, pane string, connection uint64, launch *time.Time, started time.Time, incarnation string, pid int, process string) ModeSite {
+func NewModeSite(id, pane string, connection uint64, launch record.PaneRun, started time.Time, incarnation string, pid int, process string) ModeSite {
 	return ModeSite{id, pane, connection, launch, started.UnixNano(), incarnation, pid, process}
 }
 

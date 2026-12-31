@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/traex"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -57,7 +58,7 @@ func TestTraexOfflineSessionKeepsThreadModelAndEffort(t *testing.T) {
 		ALTER TABLE threads ADD COLUMN reasoning_effort TEXT;
 		UPDATE threads SET model = 'example-fast', reasoning_effort = 'xhigh';`)
 	invalidateCodexPaginated(n.traexHome())
-	n.state.put(threadMain, sessionState{Launcher: traexAgent, Cwd: identity.AssistantDir(n.home)})
+	recordtest.Put(n.state, threadMain, recordtest.Row{Launcher: traexAgent, Cwd: identity.AssistantDir(n.home)})
 	rows := n.traexSessionsIn(nil, nil)
 	if len(rows) != 1 {
 		t.Fatalf("got %d offline sessions, want one", len(rows))

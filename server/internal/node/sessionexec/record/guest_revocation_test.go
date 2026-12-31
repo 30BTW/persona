@@ -1,6 +1,9 @@
 package record
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestGuestRevocationKindPrecedence(t *testing.T) {
 	if got := GuestRevocationKind(true, "meeting", "other", "revoked"); got != "meeting" {
@@ -44,14 +47,24 @@ func TestGuestRevocationRoomKind(t *testing.T) {
 	}
 }
 
-func TestShouldStampStartedAt(t *testing.T) {
-	if !ShouldStampStartedAt(true, true) {
-		t.Fatal("explicit missing start must be stamped")
-	}
-	if ShouldStampStartedAt(false, true) {
-		t.Fatal("ordinary deletion must not stamp")
-	}
-	if ShouldStampStartedAt(true, false) {
-		t.Fatal("existing start must be kept")
+// Only an explicit revocation gives a tombstone a start time it lacks.
+func TestRevocationStampsAMissingStart(t *testing.T) {
+	started := time.Unix(9, 0).UTC()
+	for _, tc := range []struct {
+		name    string
+		row     wireRow
+		remove  func(s *Store)
+		stamped bool
+	}{
+		{"explicit, missing start", wireRow{GuestKind: "g"}, func(s *Store) { s.RevokeGuest("s", "", "") }, true},
+		{"ordinary deletion", wireRow{GuestKind: "g"}, func(s *Store) { s.AbandonStart("s") }, false},
+		{"explicit, existing start", wireRow{GuestKind: "g", StartedAt: started}, func(s *Store) { s.RevokeGuest("s", "", "") }, false},
+	} {
+		s, sent := testStore(map[string]wireRow{"s": tc.row}), wireRow{}
+		s.Connect(func(_ string, v Saved) { sent = encodeRow(v.saved) }, nil)
+		tc.remove(s)
+		if got := !sent.StartedAt.Equal(tc.row.StartedAt); got != tc.stamped || sent.Guest == nil {
+			t.Errorf("%s: stamped %v, sent %+v", tc.name, got, sent)
+		}
 	}
 }

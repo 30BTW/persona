@@ -12,6 +12,9 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,7 +34,7 @@ func TestPlanThenCardApprovalUsesRecordedMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := codexTestNode(t)
-			n.state.put(decidedSession, sessionState{PlanThen: tc.recorded})
+			recordtest.Put(n.state, decidedSession, recordtest.Row{PlanThen: tc.recorded})
 			fh := withFakeHub(t, n)
 			fh.answer = func(ix proto.Interaction) proto.Resolution {
 				if ix.Kind != proto.IxPlan || ix.ToolName != "ExitPlanMode" {
@@ -91,13 +94,13 @@ func TestPlanThenFlagsKeepBypassReachable(t *testing.T) {
 func TestPlanPickRemembersTheModeItLeaves(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: "/tmp/m"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: "/tmp/m"})
 	n.noteModes(sidA, proto.ModeBypass, "") // known to the ledger alone: the record has no mode to fall back on
 	cycleModes(t, f, "w1:p1", "default")
 	if err := setModes(t, n, sidA, proto.ModePlan, ""); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := n.state.get(sidA); st.PlanThen != proto.ModeBypass {
+	if st, _ := recordtest.Get(n.state, sidA); st.PlanThen != proto.ModeBypass {
 		t.Fatalf("after the plan: %q, want %q", st.PlanThen, proto.ModeBypass)
 	}
 }
@@ -111,15 +114,16 @@ func TestDispatchReadonlyPreToolExecutionGuard(t *testing.T) {
 		{"Bash", "echo x > /work/repo/out.txt", true, true}, {"Bash", "git status", true, false},
 		{"Write", "", true, true}, {"ExitPlanMode", "", true, true}, {"Bash", "echo x > /work/repo/out.txt", false, false},
 	} {
-		n.state.abandonStart("ro-1") // a record stays read-only while it lasts
-		n.state.put("ro-1", sessionState{Launcher: "claude", Cwd: "/work/repo", DispatchReadonly: tc.ro})
+		n.state.AbandonStart("ro-1") // a record stays read-only while it lasts
+		recordtest.Put(n.state, "ro-1", recordtest.Row{Launcher: "claude", Cwd: "/work/repo", DispatchReadonly: tc.ro})
 		raw, _ := json.Marshal(map[string]any{"command": tc.cmd})
 		if dec, blocked := n.dispatchReadonlyDecision(context.Background(), sockRequest{}, hookInput{HookEventName: "PreToolUse", SessionID: "ro-1", ToolName: tc.tool, Cwd: "/work/repo", ToolInput: raw}); blocked != tc.want || (blocked && dec == nil) {
 			t.Fatalf("%+v blocked=%v dec=%v", tc, blocked, dec)
 		}
 	}
-	var cleared sessionState
-	if cleared.inheritCleared(&sessionClearLaunch{previous: sessionState{DispatchReadonly: true}}); !cleared.DispatchReadonly {
+	before, _ := recordtest.New(map[string]recordtest.Row{"old": {DispatchReadonly: true}}).Snapshot("old")
+	n.state.StartOtherAgent("fresh", n.resolveAlias, record.NewStartPlace(recordwire.StartHost{}, before.Clear(""), nil), "claude", "/work/repo", "", "", false)
+	if !recordtest.Of(n.state, "fresh").DispatchReadonly {
 		t.Fatal("Clear Context dropped DispatchReadonly")
 	}
 }
@@ -133,7 +137,7 @@ const (
 func TestPlanThenAfterTerminalMovesToTheRecordedMode(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
 	cycleModes(t, f, "w1:p1", "auto")
 	f.reset()
 	n.watchPlan(sidA, testPlanWatch, testPlanEvery, nil)
@@ -146,8 +150,8 @@ func TestPlanThenAfterTerminalMovesToTheRecordedMode(t *testing.T) {
 func TestPlanThenAfterTerminalLeavesAlone(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""), claudeAgent(sidB, proto.StatusIdle, "w1:p2", "w1:t2", "w1", "/tmp/m", ""))
-	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
-	n.state.put(sidB, sessionState{Pane: "w1:p2", Launcher: "claude", Cwd: "/tmp/m"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
+	recordtest.Put(n.state, sidB, recordtest.Row{Pane: "w1:p2", Launcher: "claude", Cwd: "/tmp/m"})
 	cycleModes(t, f, "w1:p1", "plan")
 	cycleModes(t, f, "w1:p2", "auto")
 	f.reset()
@@ -164,7 +168,7 @@ func TestPlanThenAfterTerminalLeavesAlone(t *testing.T) {
 func TestPlanThenWatchStopsWhenTheCardAnswers(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
 	cycleModes(t, f, "w1:p1", "plan")
 	n.watchPlan(sidA, testPlanWatch, testPlanEvery, nil)()
 	cycleModes(t, f, "w1:p1", "auto")
@@ -181,8 +185,8 @@ func TestPlanAfterTerminalWithdrawsTheCard(t *testing.T) {
 	for name, footer := range map[string]string{"approved": "auto", "sent back": "plan"} {
 		n, f, _ := herdrNode(t)
 		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-		n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m"}) // no recorded mode
-		f.setScreen("w1:p1", screenFixture(t, "claude-2.1.312-trust-162.txt"))            // a dialog: no footer
+		recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m"}) // no recorded mode
+		f.setScreen("w1:p1", screenFixture(t, "claude-2.1.312-trust-162.txt"))                          // a dialog: no footer
 		var told atomic.Int32
 		f.reset()
 		stop := n.watchPlan(sidA, testPlanWatch, testPlanEvery, func() { told.Add(1) })
@@ -215,7 +219,7 @@ func newModeTerminal(t *testing.T) *modeTerminal {
 	n, f, _ := herdrNode(t, true)
 	n.logical = n.execution().Connect(t.Context())
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusWorking, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", StartedAt: time.Unix(1, 0)})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", StartedAt: time.Unix(1, 0)})
 	n.hooks = newHookTurns()
 	n.hooks.Agent(sidA, 4242, "a", time.Now())
 	m := &modeTerminal{n: n, f: f, screens: footerScreens(t), pictured: make(chan struct{}), release: make(chan struct{})}
@@ -261,11 +265,11 @@ func TestFailedModeReadKeepsNewFailure(t *testing.T) {
 	dialog := func(n *Node) { n.readDialogFor("w1:p1", &paneDialog{session: sidA}, false) }
 	stay := func(*testing.T, *modeTerminal) {}
 	fail := func(t *testing.T, m *modeTerminal) { m.failChange(t, "default") }
-	put := func(change func(*sessionState)) func(*testing.T, *modeTerminal) {
+	put := func(change func(*recordtest.Row)) func(*testing.T, *modeTerminal) {
 		return func(_ *testing.T, m *modeTerminal) {
-			st, _ := m.n.state.get(sidA)
+			st, _ := recordtest.Get(m.n.state, sidA)
 			change(&st)
-			m.n.state.put(sidA, st)
+			recordtest.Put(m.n.state, sidA, st)
 		}
 	}
 	for _, tc := range []struct {
@@ -280,16 +284,16 @@ func TestFailedModeReadKeepsNewFailure(t *testing.T) {
 		{"dialog read before the failure", dialog, stay, fail, "acceptEdits", "default"},
 		{"the same failure again", live, fail, fail, "acceptEdits", "default"},
 		{"another process", live, fail, func(_ *testing.T, m *modeTerminal) { m.n.hooks.Agent(sidA, 4343, "b", time.Now()) }, "acceptEdits", "default"},
-		{"started again", live, fail, put(func(st *sessionState) { st.StartedAt = time.Unix(2, 0) }), "acceptEdits", "default"},
+		{"started again", live, fail, put(func(st *recordtest.Row) { st.StartedAt = time.Unix(2, 0) }), "acceptEdits", "default"},
 		{"another connection", live, fail, func(t *testing.T, m *modeTerminal) { m.n.execution().Connect(t.Context()) }, "acceptEdits", "default"},
 		{"another pane", live, fail, func(t *testing.T, m *modeTerminal) {
 			seedAgents(t, m.n, m.f, claudeAgent(sidA, proto.StatusWorking, "w1:p2", "w1:t2", "w1", "/tmp/m", ""))
 		}, "acceptEdits", "default"},
 		{"another change under way", live, fail, func(_ *testing.T, m *modeTerminal) { m.n.switches().modesInput.Take(sidA) }, "acceptEdits", "default"},
-		{"read-only since", live, fail, put(func(st *sessionState) { st.DispatchReadonly = true }), "acceptEdits", "default"},
-		{"a visitor's since", live, fail, put(func(st *sessionState) { st.Visitor = true }), "acceptEdits", "default"},
-		{"a guest's since", live, fail, put(func(st *sessionState) { st.Guest = []string{} }), "acceptEdits", "default"},
-		{"read-only, shows plan", live, fail, put(func(st *sessionState) { st.DispatchReadonly = true }), "plan", "plan"},
+		{"read-only since", live, fail, put(func(st *recordtest.Row) { st.DispatchReadonly = true }), "acceptEdits", "default"},
+		{"a visitor's since", live, fail, put(func(st *recordtest.Row) { st.Visitor = true }), "acceptEdits", "default"},
+		{"a guest's since", live, fail, put(func(st *recordtest.Row) { st.Guest = []string{} }), "acceptEdits", "default"},
+		{"read-only, shows plan", live, fail, put(func(st *recordtest.Row) { st.DispatchReadonly = true }), "plan", "plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newModeTerminal(t)
@@ -318,7 +322,7 @@ func TestFailedModeReadKeepsNewFailure(t *testing.T) {
 func TestPlanModeSerializesWithEdit(t *testing.T) {
 	n, f, _ := herdrNode(t, true)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusWorking, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-	n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: "/tmp/m", PlanThen: "acceptEdits"})
 	cycleModes(t, f, "w1:p1", "auto")
 	pressed, second := make(chan struct{}), make(chan string, 1)
 	var editing atomic.Bool
@@ -359,29 +363,29 @@ func TestPlanModeSerializesWithEdit(t *testing.T) {
 // A look at a plan approved in the terminal presses nothing once the card was answered, the run or the connection it was
 // for is gone, or the session may not write any more.
 func TestPlanFollowUpStopsWithItsRun(t *testing.T) {
-	put := func(change func(*sessionState)) func(*testing.T, *modeTerminal, func()) {
+	put := func(change func(*recordtest.Row)) func(*testing.T, *modeTerminal, func()) {
 		return func(_ *testing.T, m *modeTerminal, _ func()) {
-			st, _ := m.n.state.get(sidA)
+			st, _ := recordtest.Get(m.n.state, sidA)
 			change(&st)
-			m.n.state.put(sidA, st)
+			recordtest.Put(m.n.state, sidA, st)
 		}
 	}
 	for name, change := range map[string]func(*testing.T, *modeTerminal, func()){
 		"nothing changed":   nil,
 		"the card answered": func(_ *testing.T, _ *modeTerminal, stop func()) { stop() },
-		"started again":     put(func(st *sessionState) { st.StartedAt = time.Unix(2, 0) }),
+		"started again":     put(func(st *recordtest.Row) { st.StartedAt = time.Unix(2, 0) }),
 		"another pane run": func(_ *testing.T, m *modeTerminal, _ func()) {
-			m.n.state.confirmPaneRun(sidA, "w1:p1", time.Unix(1, 0))
+			m.n.state.ConfirmPaneRun(sidA, "w1:p1", time.Unix(1, 0))
 		},
 		"another process":    func(_ *testing.T, m *modeTerminal, _ func()) { m.n.hooks.Agent(sidA, 4343, "b", time.Now()) },
 		"another connection": func(t *testing.T, m *modeTerminal, _ func()) { m.n.execution().Connect(t.Context()) },
-		"read-only since":    put(func(st *sessionState) { st.DispatchReadonly = true }),
-		"a visitor's since":  put(func(st *sessionState) { st.Visitor = true }),
-		"a guest's since":    put(func(st *sessionState) { st.Guest = []string{} }),
+		"read-only since":    put(func(st *recordtest.Row) { st.DispatchReadonly = true }),
+		"a visitor's since":  put(func(st *recordtest.Row) { st.Visitor = true }),
+		"a guest's since":    put(func(st *recordtest.Row) { st.Guest = []string{} }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newModeTerminal(t)
-			m.n.state.confirmPaneRun(sidA, "w1:p1", time.Unix(1, 0))
+			m.n.state.ConfirmPaneRun(sidA, "w1:p1", time.Unix(1, 0))
 			cycleModes(t, m.f, "w1:p1", "auto")
 			run := m.n.modeSite(sidA, "")
 			ctx, stop := context.WithCancel(t.Context())

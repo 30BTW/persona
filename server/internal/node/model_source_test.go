@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/localext/program"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -178,7 +179,7 @@ func TestModelSourceChangesProcessFingerprintAndSurvivesResume(t *testing.T) {
 	if second == n.executionFingerprint("claude", e) {
 		t.Fatal("allowlist change reuses process")
 	}
-	n.state.put(testThread, sessionState{Launcher: "claude", Cwd: t.TempDir(), ModelSource: e.Source})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), ModelSource: e.Source})
 	resumed := n.resumeWith(testThread, sendOpts{})
 	if resumed.execution.Source != e.Source {
 		t.Fatalf("resume source=%+v", resumed.execution.Source)

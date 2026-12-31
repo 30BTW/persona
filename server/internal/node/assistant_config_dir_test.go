@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -72,11 +73,11 @@ func TestAssistantProfileCompatibility(t *testing.T) {
 					}
 					return ""
 				}()})
-				var st sessionState
+				var st recordtest.Row
 				if err := json.Unmarshal(raw, &st); err != nil {
 					t.Fatal(err)
 				}
-				n.state.put(id, st)
+				recordtest.Put(n.state, id, st)
 				if scenario != "old-missing" && scenario != "old-recorded" {
 					writeFile(t, filepath.Join(profile, "projects", "-assistant", id+".jsonl"),
 						`{"type":"user","cwd":`+jsonString(t, cwd)+`,"message":{"role":"user","content":"earlier"}}`+"\n")
@@ -104,7 +105,7 @@ func TestAssistantProfileCompatibility(t *testing.T) {
 				}
 			}
 			check()
-			if st, ok := n.state.get(res.SessionID); !ok || st.ConfigDir == "" {
+			if st, ok := recordtest.Get(n.state, res.SessionID); !ok || st.ConfigDir == "" {
 				t.Fatalf("profile selection was not recorded: %+v", st)
 			}
 			f.idle(t, res.SessionID)
@@ -340,7 +341,7 @@ done
 			if got := envValue(nowOf(f.proc(res.SessionID)).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile[tc.start] {
 				t.Fatalf("the conversation runs in %q, want %q", got, profile[tc.start])
 			}
-			if st, _ := n.state.get(res.SessionID); !sameAssistantProfile(st.ConfigDir, profile[tc.start]) {
+			if st, _ := recordtest.Get(n.state, res.SessionID); !sameAssistantProfile(st.ConfigDir, profile[tc.start]) {
 				t.Fatalf("recorded profile %q, want %q", st.ConfigDir, profile[tc.start])
 			}
 			f.idle(t, res.SessionID)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -172,7 +173,7 @@ func TestOmpAnExtensionsResumeReadsTheSessionFile(t *testing.T) {
 	if s, ok := n.ompResumeSession(inSpace); !ok || s.Cwd != charts {
 		t.Fatalf("the health space's omp session on disk: %+v, %v", s, ok)
 	}
-	if _, ok := n.state.get(id); ok {
+	if _, ok := recordtest.Get(n.state, id); ok {
 		t.Fatal("the omp session has a record: not one Persona did not start")
 	}
 	start := func(id string) (map[string]any, error) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -472,7 +473,7 @@ func TestReportOnlyReportsAndNeverAsks(t *testing.T) {
 func TestReportOnlySkipsWhatPersonaAlreadyReports(t *testing.T) {
 	n, _ := testNode(t)
 	rec := hookHub(t, n)
-	n.state.put(reportSession, sessionState{Pane: "p_1", Launcher: "claude"}) // started by Persona: its plugin reports
+	recordtest.Put(n.state, reportSession, recordtest.Row{Pane: "p_1", Launcher: "claude"}) // started by Persona: its plugin reports
 
 	for _, tc := range []struct {
 		name string
@@ -522,7 +523,7 @@ func TestReportOnlyDrivesTheTurnCounters(t *testing.T) {
 
 	// Persona's own session is counted by its plugin's hooks; the report-only copy must not count it a second time.
 	ours := "88888888-2222-3333-4444-555555555555"
-	n.state.put(ours, sessionState{Pane: "p_2", Launcher: "claude"})
+	recordtest.Put(n.state, ours, recordtest.Row{Pane: "p_2", Launcher: "claude"})
 	report(ours, "UserPromptSubmit", "")
 	if _, ok := n.hooks.Get(ours); ok {
 		t.Error("a report-only prompt of a Persona session was counted")

@@ -1,4 +1,3 @@
-//persona:layer library
 package record
 
 import (
@@ -17,14 +16,6 @@ func StartRunningCompaction(at time.Time) *proto.Compaction {
 	return &proto.Compaction{State: proto.CompactionRunning, StartedAt: at}
 }
 
-// FillEmptyCwd returns fallback when current is empty.
-func FillEmptyCwd(current, fallback string) string {
-	if current == "" {
-		return fallback
-	}
-	return current
-}
-
 // FinishRunningCompaction replaces a running record with its terminal copy. It reports whether
 // this call wrote the terminal record; nil or non-running records are left untouched.
 func FinishRunningCompaction(compaction **proto.Compaction, now time.Time, failure string) bool {
@@ -34,12 +25,6 @@ func FinishRunningCompaction(compaction **proto.Compaction, now time.Time, failu
 	}
 	*compaction = FinishCompaction(c, now, failure)
 	return true
-}
-
-// ApplyHealedOverflow settles an overflow-only compaction record, leaving a nil record untouched
-// only in the sense that HealedCompaction builds the done record from it (the row still exists).
-func ApplyHealedOverflow(compaction **proto.Compaction, now time.Time) {
-	*compaction = HealedCompaction(*compaction, now)
 }
 
 // StartIdleAttempt stamps one attempt on the idle clock when the conversation is managed and the
@@ -174,27 +159,6 @@ func DiscussionCommitAllowed(ctx context.Context, loading bool, ledger, prior st
 		return true, false
 	}
 	return true, true
-}
-
-// ApplyOriginAttestation writes the cold-start origin decision and fills an empty cwd.
-func ApplyOriginAttestation(origin *string, known *bool, visitor *bool, cwd *string, originValue string, knownValue, visitorValue bool, cwdValue string) {
-	*origin, *known, *visitor = originValue, knownValue, visitorValue
-	*cwd = FillEmptyCwd(*cwd, cwdValue)
-}
-
-// ApplyCompactPolicy writes the supervision instructions, role and style, filling an empty cwd.
-func ApplyCompactPolicy(instructions *string, role *assistantwire.SupervisionRole, style *string, cwd *string, instructionsValue string, roleValue assistantwire.SupervisionRole, styleValue, cwdValue string) {
-	*instructions, *role, *style = instructionsValue, roleValue, styleValue
-	*cwd = FillEmptyCwd(*cwd, cwdValue)
-}
-
-// SaveCompactInstructions reports whether the profile/instructions pair changed and writes it.
-func SaveCompactInstructions(profile *compaction.CompactionProfile, instructions *string, nextProfile compaction.CompactionProfile, nextInstructions string) bool {
-	if *profile == nextProfile && *instructions == nextInstructions {
-		return false
-	}
-	*profile, *instructions = nextProfile, nextInstructions
-	return true
 }
 
 // AppendPendingAutomaticCompact appends a fresh pending attribution without deduplicating.

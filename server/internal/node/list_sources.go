@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,7 +23,7 @@ type cliSource interface {
 	// owesTranscript says a live session with this host status took a message, so it has a transcript somewhere.
 	owesTranscript(status string) bool
 	// restored puts on s what the record of its start, st, says only to this CLI.
-	restored(s *proto.Session, st sessionState)
+	restored(s *proto.Session, st record.View)
 	// canBypass says s can go to bypass permissions now.
 	canBypass(s *proto.Session, pass *listRound) bool
 	// runtimeMode and runtimeRow complete s, a row a runtime lists among rows: its permission mode, then the rest.
@@ -97,8 +98,8 @@ func (plainCLI) live(r *listedPane) liveRow { return r }
 func (plainCLI) status(_ string, a host.Agent, _ time.Time, _ *listRound) string {
 	return a.AgentStatus
 }
-func (plainCLI) owesTranscript(string) bool            { return false }
-func (plainCLI) restored(*proto.Session, sessionState) {}
+func (plainCLI) owesTranscript(string) bool           { return false }
+func (plainCLI) restored(*proto.Session, record.View) {}
 func (c plainCLI) canBypass(s *proto.Session, _ *listRound) bool {
 	return c.n.hooks.CanBypass(s.SessionID)
 }
@@ -238,8 +239,8 @@ func (r *listedPane) introducedAs(own string) {
 }
 
 // showReadonlyAsPlan shows the start's read-only binding as plan mode, for a CLI whose guard enforces it.
-func showReadonlyAsPlan(s *proto.Session, st sessionState) {
-	if st.DispatchReadonly {
+func showReadonlyAsPlan(s *proto.Session, st record.View) {
+	if st.DispatchReadonly() {
 		s.PermissionMode = proto.ModePlan
 	}
 }

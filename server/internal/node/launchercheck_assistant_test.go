@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,7 +38,7 @@ func checkNode(t *testing.T, result string) (*Node, string) {
 	fakeClaudeHome(t, checkRecorder)
 	t.Setenv("RESULT_LINE", result)
 	home := os.Getenv("HOME")
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	n.setPolicy(proto.AssistantLark{MCPServers: []proto.AssistantMCPServer{{ID: "ext", Command: "sh"}}}, n.policy.Snapshot().FetchedAt())
 	return n, home
 }
@@ -67,7 +68,7 @@ func recorded(t *testing.T, home string) (map[string]string, []string) {
 func TestLauncherCheckAssistantTurnShape(t *testing.T) {
 	n, home := checkNode(t, resultOK)
 	profile := filepath.Join(home, "profiles", "work")
-	n.state.put("c1", sessionState{ConfigDir: profile})
+	recordtest.Put(n.state, "c1", recordtest.Row{ConfigDir: profile})
 	check := checkRun(t, n, map[string]any{"name": "claude", "model": "opus", "effort": "high", "purpose": "assistant",
 		"assistant_turn": true, "conversation": "c1", "config_dir": "~/elsewhere"})
 	if !check.OK || !check.AssistantTurn || check.Model != "opus" {

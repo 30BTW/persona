@@ -13,7 +13,7 @@ import (
 // same directory and ownership rules on the row at the point of publication.
 func (n *Node) nativeQuestionVisible(row proto.Session, own func() ownPersona) bool {
 	if n.state != nil && (row.Cwd == "" || row.PaneID == "") {
-		if st, ok := n.state.personaStart(row.SessionID); ok {
+		if st, ok := n.state.PersonaStart(row.SessionID); ok {
 			n.restoreSessionCwd(&row, st)
 		}
 	}

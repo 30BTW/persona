@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -186,7 +187,7 @@ func TestAgyPaneSessionTokensAndInfo(t *testing.T) {
 	resetAgyModelWindowCache(t)
 	n, herdr, home := herdrNode(t)
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
-	n.state.put(agyTestRow, sessionState{Launcher: "my-agy", Cwd: home, Model: "gemini-4-carbon-high", StartedAt: time.Now()})
+	recordtest.Put(n.state, agyTestRow, recordtest.Row{Launcher: "my-agy", Cwd: home, Model: "gemini-4-carbon-high", StartedAt: time.Now()})
 	seedAgents(t, n, herdr, agyTestAgent(agyTestPane, home, agyTestID))
 
 	agyTestFile(t, n.agyDataRoot(), agyTestID, ""+
@@ -243,7 +244,7 @@ func TestAgyPaneSessionTokensAndInfo(t *testing.T) {
 		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-11-21T10:00:00Z","content":"Hi"}`+"\n"+
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-21T10:00:01Z","model":"unknown-model-high","content":"Hello","input_tokens":8000,"output_tokens":90}`+"\n")
 	seedAgents(t, n, herdr, agyTestAgent(agyTestPane, home, agyOtherTestID))
-	n.state.put(agyTestRow, sessionState{Launcher: "agy", Cwd: home, StartedAt: time.Now()})
+	recordtest.Put(n.state, agyTestRow, recordtest.Row{Launcher: "agy", Cwd: home, StartedAt: time.Now()})
 	row = listed(t, n)[agyTestRow]
 	if row.ContextTokens != 8000 || row.ContextWindow != 0 || row.OutputTokensValue() != 90 {
 		t.Fatalf("unknown model row = ctx:%d/%d out:%d, want 8000/0 out 90", row.ContextTokens, row.ContextWindow, row.OutputTokensValue())

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -31,7 +32,7 @@ func TestAutomaticRetirementRechecksRunningAgent(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/close_terminal=%t/input_after_key=%d", tc.cause, tc.closeTerminal, tc.afterKey), func(t *testing.T) {
 			n, f, home := herdrNode(t)
 			cwd := mkdir(t, filepath.Join(home, "project"))
-			n.state.put(sidA, sessionState{Launcher: "cc", Cwd: cwd, Pane: "w1:p1"})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Cwd: cwd, Pane: "w1:p1"})
 			f.reply("session.snapshot", snapshot(nil, nil, []any{
 				claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""),
 			}, nil))
@@ -95,7 +96,7 @@ func TestAutomaticRetirementRechecksRunningAgent(t *testing.T) {
 				}
 			}
 			closesNothing(t, f)
-			if st, _ := n.state.get(sidA); st.StopCause.AllowsSupervisorResume() {
+			if st, _ := recordtest.Get(n.state, sidA); st.StopCause.AllowsSupervisorResume() {
 				t.Fatal("a refused close granted automatic recovery")
 			}
 		})

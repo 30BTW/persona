@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -224,8 +225,8 @@ func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.S
 			if n == nil || n.state == nil {
 				return "", false
 			}
-			state, ok := n.state.personaStart(id)
-			return state.Launcher, ok
+			state, ok := n.state.PersonaStart(id)
+			return state.Launcher(), ok
 		},
 		n.runtimeQuotaScope, preview, snippet,
 		maxRuntimeSubagents, maxRuntimeBackground, agyBackgroundEndedLimit,
@@ -312,11 +313,11 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	}
 	s, hasRow := h.row(ix.SessionID)
 	assistantSid, isAsstSession, s, hasRow, _ := runtimeextras.ResolveAskAssistantContext(ix.SessionID, s, hasRow, n.state != nil, runtimeIDRe.MatchString, h.row, n.isAssistantSession)
-	var st sessionState
+	var st record.View
 	if n.state != nil {
-		st, _ = n.state.get(assistantSid)
+		st, _ = n.state.Get(assistantSid)
 	}
-	sessionCwd, execCwd, rawCwd := runtimeextras.ResolveAskCwd(s.Cwd, st.Cwd, ix.Cwd, n.home)
+	sessionCwd, execCwd, rawCwd := runtimeextras.ResolveAskCwd(s.Cwd, st.Cwd(), ix.Cwd, n.home)
 	if n.runtimeSessionBlocked(ix.SessionID, "") ||
 		(rawCwd != "" && n.runtimeSessionBlocked(ix.SessionID, rawCwd)) ||
 		(execCwd != "" && execCwd != rawCwd && n.runtimeSessionBlocked(ix.SessionID, execCwd)) {
@@ -361,7 +362,7 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	ix.ExpiresAt = time.Now().UTC().Add(runtimeextras.CardWait(timeoutSeconds, nodeclient.HookTimeout, ix.TerminalOnly))
 	// Task boundary constraints deny before the read-only allowlist can early-allow a tool the task forbids.
 	if (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) && (n.hasSessionBoundaryConstraints(ix.SessionID) || assistantSid != "" && n.hasSessionBoundaryConstraints(assistantSid)) {
-		if res, denied := n.runtimeBoundaryDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, st.Cwd), st.Cwd); denied {
+		if res, denied := n.runtimeBoundaryDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, st.Cwd()), st.Cwd()); denied {
 			return res, nil
 		}
 	}
@@ -455,18 +456,18 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 // during the decision invalidates the stale answer. allowOSSandbox is entry-only: a late approval predating the bind
 // passes false, preventing post-bind sandbox evidence from laundering a stale command.
 func (n *Node) runtimeAskReadonly(ctx context.Context, h *runtimeConn, ix proto.Interaction, assistantSid, execCwd, sessionCwd string, interactionEnforceReadonly bool, allowOSSandbox bool) (proto.Resolution, bool, error) {
-	st, _ := n.state.get(ix.SessionID)
+	st, _ := n.state.Get(ix.SessionID)
 	roIDs := n.readonlySessionIDs(h, ix.SessionID)
 	pending, enforcedRT, persistedOSSandbox, boundDispatchReadonly, roCwd, bindingConflict := n.runtimes.readonlySnapshot(roIDs, n.readonlyBindingForSessionIDs)
 	_, trustedSandbox, _, _, trustedConflict := n.readonlyBindingForSessionIDs(n.trustedSandboxSessionIDs(ix.SessionID)...)
 	familyEnforced := h.enforcesReadonly()
-	pendingGate, readOnlyInteraction, osSandboxed := runtimeextras.AskReadonlyGate(ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan, pending, bindingConflict, enforcedRT, h.agent(), h.id(), interactionEnforceReadonly, n.isDispatchReadonly(ix.SessionID), boundDispatchReadonly || n.isDispatchReadonly(assistantSid), familyEnforced, allowOSSandbox && persistedOSSandbox && trustedSandbox && !trustedConflict, h.agySandboxSentLocked(), n.runtimeSupportsEnforcedReadonlyForLauncher(h, cmp.Or(st.Launcher, n.readonlyLauncherForIDs(roIDs))))
+	pendingGate, readOnlyInteraction, osSandboxed := runtimeextras.AskReadonlyGate(ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan, pending, bindingConflict, enforcedRT, h.agent(), h.id(), interactionEnforceReadonly, n.isDispatchReadonly(ix.SessionID), boundDispatchReadonly || n.isDispatchReadonly(assistantSid), familyEnforced, allowOSSandbox && persistedOSSandbox && trustedSandbox && !trustedConflict, h.agySandboxSentLocked(), n.runtimeSupportsEnforcedReadonlyForLauncher(h, cmp.Or(st.Launcher(), n.readonlyLauncherForIDs(roIDs))))
 	if pendingGate {
-		res, err := n.runtimeDispatchReadonlyDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, sessionCwd, roCwd), st.Cwd, false)
+		res, err := n.runtimeDispatchReadonlyDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, sessionCwd, roCwd), st.Cwd(), false)
 		return res, true, err
 	}
 	if readOnlyInteraction {
-		res, err := n.runtimeDispatchReadonlyDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, sessionCwd, roCwd), st.Cwd, osSandboxed)
+		res, err := n.runtimeDispatchReadonlyDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, sessionCwd, roCwd), st.Cwd(), osSandboxed)
 		return res, true, err
 	}
 	return proto.Resolution{}, false, nil
@@ -515,7 +516,7 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 			}
 			blocked := false
 			if n.state != nil {
-				blocked = n.state.confirmRuntimeMode(id, applied, degraded)
+				blocked = n.state.ConfirmRuntimeMode(id, applied, degraded)
 			}
 			if blocked {
 				n.setRuntimeModeAck(id, h, "")

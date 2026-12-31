@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +33,7 @@ func viewErrorsClaude(t *testing.T, n *Node, stdin interface {
 	n.mu.Lock()
 	n.processes.Register(testThread, "", p)
 	n.mu.Unlock()
-	n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC()})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC()})
 	return p
 }
 
@@ -103,7 +104,7 @@ func TestViewErrorsGoWithACodexTurnAndAreAckedAfterIt(t *testing.T) {
 	n.mu.Lock()
 	n.processes.Register(testThread, "", p)
 	n.mu.Unlock()
-	n.state.put(testThread, sessionState{Launcher: launcher, Cwd: cwd, StartedAt: time.Now().UTC()})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: launcher, Cwd: cwd, StartedAt: time.Now().UTC()})
 
 	f.mu.Lock()
 	f.errors = map[string]string{"turn/start": "overloaded"}

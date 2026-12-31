@@ -77,7 +77,7 @@ func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.Sess
 	var history *proto.Session
 	var missing bool
 	if !n.execution().ObserveIdle(ctx, id, func(ctx context.Context) bool {
-		st, saved := n.state.get(id)
+		st, saved := n.state.Get(id)
 		path := n.transcriptPath(id)
 		src, registered := n.codexSource(id)
 		if !registered {
@@ -91,7 +91,7 @@ func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.Sess
 			if rolloutID(path) == "" || rolloutThreadID(src.home, path) != src.thread {
 				return false
 			}
-		} else if _, codex := n.codexArgv(st.Launcher); !missing && (st.StartedAt.IsZero() || !codex) {
+		} else if _, codex := n.codexArgv(st.Launcher()); !missing && (st.StartedAt().IsZero() || !codex) {
 			return false
 		}
 		archived := path != "" && codexPathArchived(src.home, path, nil)
@@ -101,9 +101,9 @@ func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.Sess
 		if n.refreshHostInventory(ctx, true) != nil || !n.codexThreadUnheld(ctx, id, src) {
 			return false
 		}
-		history = nodekit.StoppedHistory(id, path, st.StopCause, st.IsSubagent)
-		now, ok := n.state.get(id)
-		return saved == ok && now.StartedAt.Equal(st.StartedAt) && now.StopCauseAt == st.StopCauseAt && n.stopInventoryClear(ctx, id, archived)
+		history = nodekit.StoppedHistory(id, path, st.StopCause(), st.IsSubagent())
+		now, ok := n.state.Get(id)
+		return saved == ok && now.StartedAt().Equal(st.StartedAt()) && now.StopCauseAt() == st.StopCauseAt() && n.stopInventoryClear(ctx, id, archived)
 	}) {
 		return out, nil
 	}
@@ -162,7 +162,7 @@ func (n *Node) knownSession(id string) bool {
 	if _, known := n.codexSource(id); known {
 		return true
 	}
-	_, known := n.state.get(id)
+	_, known := n.state.Get(id)
 	return known
 }
 
@@ -181,7 +181,7 @@ func (n *Node) startingSessionHoldAfter(id string, stoppedAt int64) bool {
 		n.startsBegun.Within(id, time.Now(), n.startWait(), stoppedAt) {
 		return true
 	}
-	if st, ok := n.state.get(id); ok && (st.AwaitingFirstMessage || isCodexWaitID(id) && st.Pane != "") {
+	if st, ok := n.state.Get(id); ok && (st.AwaitingFirstMessage() || isCodexWaitID(id) && st.Pane() != "") {
 		return true
 	}
 	_, live := n.outsideClaude(id)
@@ -189,8 +189,8 @@ func (n *Node) startingSessionHoldAfter(id string, stoppedAt int64) bool {
 }
 
 func (n *Node) withinStartWindowAfter(id string, stoppedAt int64) bool {
-	st, ok := n.state.get(id)
-	return ok && !st.StartedAt.IsZero() && st.StartedAt.UnixNano() >= stoppedAt && time.Since(st.StartedAt) < n.startWait()
+	st, ok := n.state.Get(id)
+	return ok && !st.StartedAt().IsZero() && st.StartedAt().UnixNano() >= stoppedAt && time.Since(st.StartedAt()) < n.startWait()
 }
 
 // startsBegun is when the latest start of each session that startLog does not hold began: a synchronous start, and a
@@ -219,7 +219,7 @@ func (n *Node) codexLoaded(id string) bool {
 // a load that failed and is tried again (reloadState) with none of them. A node outside Serve (a test, a command) has
 // them once it is not loading.
 func (n *Node) recordsLoaded() bool {
-	if n.state.isLoading() {
+	if n.state.IsLoading() {
 		return false
 	}
 	if n.stateReady == nil {

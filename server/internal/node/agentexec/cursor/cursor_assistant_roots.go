@@ -194,7 +194,7 @@ type AssistantRootStore struct {
 	terminatePIDFn func(int, string) error
 }
 
-// SetAuthorityReady marks whether hub-backed sessionState has been loaded.
+// SetAuthorityReady marks whether hub-backed session record has been loaded.
 func (s *AssistantRootStore) SetAuthorityReady(ready bool) {
 	s.authorityReady.Store(ready)
 }

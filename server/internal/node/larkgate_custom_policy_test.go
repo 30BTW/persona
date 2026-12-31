@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -445,9 +446,9 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 
 		// Guest
 		nGuest, fhGuest, _, workGuest := newBypassScriptPolicyTestNode(t, policy, proto.ModeDefault, false)
-		st, _ := nGuest.state.get(testThread)
+		st, _ := recordtest.Get(nGuest.state, testThread)
 		st.Guest = []string{"kb_search"}
-		nGuest.state.put(testThread, st)
+		recordtest.Put(nGuest.state, testThread, st)
 		assertClampedDefault(t, "guest", nGuest, fhGuest, workGuest)
 
 		// Inbox

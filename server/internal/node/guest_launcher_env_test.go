@@ -21,6 +21,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -236,7 +237,7 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 
 	const guestID = "22222222-3333-4444-8555-666666666666"
 	roomDir := filepath.Join(n.dir, "guest-meeting", "33333333-4444-4555-8666-777777777777")
-	n.state.put(guestID, sessionState{
+	recordtest.Put(n.state, guestID, recordtest.Row{
 		Launcher:  "gw",
 		Cwd:       roomDir,
 		Guest:     []string{"meeting_lines"},
@@ -400,7 +401,7 @@ func TestSideChatAllowsLaunchAndNetTunnelRefusesWrites(t *testing.T) {
 	})
 
 	const sideID = "44444444-5555-4666-8777-888888888888"
-	rig.n.state.put(sideID, sessionState{
+	recordtest.Put(rig.n.state, sideID, recordtest.Row{
 		Launcher:    "gw",
 		Origin:      originAside,
 		OriginKnown: true,
@@ -518,7 +519,7 @@ cat >/dev/null
 
 	const sideID = "55555555-6666-4777-8888-999999999999"
 	cwd := t.TempDir()
-	n.state.put(sideID, sessionState{Origin: originAside, OriginKnown: true, Cwd: cwd})
+	recordtest.Put(n.state, sideID, recordtest.Row{Origin: originAside, OriginKnown: true, Cwd: cwd})
 	gotID, err := n.admitAssistant(sessionassistant.WithNewID(context.Background(), sideID), assistantMessage{cwd: cwd, launcher: "gw", text: "Quick side question"}, modelExecution{
 		Origin:      originAside,
 		OriginKnown: true,

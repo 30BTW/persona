@@ -689,7 +689,7 @@ func TestAgyAgentMCPLivePaneFallbackAndIsolation(t *testing.T) {
 func TestAgyToolsAreNotLetInByTheHostsBeforeASwitch(t *testing.T) {
 	const pane = "w1:p1"
 	for name, switched := range map[string]bool{"the same hosts": false, "switched meanwhile": true} {
-		n := &Node{state: newState()}
+		n := &Node{state: newRecords()}
 		row := agyRow(pane, "")
 		row.Tokens = map[string]string{personaTabToken: "agent"}
 		seedHostAnswer(n, host.Herdr, 1, []host.Agent{row}, nil)

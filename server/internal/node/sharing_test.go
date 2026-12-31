@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -23,13 +24,13 @@ func TestShareCreationResultDistinguishesAbsentAndPartialReceiptRequests(t *test
 	} {
 		t.Run(tc.result+tc.creation, func(t *testing.T) {
 			var line strings.Builder
-			n := &Node{state: newState(), logger: log.New(&line, "", 0)}
+			n := &Node{state: newRecords(), logger: log.New(&line, "", 0)}
 			const id = "synthetic-start"
 			out, err := n.creationResultWithTodo(&proto.Session{SessionID: id}, nil, "", tc.creation, tc.incarnation, "")
 			if err != nil || len(out.(map[string]any)) != 1 {
 				t.Fatalf("unexpected reply: %+v %v", out, err)
 			}
-			if _, ok := n.state.get(id); ok || !strings.Contains(line.String(), `"result":"`+tc.result+`"`) {
+			if _, ok := recordtest.Get(n.state, id); ok || !strings.Contains(line.String(), `"result":"`+tc.result+`"`) {
 				t.Fatalf("unexpected receipt state or log: %v %s", ok, line.String())
 			}
 		})
@@ -37,20 +38,20 @@ func TestShareCreationResultDistinguishesAbsentAndPartialReceiptRequests(t *test
 }
 
 func TestShareCreationResultPreservesReceiptAcrossStateUpdates(t *testing.T) {
-	n := &Node{state: newState()}
+	n := &Node{state: newRecords()}
 	count := 0
-	n.state.persist = func(id string, s sessionState) {
+	recordtest.OnSave(n.state, func(id string, s recordtest.Row) {
 		if s.CreationID != "" {
 			count++
 		}
-	}
+	})
 	for _, id := range []string{"synthetic-terminal", "synthetic-async", "synthetic-runtime-launcher", "synthetic-engine-runtime"} {
 		s := &proto.Session{SessionID: id, Launcher: "synthetic-launcher", Cwd: "/workspace", Starting: id == "synthetic-async"}
 		if _, err := n.creationResultWithTodo(s, nil, "", "creation:"+id, "incarnation:"+id, ""); err != nil {
 			t.Fatal(err)
 		}
-		n.state.put(id, sessionState{Launcher: "synthetic-launcher", Cwd: "/workspace"})
-		state, ok := n.state.get(id)
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "synthetic-launcher", Cwd: "/workspace"})
+		state, ok := recordtest.Get(n.state, id)
 		if !ok || state.CreationID != "creation:"+id || state.Incarnation != "incarnation:"+id {
 			t.Fatal("state update lost immutable receipt")
 		}
@@ -92,7 +93,7 @@ func TestShareProjectionRefusesAssistantSessions(t *testing.T) {
 
 	n := &Node{
 		home:  home,
-		state: newState(),
+		state: newRecords(),
 	}
 	n.localTranscripts.Paths().Replace(map[string]string{
 		agentSID:          agentPath,
@@ -101,7 +102,7 @@ func TestShareProjectionRefusesAssistantSessions(t *testing.T) {
 		assistantStateSID: statePath,
 	}, nil)
 	n.processes.Register(assistantProcSID, "", testProc(agentexec.ProcessStart{}))
-	n.state.put(assistantStateSID, sessionState{RuntimeAssistant: true, Cwd: filepath.Join(home, ".persona", "assistant")})
+	recordtest.Put(n.state, assistantStateSID, recordtest.Row{RuntimeAssistant: true, Cwd: filepath.Join(home, ".persona", "assistant")})
 
 	project := func(sid string) devicewire.ShareProjection {
 		t.Helper()

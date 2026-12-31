@@ -13,7 +13,7 @@ import (
 
 func TestClaudeSettingsRPCLocale(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	n := &Node{home: t.TempDir(), state: newState()}
+	n := &Node{home: t.TempDir(), state: newRecords()}
 	for _, method := range []string{"claude.settings", "claude.settings.set"} {
 		for _, tc := range []struct {
 			locale string

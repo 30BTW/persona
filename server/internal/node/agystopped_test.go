@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -310,7 +311,7 @@ func TestAgyCompanionSendClearsStoppedMark(t *testing.T) {
 		assistantHub(hub)
 		closedAt := time.Now()
 		cwd := filepath.Join(n.home, ".persona", "assistant")
-		n.state.put(convRow, sessionState{Launcher: agyAgent, Cwd: cwd})
+		recordtest.Put(n.state, convRow, recordtest.Row{Launcher: agyAgent, Cwd: cwd})
 		n.mu.Lock()
 		n.agyStopped = map[string]agyStop{agyTestID: agy.NewStopMark(agyTestRow, closedAt)}
 		n.mu.Unlock()

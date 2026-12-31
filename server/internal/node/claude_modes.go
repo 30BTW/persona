@@ -100,9 +100,9 @@ func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) error {
 
 // modeSite is the run of session id in pane as this connection knows it now.
 func (n *Node) modeSite(id, pane string) modelpool.ModeSite {
-	st, _ := n.state.get(id)
+	st, _ := n.state.Get(id)
 	pid, process := n.hooks.Process(id)
-	return modelpool.NewModeSite(id, pane, n.logical.Generation(), st.paneRun, st.StartedAt, st.Incarnation, pid, process)
+	return modelpool.NewModeSite(id, pane, n.logical.Generation(), st.PaneRun(), st.StartedAt(), st.Incarnation(), pid, process)
 }
 
 // modeHeld says that mode would let a session write that may not: a read-only one, a guest's, a visitor's or a router's.

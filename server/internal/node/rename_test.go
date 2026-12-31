@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -67,7 +68,7 @@ func TestRenameCodexUsesItsAppServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.sent("thread/name/set")
-	st, _ := n.state.get(remoteRaw) // it carries no title, so the rename gives it none
+	st, _ := recordtest.Get(n.state, remoteRaw) // it carries no title, so the rename gives it none
 	if len(got) != 1 || got[0]["threadId"] != remoteRaw || got[0]["name"] != "Review the build" || len(got[0]) != 2 || st.InheritedTitle != "" {
 		t.Fatalf("rename params %v, inherited title %q", got, st.InheritedTitle)
 	}

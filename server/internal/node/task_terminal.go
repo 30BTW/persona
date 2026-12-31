@@ -148,7 +148,7 @@ func (n *Node) closeTaskTerminal(ctx context.Context, target devicewire.TaskTerm
 		}
 		return devicewire.TaskTerminalPending
 	}
-	n.state.stopped(id, proto.StopTaskCompleted)
+	n.state.Stopped(id, proto.StopTaskCompleted)
 	n.notifySessions()
 	return devicewire.TaskTerminalClosed
 }
@@ -233,9 +233,9 @@ func (n *Node) taskTerminalAtRest(ctx context.Context, target devicewire.TaskTer
 
 func (n *Node) taskTerminalLocallyIdle(target devicewire.TaskTerminal, agent host.Agent) bool {
 	id, pane := target.SessionID, target.PaneID
-	st, mine := n.state.get(id)
+	st, mine := n.state.Get(id)
 	status := n.liveStatusIn(id, agent, time.Now(), nil)
-	if !mine || st.Pane != pane || st.PendingSwitch != nil || st.StopCause != proto.StopUnknown ||
+	if !mine || st.Pane() != pane || st.PendingSwitch() != nil || st.StopCause() != proto.StopUnknown ||
 		(status != proto.StatusDone && status != proto.StatusIdle) || n.restarting(id) || n.isAssistantSession(id) {
 		return false
 	}

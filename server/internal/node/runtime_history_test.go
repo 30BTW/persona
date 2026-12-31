@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
@@ -126,9 +127,9 @@ func TestTraexLiveAndHistoryLaunchOrigin(t *testing.T) {
 	previous := traexThreadsForHome
 	traexThreadsForHome = func(string) map[string]codexAppThread { return threads }
 	t.Cleanup(func() { traexThreadsForHome = previous })
-	n.state.put(owned, sessionState{Launcher: "traex"})
-	n.state.put(resumed, sessionState{Launcher: "traex", ExternalResume: true})
-	n.state.rememberOlderStarts([]string{older})
+	recordtest.Put(n.state, owned, recordtest.Row{Launcher: "traex"})
+	recordtest.Put(n.state, resumed, recordtest.Row{Launcher: "traex", ExternalResume: true})
+	n.state.RememberOlderStarts([]string{older})
 
 	for _, only := range []bool{false, true} {
 		n.personaStartedSessionsOnly.Store(only)

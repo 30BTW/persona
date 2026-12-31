@@ -208,7 +208,7 @@ func (n *Node) compactThenSendWithHold(ctx context.Context, id, text string, ima
 					extra := map[string]any{}
 					if cls == compactliveness.ClassQuit {
 						// A definite exit on a step of Persona's, not the user's: the assistant may resume it again (#11441).
-						n.state.stopped(id, proto.StopCompactFailed)
+						n.state.Stopped(id, proto.StopCompactFailed)
 						extra["agent_quit"] = true
 					}
 					return refusal(proto.CodeCompactFailed, fmt.Sprintf("its context is nearly full (%d of %d tokens) and compacting it failed: %v. The message was not sent", tokens, window, err), extra)

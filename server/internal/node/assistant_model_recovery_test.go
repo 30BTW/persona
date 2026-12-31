@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,7 +31,7 @@ func recoveryTestNode(t *testing.T, id string, isMain, followsSetting bool) *Nod
 	}
 	assistantModelProbe = func(context.Context, *Node, string, string) bool { return false }
 	n := assistantNode(t)
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir(), Model: "primary-model", IsMain: isMain, FollowsSetting: followsSetting})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), Model: "primary-model", IsMain: isMain, FollowsSetting: followsSetting})
 	return n
 }
 
@@ -261,7 +262,7 @@ func TestRecoveryProbePublishesReturningWithoutMutatingOldMarker(t *testing.T) {
 	if before.Returning {
 		t.Fatal("the probe mutated the previously published marker")
 	}
-	if st, _ := n.state.get(id); st.ModelRecovery == nil || !st.ModelRecovery.Returning {
+	if st, _ := recordtest.Get(n.state, id); st.ModelRecovery == nil || !st.ModelRecovery.Returning {
 		t.Fatalf("the returning marker was not persisted: %+v", st.ModelRecovery)
 	}
 	s := proto.Session{SessionID: id}
@@ -367,17 +368,17 @@ func TestRecoveryMarkerSurvivesARestart(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n := recoveryTestNode(t, id, true, false)
 	n.processes.PutMark(markRecords{n}, id, &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonQuota})
-	st, _ := n.state.get(id)
-	b, err := json.Marshal(map[string]sessionState{id: st})
+	st, _ := recordtest.Get(n.state, id)
+	b, err := json.Marshal(map[string]recordtest.Row{id: st})
 	if err != nil {
 		t.Fatal(err)
 	}
 	restarted := assistantNode(t)
-	var loaded map[string]sessionState
+	var loaded map[string]recordtest.Row
 	if err := json.Unmarshal(b, &loaded); err != nil {
 		t.Fatal(err)
 	}
-	restarted.state.merge(loaded)
+	recordtest.Load(restarted.state, loaded)
 	if r := restarted.modelRecovery(id); r == nil || r.From != "primary-model" || r.To != "fallback-model" {
 		t.Fatalf("after a restart: %+v", r)
 	}
@@ -397,7 +398,7 @@ func TestRecoveryMarkerSurvivesARestart(t *testing.T) {
 	if r := restarted.modelRecovery(id); r == nil || !r.Returning {
 		t.Fatalf("the state-only marker did not enter Returning: %+v", r)
 	}
-	if st, _ := restarted.state.get(id); st.ModelRecovery == nil || !st.ModelRecovery.Returning {
+	if st, _ := recordtest.Get(restarted.state, id); st.ModelRecovery == nil || !st.ModelRecovery.Returning {
 		t.Fatalf("Returning was not persisted after a restart: %+v", st.ModelRecovery)
 	}
 }
@@ -411,7 +412,7 @@ func TestCompactionEndsTheRecovery(t *testing.T) {
 	if n.modelRecovery(id) != nil {
 		t.Fatal("the marker outlived the compaction")
 	}
-	if st, _ := n.state.get(id); st.ModelRecovery != nil {
+	if st, _ := recordtest.Get(n.state, id); st.ModelRecovery != nil {
 		t.Fatal("the persisted marker outlived the compaction")
 	}
 }
@@ -440,7 +441,7 @@ func TestRecoveryMarkerClearsWhenTheHoldExpiresWithoutAProbe(t *testing.T) {
 		if got := recoveryChoiceClassify(n, "claude", asked); got.Model != asked.Model {
 			t.Fatalf("reconnect=%t: expired hold kept %q", reconnect, got.Model)
 		}
-		if st, _ := n.state.get(id); st.ModelRecovery != nil || n.modelRecovery(id) != nil || n.heldFallback(id, "claude", asked).Model != asked.Model {
+		if st, _ := recordtest.Get(n.state, id); st.ModelRecovery != nil || n.modelRecovery(id) != nil || n.heldFallback(id, "claude", asked).Model != asked.Model {
 			t.Fatalf("reconnect=%t: marker or fallback survived expiry", reconnect)
 		}
 	}
@@ -466,7 +467,7 @@ func TestRecoveryHoldExpiryKeepsStickyFallback(t *testing.T) {
 		delete(modelProbeCache.results, probeKey)
 		modelProbeCache.Unlock()
 	})
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	_, err := n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: st.Cwd, launcher: "claude", text: "next message"}, modelExecution{Model: "primary-model", IsMain: true})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("admitAssistant did not reach the configured-model check: %v", err)
@@ -595,7 +596,7 @@ func TestRecoveryConfirmedReturnReleasesFallbackThroughAssistantSend(t *testing.
 				delete(modelProbeCache.results, probeKey)
 				modelProbeCache.Unlock()
 			})
-			st, _ := n.state.get(id)
+			st, _ := recordtest.Get(n.state, id)
 			_, err := n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: st.Cwd, launcher: "claude", text: "next message"}, modelExecution{Model: "primary-model", IsMain: true})
 			if !errors.Is(err, sentinel) {
 				t.Fatalf("admitAssistant did not reach the configured-model check: %v", err)
@@ -603,7 +604,7 @@ func TestRecoveryConfirmedReturnReleasesFallbackThroughAssistantSend(t *testing.
 			if n.modelRecovery(id) != nil {
 				t.Fatal("the confirmed return left the recovery marker")
 			}
-			if st, _ := n.state.get(id); st.ModelRecovery != nil {
+			if st, _ := recordtest.Get(n.state, id); st.ModelRecovery != nil {
 				t.Fatal("the confirmed return left the persisted marker")
 			}
 			if n.processes.Holding(id) {
@@ -638,7 +639,7 @@ func TestTaskExecutionSkipsConversationRecoveryAtRPCBoundary(t *testing.T) {
 				delete(modelProbeCache.results, n.home+"\x00claude\x00fallback-model")
 				modelProbeCache.Unlock()
 			})
-			st, _ := n.state.get(id)
+			st, _ := recordtest.Get(n.state, id)
 			_, err := nodeCall(t, n, "assistant.send", map[string]any{
 				"session_id": id, "cwd": st.Cwd, "launcher": "claude", "model": "primary-model",
 				"text": "next request", "task_execution": strict, "follows_setting": true,
@@ -704,7 +705,7 @@ func TestClearAssistantRecoveryReleasesWithoutDeadlock(t *testing.T) {
 	if n.modelRecovery(id) != nil {
 		t.Fatal("answering on the configured model did not release the marker")
 	}
-	if st, _ := n.state.get(id); st.ModelRecovery != nil {
+	if st, _ := recordtest.Get(n.state, id); st.ModelRecovery != nil {
 		t.Fatal("the released marker is still persisted")
 	}
 	from, sticky := n.processes.Refused(id, "claude", modelswitch.Execution{Model: "primary-model"})
@@ -736,7 +737,7 @@ func TestClearAssistantRecoveryAcceptsLauncherDefault(t *testing.T) {
 	if n.modelRecovery(id) != nil {
 		t.Fatal("the default marker outlived a configured-default answer")
 	}
-	if st, _ := n.state.get(id); st.ModelRecovery != nil {
+	if st, _ := recordtest.Get(n.state, id); st.ModelRecovery != nil {
 		t.Fatal("the default marker remains persisted")
 	}
 	if n.processes.Unavailable("claude", "primary-model", "") {
@@ -786,9 +787,9 @@ func TestProtectedClaudeQuotaClassificationRetainsResetWait(t *testing.T) {
 	for _, protected := range []bool{false, true} {
 		for _, strict := range []bool{false, true} {
 			n := recoveryTestNode(t, id, protected, false)
-			st, _ := n.state.get(id)
+			st, _ := recordtest.Get(n.state, id)
 			st.TaskExecution = strict
-			n.state.put(id, st)
+			recordtest.Put(n.state, id, st)
 			writeRefusalTranscript(t, n, id, `{"type":"assistant","uuid":"quota","timestamp":"2026-11-20T12:00:00Z","isApiErrorMessage":true,"apiErrorStatus":429,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at 13:00 UTC (in 60m)"}]}}`)
 			kinds := n.claudeResultKinds(id)
 			want := proto.TurnErrorTransient
@@ -816,7 +817,7 @@ func TestProtectedSendWithoutLegacyRecoveryKeepsSharedAvailability(t *testing.T)
 		delete(modelProbeCache.results, probeKey)
 		modelProbeCache.Unlock()
 	})
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	_, err := n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: st.Cwd, launcher: "claude", text: "next request"}, modelExecution{Model: "primary-model", IsMain: true})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("configured model not selected: %v", err)
@@ -887,7 +888,7 @@ func TestProbeModelRecoveriesSkipsAlreadyReturning(t *testing.T) {
 	})
 	t.Run("state-only returning marker after restart", func(t *testing.T) {
 		n := recoveryTestNode(t, id, true, false)
-		n.state.update(id, func(st *sessionState) bool {
+		recordtest.Edit(n.state, id, func(st *recordtest.Row) bool {
 			st.ModelRecovery = &proto.ModelRecovery{
 				From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonQuota, Returning: true,
 			}
@@ -1002,11 +1003,11 @@ func TestProbeModelRecoveriesIgnoresStaleProbeAfterMarkerChanges(t *testing.T) {
 func TestSupervisionWithOwnerExecutionLeavesTheOwnerModel(t *testing.T) {
 	const id = recoveryChoiceProvenanceID
 	n := recoveryTestNode(t, id, true, false)
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	st.ModelEffort, st.ModelFingerprint, st.FollowsSetting = "high", "owner", true
-	n.state.put(id, st)
-	n.state.rememberSend(id, st.Launcher, st.Cwd, modelExecution{Supervision: true, Model: st.Model, Effort: "high", Fingerprint: "owner", IsMain: true, FollowsSetting: true}, false, true, true)
-	if got, _ := n.state.get(id); got.Launcher != st.Launcher || got.Model != st.Model || got.ModelEffort != st.ModelEffort || got.ModelFingerprint != st.ModelFingerprint || got.FollowsSetting != st.FollowsSetting {
+	recordtest.Put(n.state, id, st)
+	n.state.RememberSend(id, st.Launcher, st.Cwd, modelExecution{Supervision: true, Model: st.Model, Effort: "high", Fingerprint: "owner", IsMain: true, FollowsSetting: true}.sent(), modelhttp.Source{}, nil, false, true, true)
+	if got, _ := recordtest.Get(n.state, id); got.Launcher != st.Launcher || got.Model != st.Model || got.ModelEffort != st.ModelEffort || got.ModelFingerprint != st.ModelFingerprint || got.FollowsSetting != st.FollowsSetting {
 		t.Fatal("a converged supervision turn changed the owner's next model")
 	}
 }

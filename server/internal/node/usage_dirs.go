@@ -67,8 +67,8 @@ func (n *Node) usageFileDirs(temps bool) func(usageledger.Path) string {
 // usageSessionDir is where a session started: Persona's state, else its record.
 func (n *Node) usageSessionDir(session, recorded string, temps bool) string {
 	if session != "" {
-		if st, ok := n.state.get(session); ok && st.Cwd != "" {
-			return usageledger.DirKey(st.Cwd, n.home, temps)
+		if st, ok := n.state.Get(session); ok && st.Cwd() != "" {
+			return usageledger.DirKey(st.Cwd(), n.home, temps)
 		}
 	}
 	return usageledger.DirKey(recorded, n.home, temps)

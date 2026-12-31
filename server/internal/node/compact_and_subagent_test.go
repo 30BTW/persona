@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -25,7 +26,7 @@ func TestSilentCompactionPreservesUpdatedAt(t *testing.T) {
 
 	taskID := "agy-11111111-2222-3333-4444-555555555555"
 	cwd := filepath.Join(n.home, "proj")
-	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n.state, taskID, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	pushAgyRow(t, n, host, proto.Session{
 		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base, LastText: "Business reply",
 	})
@@ -106,15 +107,15 @@ func TestAgyIdleCompactedWatermarkSurvivesNodeRestart(t *testing.T) {
 	clock1 := setAgyIdleClock(n1, base)
 	n1.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
 	persistedJSON := map[string][]byte{}
-	n1.state.persist = func(id string, v sessionState) {
+	recordtest.OnSave(n1.state, func(id string, v recordtest.Row) {
 		raw, err := json.Marshal(v)
 		if err != nil {
-			t.Fatalf("marshal sessionState: %v", err)
+			t.Fatalf("marshal session record: %v", err)
 		}
 		persistedJSON[id] = raw
-	}
+	})
 	cwd := filepath.Join(n1.home, "proj")
-	n1.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n1.state, taskID, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	row := proto.Session{SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base}
 	pushAgyRow(t, n1, host1, row)
 
@@ -131,7 +132,7 @@ func TestAgyIdleCompactedWatermarkSurvivesNodeRestart(t *testing.T) {
 		return ok && !at.IsZero()
 	})
 	// Subsequent state.put without AgyIdleCompacted must preserve the persisted watermark.
-	n1.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n1.state, taskID, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	if at, ok := n1.persistedAgyIdleCompacted(taskID); !ok || at.IsZero() {
 		t.Fatalf("state.put cleared AgyIdleCompacted watermark: ok=%v at=%s", ok, at)
 	}
@@ -140,7 +141,7 @@ func TestAgyIdleCompactedWatermarkSurvivesNodeRestart(t *testing.T) {
 	n2, host2, _ := runtimeCompactFixture(t)
 	clock2 := setAgyIdleClock(n2, base.Add(2*time.Hour))
 	n2.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
-	loaded := map[string]sessionState{}
+	loaded := map[string]recordtest.Row{}
 	for id, raw := range persistedJSON {
 		var hubRow db.NodeSession
 		if err := json.Unmarshal(raw, &hubRow); err != nil {
@@ -150,13 +151,13 @@ func TestAgyIdleCompactedWatermarkSurvivesNodeRestart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal db.NodeSession: %v", err)
 		}
-		var st sessionState
+		var st recordtest.Row
 		if err := json.Unmarshal(hubOut, &st); err != nil {
-			t.Fatalf("unmarshal sessionState: %v", err)
+			t.Fatalf("unmarshal session record: %v", err)
 		}
 		loaded[id] = st
 	}
-	n2.state.merge(loaded)
+	recordtest.Load(n2.state, loaded)
 	pushAgyRow(t, n2, host2, settledRow)
 
 	// Sweep after restart must NOT re-compact while UpdatedAt has not advanced past the watermark.
@@ -223,7 +224,7 @@ func TestAgyIdlePolicyPersistsAcrossNodeRestart(t *testing.T) {
 	clock2 := setAgyIdleClock(n2, base)
 	taskID := "agy-33333333-4444-5555-6666-777777777777"
 	cwd := filepath.Join(n2.home, "proj")
-	n2.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n2.state, taskID, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	pushAgyRow(t, n2, host2, proto.Session{
 		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 300_000, UpdatedAt: base,
 	})
@@ -305,8 +306,8 @@ func TestSessionStartSubagentProvenance(t *testing.T) {
 	}
 
 	// Persisted state survives subsequent state.put and db.NodeSession round-trip.
-	n.state.put(childID, sessionState{Launcher: "agy", Cwd: n.home})
-	st, ok := n.state.get(childID)
+	recordtest.Put(n.state, childID, recordtest.Row{Launcher: "agy", Cwd: n.home})
+	st, ok := recordtest.Get(n.state, childID)
 	if !ok || !st.IsSubagent || st.ParentSessionID != "parent-sess-1" || st.ParentMachineID != "remote-box" || st.SubagentOrigin != proto.SubagentOriginDispatch {
 		t.Fatalf("state lost subagent provenance after put: ok=%v st=%+v", ok, st)
 	}
@@ -570,7 +571,7 @@ func (n *Node) persistedAgyIdleCompacted(id string) (time.Time, bool) {
 	if n.state == nil || id == "" {
 		return time.Time{}, false
 	}
-	st, ok := n.state.get(id)
+	st, ok := recordtest.Get(n.state, id)
 	if !ok || st.AgyIdleCompacted == nil {
 		return time.Time{}, false
 	}

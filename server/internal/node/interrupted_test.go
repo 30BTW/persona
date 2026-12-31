@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,21 +26,21 @@ func TestMarkInterrupted(t *testing.T) {
 	const offline, cutOff = proto.StatusOffline, proto.StatusInterrupted
 	cases := []struct {
 		id        string
-		st        sessionState
+		st        recordtest.Row
 		was, want string
 		cause     proto.StopCause
 	}{
-		{"never seen to run", sessionState{Pane: "p", StartedAt: before}, offline, cutOff, proto.StopUnknown},
-		{"ended on its own", sessionState{Pane: "p", StartedAt: n.boot.node.Add(time.Hour)}, offline, offline, proto.StopUnknown},
-		{"no pane", sessionState{StartedAt: before}, offline, offline, proto.StopUnknown},
-		{"still running", sessionState{Pane: "p", StartedAt: before}, offline, offline, proto.StopUnknown},
-		{"working", sessionState{Pane: "p", StartedAt: before}, proto.StatusWorking, proto.StatusWorking, proto.StopUnknown},
-		{"blocked, no record", sessionState{}, proto.StatusBlocked, proto.StatusBlocked, proto.StopUnknown},
-		{"no record", sessionState{}, offline, offline, proto.StopUnknown},
-		{"ran until the restart", sessionState{Pane: "p", StartedAt: before, RanAt: recent}, offline, cutOff, proto.StopRestart},
-		{"cut off, recorded", sessionState{Pane: "p", StartedAt: before, RanAt: recent, StopCause: proto.StopRestart}, offline, cutOff, proto.StopRestart},
-		{"ran long before", sessionState{Pane: "p", StartedAt: before, RanAt: stale}, offline, offline, proto.StopUnknown},
-		{"an earlier restart", sessionState{Pane: "p", StartedAt: before, RanAt: stale, StopCause: proto.StopRestart}, offline, offline, proto.StopRestart},
+		{"never seen to run", recordtest.Row{Pane: "p", StartedAt: before}, offline, cutOff, proto.StopUnknown},
+		{"ended on its own", recordtest.Row{Pane: "p", StartedAt: n.boot.node.Add(time.Hour)}, offline, offline, proto.StopUnknown},
+		{"no pane", recordtest.Row{StartedAt: before}, offline, offline, proto.StopUnknown},
+		{"still running", recordtest.Row{Pane: "p", StartedAt: before}, offline, offline, proto.StopUnknown},
+		{"working", recordtest.Row{Pane: "p", StartedAt: before}, proto.StatusWorking, proto.StatusWorking, proto.StopUnknown},
+		{"blocked, no record", recordtest.Row{}, proto.StatusBlocked, proto.StatusBlocked, proto.StopUnknown},
+		{"no record", recordtest.Row{}, offline, offline, proto.StopUnknown},
+		{"ran until the restart", recordtest.Row{Pane: "p", StartedAt: before, RanAt: recent}, offline, cutOff, proto.StopRestart},
+		{"cut off, recorded", recordtest.Row{Pane: "p", StartedAt: before, RanAt: recent, StopCause: proto.StopRestart}, offline, cutOff, proto.StopRestart},
+		{"ran long before", recordtest.Row{Pane: "p", StartedAt: before, RanAt: stale}, offline, offline, proto.StopUnknown},
+		{"an earlier restart", recordtest.Row{Pane: "p", StartedAt: before, RanAt: stale, StopCause: proto.StopRestart}, offline, offline, proto.StopRestart},
 	}
 	for _, cause := range []proto.StopCause{proto.StopTaskCompleted, proto.StopExit, proto.StopIdle, proto.StopUser, proto.StopTimeout} {
 		cases = append(cases, cases[0])
@@ -49,7 +50,7 @@ func TestMarkInterrupted(t *testing.T) {
 	rows := make([]proto.Session, len(cases))
 	for i, tc := range cases {
 		if rows[i] = (proto.Session{SessionID: tc.id, Status: tc.was, Assistant: tc.id == "cut off, recorded"}); !strings.Contains(tc.id, "no record") {
-			n.state.Sessions[tc.id] = tc.st
+			recordtest.Set(n.state, tc.id, tc.st)
 		}
 	}
 	n.markInterruptedIn(rows, map[string]bool{"still running": true}, nil)
@@ -62,18 +63,18 @@ func TestMarkInterrupted(t *testing.T) {
 
 func TestRestartIsRecordedFromTheHubsCopy(t *testing.T) {
 	old, _ := testNode(t)
-	old.state.Sessions["cut-off"] = sessionState{Launcher: "claude", Cwd: "/work", Pane: "w1:p1", StartedAt: time.Now().Add(-2 * time.Hour)}
+	recordtest.Set(old.state, "cut-off", recordtest.Row{Launcher: "claude", Cwd: "/work", Pane: "w1:p1", StartedAt: time.Now().Add(-2 * time.Hour)})
 	old.recordRunning("cut-off")
-	sent, _ := old.state.get("cut-off")
+	sent, _ := recordtest.Get(old.state, "cut-off")
 	var kept map[string]db.NodeSession
-	var loaded map[string]sessionState
-	raw, err := json.Marshal(map[string]sessionState{"cut-off": sent})
+	var loaded map[string]recordtest.Row
+	raw, err := json.Marshal(map[string]recordtest.Row{"cut-off": sent})
 	mustNoErr(t, errors.Join(err, json.Unmarshal(raw, &kept)))
 	raw, err = json.Marshal(kept)
 	mustNoErr(t, errors.Join(err, json.Unmarshal(raw, &loaded)))
 	n, _ := testNode(t)
 	n.boot.node = time.Unix(sent.RanAt, 0).Add(2 * time.Minute)
-	n.state.merge(loaded)
+	recordtest.Load(n.state, loaded)
 	rows := []proto.Session{{SessionID: "cut-off", Status: proto.StatusOffline}}
 	n.markInterruptedIn(rows, nil, nil)
 	if rows[0].Status != proto.StatusInterrupted || n.stopCause("cut-off") != proto.StopRestart {
@@ -84,11 +85,11 @@ func TestRestartIsRecordedFromTheHubsCopy(t *testing.T) {
 func TestRecordRunningKeepsRanAt(t *testing.T) {
 	n, _ := testNode(t)
 	old, first := time.Now().Add(-time.Hour).Unix(), int64(0)
-	n.state.Sessions["s"] = sessionState{Pane: "p", RanAt: old, StopCause: proto.StopRestart}
-	for _, again := range []func(){func() {}, func() { n.recordRunning("s") }, func() { n.state.put("s", sessionState{Pane: "p"}) }} {
+	recordtest.Set(n.state, "s", recordtest.Row{Pane: "p", RanAt: old, StopCause: proto.StopRestart})
+	for _, again := range []func(){func() {}, func() { n.recordRunning("s") }, func() { recordtest.Put(n.state, "s", recordtest.Row{Pane: "p"}) }} {
 		n.recordRunning("s")
 		again() // within ranAtEvery, or a put that says nothing of it
-		st, _ := n.state.get("s")
+		st, _ := recordtest.Get(n.state, "s")
 		if first = cmp.Or(first, st.RanAt); st.RanAt <= old || st.RanAt != first || st.StopCause != proto.StopUnknown {
 			t.Fatalf("after running: %+v, first %d", st, first)
 		}
@@ -105,7 +106,7 @@ func TestNoteResumeFailed(t *testing.T) {
 		"late":  context.DeadlineExceeded,
 		"plain": errors.New("claude did not come up"),
 	} {
-		n.state.Sessions[id] = sessionState{Pane: "p"}
+		recordtest.Set(n.state, id, recordtest.Row{Pane: "p"})
 		n.noteResumeFailed(id, err)
 		if got := n.stopCause(id); id == "gone" && got != proto.StopResumeFailed || id != "gone" && got != proto.StopUnknown {
 			t.Errorf("%s: %q", id, got)
@@ -117,8 +118,8 @@ func restartedNode(t *testing.T) (*Node, *fakeHerdr, string) {
 	t.Helper()
 	n, f, home := herdrNode(t)
 	n.boot.node = time.Now().UTC()
-	n.state.Sessions[sidA] = sessionState{Launcher: "claude", Cwd: home, Pane: restartPane,
-		StartedAt: n.boot.node.Add(-2 * time.Hour), RanAt: n.boot.node.Add(-time.Minute).Unix()}
+	recordtest.Set(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: home, Pane: restartPane,
+		StartedAt: n.boot.node.Add(-2 * time.Hour), RanAt: n.boot.node.Add(-time.Minute).Unix()})
 	bgTranscript(t, home, home, sidA, "deploy")
 	return n, f, home
 }
@@ -206,7 +207,7 @@ func TestRestartStillMarksAnAgentThatStopped(t *testing.T) {
 
 func TestRestartCauseGoesOnceTheAgentIsSeenRunning(t *testing.T) {
 	n, f, home := restartedNode(t)
-	n.state.stopped(sidA, proto.StopRestart)
+	n.state.Stopped(sidA, proto.StopRestart)
 	herdrShows(f, home, true)
 	if s := restartRow(t, n, listSessions(t, n)); s.Status != proto.StatusWorking || n.stopCause(sidA) != proto.StopUnknown {
 		t.Fatalf("status %q, want %q; stop cause %q, want none for a running Agent", s.Status, proto.StatusWorking, n.stopCause(sidA))
@@ -222,10 +223,10 @@ func TestHotRestartVsHerdrRestartBoundary(t *testing.T) {
 	n.boot.host, n.boot.node = oldHost, now
 	mustNoErr(t, os.Chtimes(f.sock, oldHost, oldHost))
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
-	cut := sessionState{Launcher: "claude", Cwd: home, Pane: restartPane, StartedAt: oldHost.Add(2 * time.Hour), RanAt: now.Add(-2 * time.Minute).Unix()}
-	n.state.Sessions[sidA] = cut
+	cut := recordtest.Row{Launcher: "claude", Cwd: home, Pane: restartPane, StartedAt: oldHost.Add(2 * time.Hour), RanAt: now.Add(-2 * time.Minute).Unix()}
+	recordtest.Set(n.state, sidA, cut)
 	cut.Pane, cut.StopCause = "w1:p2", proto.StopRestart
-	n.state.Sessions[sidB] = cut
+	recordtest.Set(n.state, sidB, cut)
 	bgTranscript(t, home, home, sidA, "hot-restart")
 	bgTranscript(t, home, home, sidB, "stale-restart")
 

@@ -271,11 +271,11 @@ func (n *Node) configuredAgentMCPPolicy(launcher, cwd string) recordwire.MCPPoli
 // (ExternalResume with no launcher) is likewise not an old Persona session, so its resume uses the configured default.
 func (n *Node) agentMCPolicyForStart(id, resume, launcher, cwd string) *recordwire.MCPPolicy {
 	if n.state != nil && id != "" {
-		if previous, ok := n.state.get(id); ok {
-			if previous.MCPPolicy != nil {
-				return recordwire.CloneMCPPolicy(previous.MCPPolicy)
+		if previous, ok := n.state.Get(id); ok {
+			if previous.MCPPolicy() != nil {
+				return recordwire.CloneMCPPolicy(previous.MCPPolicy())
 			}
-			if resume != "" && previous.Launcher != "" || resume != "" && !previous.ExternalResume && !previous.StartedAt.IsZero() {
+			if resume != "" && previous.Launcher() != "" || resume != "" && !previous.ExternalResume() && !previous.StartedAt().IsZero() {
 				return nil
 			}
 		}
@@ -562,10 +562,10 @@ func (n *Node) agentMCPCommandSuffix(spec claudeLaunch, q func(string) string) s
 	policy := spec.MCPPolicy
 	cwd := spec.Cwd
 	if policy == nil && spec.ID != "" && n.state != nil {
-		if previous, ok := n.state.get(spec.ID); ok {
-			policy = previous.MCPPolicy
+		if previous, ok := n.state.Get(spec.ID); ok {
+			policy = previous.MCPPolicy()
 			if cwd == "" {
-				cwd = previous.Cwd
+				cwd = previous.Cwd()
 			}
 		}
 	}

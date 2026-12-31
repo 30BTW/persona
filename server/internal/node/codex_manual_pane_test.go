@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -94,7 +95,7 @@ func TestManualCodexPaneOwnsItsFirstConversation(t *testing.T) {
 	if page := items(old); !strings.Contains(page, "Earlier prompt") || strings.Contains(page, "First words in this tab") {
 		t.Fatalf("finished transcript changed: %s", page)
 	}
-	if _, owned := n.state.get(next); owned || len(f.trace("pane.report_metadata", "pane.report_agent_session")) > 0 {
+	if _, owned := recordtest.Get(n.state, next); owned || len(f.trace("pane.report_metadata", "pane.report_agent_session")) > 0 {
 		t.Fatal("discovering a manual Codex claimed its launch or changed the user's tab metadata")
 	}
 	if page := items(waiting.SessionID); !strings.Contains(page, "First words in this tab") || strings.Contains(page, "Earlier prompt") {
@@ -163,20 +164,20 @@ func TestManualCodexPanesKeepTheirIdentityAcrossRefreshAndRestart(t *testing.T) 
 	second := host.Agent{Agent: "codex", PaneID: secondPane, TabID: "w1:t3", Cwd: cwd, AgentStatus: proto.StatusIdle}
 	agents := []host.Agent{first, second}
 	n.peer = rpc.New("node", io.Discard)
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	n.setAgents(agents)
-	if n.panes.View().AgentCount() != 0 || len(n.state.Sessions) != 0 {
+	if n.panes.View().AgentCount() != 0 || len(n.state.SessionIDs()) != 0 {
 		t.Fatal("observed a new binding before the manager returned this computer's saved bindings")
 	}
-	n.state.endLoad()
+	n.state.EndLoad()
 	var group sync.WaitGroup
 	for range 8 {
 		group.Go(func() { n.setAgents(agents) })
 	}
 	group.Wait()
 	a, b := n.codexWaitOf(firstPane), n.codexWaitOf(secondPane)
-	if a == nil || b == nil || a.ID() == b.ID() || len(n.state.Sessions) != 2 {
-		t.Fatalf("one record per live pane: %v", n.state.panes())
+	if a == nil || b == nil || a.ID() == b.ID() || len(n.state.SessionIDs()) != 2 {
+		t.Fatalf("one record per live pane: %v", n.state.Panes())
 	}
 	if firstRow, ok := n.agent(a.ID()); !ok || firstRow.PaneID != firstPane {
 		t.Fatal("a concurrent refresh hid the first live pane")
@@ -194,10 +195,8 @@ func TestManualCodexPanesKeepTheirIdentityAcrossRefreshAndRestart(t *testing.T) 
 	// A new connection has only the state.load JSON and the same computer's herdr socket.
 	restarted, _, _ := herdrNode(t)
 	restarted.home, restarted.hosts = home, n.hosts
-	wire, err := json.Marshal(n.state.Sessions)
-	mustNoErr(t, err)
-	mustNoErr(t, json.Unmarshal(wire, &restarted.state.Sessions))
-	restarted.panes = boundPanes(restarted.state.panes())
+	recordtest.Load(restarted.state, recordtest.All(n.state))
+	restarted.panes = boundPanes(restarted.state.Panes())
 	restarted.codices = newCodexRegistry()
 	codeHome := filepath.Join(home, ".codex")
 	restarted.configureCodex(proto.CodexConfig{Homes: []string{codeHome}})

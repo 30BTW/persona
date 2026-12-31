@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -31,8 +32,8 @@ func TestAgyIdleAutoCompactSweepTaskAgentAndAssistant(t *testing.T) {
 	sameAgyIdleThresholds(n)
 	assistantID := runtimeCompactTestID
 	taskID := "agy-22222222-3333-4444-5555-666666666666"
-	n.state.put(assistantID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
-	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
+	recordtest.Put(n.state, assistantID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
+	recordtest.Put(n.state, taskID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
 
 	// Below token threshold (199,999) and below idle threshold (9m) must not compact.
 	pushAgyRow(t, n, host,
@@ -126,8 +127,8 @@ func TestAgyIdleAutoCompactBeforeInputTaskAgentAndAssistant(t *testing.T) {
 	sameAgyIdleThresholds(n)
 	assistantID := runtimeCompactTestID
 	taskID := "agy-33333333-4444-5555-6666-777777777777"
-	n.state.put(assistantID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
-	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
+	recordtest.Put(n.state, assistantID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
+	recordtest.Put(n.state, taskID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
 
 	pushAgyRow(t, n, host,
 		proto.Session{SessionID: assistantID, Cwd: filepath.Join(n.home, ".persona", "assistant"), Status: proto.StatusDone, Rev: 1, ContextTokens: 260_000, UpdatedAt: base},
@@ -233,7 +234,7 @@ func TestAgyIdleAutoCompactWaitsForInFlightSweepBeforeAssistantInput(t *testing.
 	clock := setAgyIdleClock(n, base)
 	sameAgyIdleThresholds(n)
 	assistantID := runtimeCompactTestID
-	n.state.put(assistantID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
+	recordtest.Put(n.state, assistantID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
 	pushAgyRow(t, n, host, proto.Session{
 		SessionID: assistantID, Cwd: filepath.Join(n.home, ".persona", "assistant"), Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base,
 	})
@@ -345,7 +346,7 @@ func TestAgyIdleAutoCompactBeforeInputFailureStillDelivers(t *testing.T) {
 			peer := first
 			peer.SessionID = "agy-55555555-aaaa-bbbb-cccc-555555555555"
 			for _, row := range []proto.Session{first, peer} {
-				n.state.put(row.SessionID, sessionState{Launcher: agyAgent, Cwd: row.Cwd})
+				recordtest.Put(n.state, row.SessionID, recordtest.Row{Launcher: agyAgent, Cwd: row.Cwd})
 			}
 			pushAgyRow(t, n, host, first, peer)
 			host.mu.Lock()
@@ -387,7 +388,7 @@ func TestAgyIdleAutoCompactGuardsAndConfiguration(t *testing.T) {
 	h := n.runtimes.ownerOf(runtimeCompactTestID)
 	managedID := runtimeCompactTestID
 	unmanagedID := "agy-55555555-6666-7777-8888-999999999999"
-	n.state.put(managedID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
+	recordtest.Put(n.state, managedID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
 
 	readyRow := func(id string) proto.Session {
 		return proto.Session{
@@ -415,9 +416,9 @@ func TestAgyIdleAutoCompactGuardsAndConfiguration(t *testing.T) {
 			}
 		}},
 		{"state tasks running", func() (proto.Session, func()) {
-			n.state.put(managedID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, "proj"), Tasks: []string{"t1"}})
+			recordtest.Put(n.state, managedID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, "proj"), Tasks: []string{"t1"}})
 			return readyRow(managedID), func() {
-				n.state.put(managedID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
+				recordtest.Put(n.state, managedID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
 			}
 		}},
 		{"external terminal presence lock", func() (proto.Session, func()) {
@@ -477,7 +478,7 @@ func explicitAgyFixture(t *testing.T, tokens, window int32) (*Node, *fakeRuntime
 		ContextTokens: tokens, ContextWindow: window,
 		Capabilities: &proto.SessionCapabilities{Send: true, IdleCompactIfFull: true},
 	}
-	n.state.put(row.SessionID, sessionState{Launcher: "agy", Cwd: row.Cwd})
+	recordtest.Put(n.state, row.SessionID, recordtest.Row{Launcher: "agy", Cwd: row.Cwd})
 	pushAgyRow(t, n, host, row)
 	return n, host, row
 }
@@ -681,10 +682,10 @@ func TestAgyIdleAutoCompactMultiCompanionIsolationAndCleanup(t *testing.T) {
 	failoverID := "agy-88888888-9999-aaaa-bbbb-cccccccccccc"
 	cwd1 := filepath.Join(n.home, "proj1")
 	cwd2 := filepath.Join(n.home, "proj2")
-	n.state.put(latchedID, sessionState{Launcher: "agy", Cwd: cwd1})
-	n.state.put(failedID, sessionState{Launcher: "agy", Cwd: cwd1})
-	n.state.put(otherID, sessionState{Launcher: "agy-alt", Cwd: cwd2})
-	n.state.put(failoverID, sessionState{Launcher: "agy", Cwd: cwd1})
+	recordtest.Put(n.state, latchedID, recordtest.Row{Launcher: "agy", Cwd: cwd1})
+	recordtest.Put(n.state, failedID, recordtest.Row{Launcher: "agy", Cwd: cwd1})
+	recordtest.Put(n.state, otherID, recordtest.Row{Launcher: "agy-alt", Cwd: cwd2})
+	recordtest.Put(n.state, failoverID, recordtest.Row{Launcher: "agy", Cwd: cwd1})
 
 	// Fail compaction for failedID so it enters the 5-minute retry cooldown.
 	host1.mu.Lock()
@@ -838,7 +839,7 @@ func TestAgyIdleAutoCompactFailoverWindowReconnectStaleSnapshot(t *testing.T) {
 	clock := setAgyIdleClock(n, base)
 	cwd := filepath.Join(n.home, "proj")
 	s1 := runtimeCompactTestID
-	n.state.put(s1, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n.state, s1, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	pushAgyRow(t, n, host1, proto.Session{
 		SessionID: s1, Cwd: cwd, Status: proto.StatusDone, Rev: 2, ContextTokens: 240_000, UpdatedAt: base,
 	})
@@ -891,7 +892,7 @@ func TestAgyIdleAutoCompactFailoverWindowReconnectStaleSnapshot(t *testing.T) {
 
 	// 2. Reconnect while replacement companion has said hello (!sessionsListed) must preserve attempted latch.
 	s2 := "agy-99999999-aaaa-bbbb-cccc-dddddddddddd"
-	n.state.put(s2, sessionState{Launcher: "agy-alt", Cwd: cwd})
+	recordtest.Put(n.state, s2, recordtest.Row{Launcher: "agy-alt", Cwd: cwd})
 	hello3 := assistantRuntimeHello()
 	hello3["runtime"], hello3["name"], hello3["launcher"], hello3["agent"], hello3["instance"] = "agy-reconn", "Antigravity Reconn", "agy-reconn", "agy", "inst-1"
 	host3Old := dialRuntime(t, n, hello3)
@@ -968,9 +969,9 @@ func TestAgyIdleAutoCompactAssistantSettingsFromConfigure(t *testing.T) {
 	taskID := "agy-88888888-9999-aaaa-bbbb-cccccccccccc"
 	routineID := "agy-77777777-9999-aaaa-bbbb-cccccccccccc"
 	projectCwd := filepath.Join(n.home, "proj")
-	n.state.put(mainID, sessionState{Launcher: "agy", Cwd: assistantCwd, IsMain: true})
-	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: projectCwd})
-	n.state.put(routineID, sessionState{Launcher: "agy", Cwd: projectCwd, TaskExecution: true})
+	recordtest.Put(n.state, mainID, recordtest.Row{Launcher: "agy", Cwd: assistantCwd, IsMain: true})
+	recordtest.Put(n.state, taskID, recordtest.Row{Launcher: "agy", Cwd: projectCwd})
+	recordtest.Put(n.state, routineID, recordtest.Row{Launcher: "agy", Cwd: projectCwd, TaskExecution: true})
 	mainRow := proto.Session{SessionID: mainID, Cwd: assistantCwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 160_000, UpdatedAt: base}
 	taskRow := proto.Session{SessionID: taskID, Cwd: projectCwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 210_000, UpdatedAt: base}
 	routineRow := proto.Session{SessionID: routineID, Cwd: projectCwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 210_000, UpdatedAt: base}
@@ -1014,7 +1015,7 @@ func TestAgyIdleAutoCompactAssistantSettingsFromConfigure(t *testing.T) {
 		t.Fatal("assistant.idle_auto_compact off should leave task Agents compacting")
 	}
 	// After state.load the recorded runtime role is sufficient, even without the last input's execution mode.
-	n.state.put(routineID, sessionState{Launcher: "agy", Cwd: projectCwd, RuntimeAssistant: true})
+	recordtest.Put(n.state, routineID, recordtest.Row{Launcher: "agy", Cwd: projectCwd, RuntimeAssistant: true})
 	if _, ready := agyIdleReadyNow(n, h, routineRow, clock.get()); ready {
 		t.Fatal("assistant.idle_auto_compact off should stop the scheduled assistant chat's compaction")
 	}
@@ -1048,7 +1049,7 @@ func TestAgyWarmCompactionAtTurnEndAssistantConversationsNotTasks(t *testing.T) 
 		row := &rows[i]
 		row.Cwd = filepath.Join(n.home, "project", row.SessionID)
 		row.Rev, row.UpdatedAt = 2, base
-		n.state.put(row.SessionID, sessionState{Launcher: "agy", Cwd: row.Cwd, RuntimeAssistant: row.SessionID != task,
+		recordtest.Put(n.state, row.SessionID, recordtest.Row{Launcher: "agy", Cwd: row.Cwd, RuntimeAssistant: row.SessionID != task,
 			FollowsSetting: row.SessionID == lead || row.SessionID == background})
 	}
 	configure := func(p assistantwire.AgyIdleCompaction) {
@@ -1152,7 +1153,7 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 	var persistedMu sync.Mutex
 	persistedJSON := map[string][]byte{}
 	var marshalErr error
-	n1.state.persist = func(id string, v sessionState) {
+	recordtest.OnSave(n1.state, func(id string, v recordtest.Row) {
 		raw, err := json.Marshal(v)
 		persistedMu.Lock()
 		if err != nil {
@@ -1163,9 +1164,9 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 			persistedJSON[id] = raw
 		}
 		persistedMu.Unlock()
-	}
+	})
 	cwd := filepath.Join(n1.home, "proj")
-	n1.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n1.state, taskID, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	row := proto.Session{SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base}
 	pushAgyRow(t, n1, host1, row)
 	host1.mu.Lock()
@@ -1193,14 +1194,14 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 	persistedMu.Lock()
 	if marshalErr != nil {
 		persistedMu.Unlock()
-		t.Fatalf("marshal sessionState: %v", marshalErr)
+		t.Fatalf("marshal session record: %v", marshalErr)
 	}
 	snapshot := make(map[string][]byte, len(persistedJSON))
 	for id, raw := range persistedJSON {
 		snapshot[id] = raw
 	}
 	persistedMu.Unlock()
-	loaded := map[string]sessionState{}
+	loaded := map[string]recordtest.Row{}
 	for id, raw := range snapshot {
 		var hubRow db.NodeSession
 		if err := json.Unmarshal(raw, &hubRow); err != nil {
@@ -1210,13 +1211,13 @@ func TestAgyIdleAutoCompactPermanentUnreadableSurvivesNodeRestart(t *testing.T) 
 		if err != nil {
 			t.Fatalf("marshal db.NodeSession: %v", err)
 		}
-		var st sessionState
+		var st recordtest.Row
 		if err := json.Unmarshal(hubOut, &st); err != nil {
-			t.Fatalf("unmarshal sessionState: %v", err)
+			t.Fatalf("unmarshal session record: %v", err)
 		}
 		loaded[id] = st
 	}
-	n2.state.merge(loaded)
+	recordtest.Load(n2.state, loaded)
 	pushAgyRow(t, n2, host2, row)
 
 	// Sweep after restart must NOT spawn any compaction while UpdatedAt is unchanged.
@@ -1245,16 +1246,16 @@ func TestAgyIdleAutoCompactAsyncUnreadableSettlementSkipsRetries(t *testing.T) {
 	clock := setAgyIdleClock(n, base)
 	n.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, IdleMinutes: 1, ContextTokens: 200_000})
 	var persistedMu sync.Mutex
-	persisted := map[string]sessionState{}
-	n.state.persist = func(id string, v sessionState) {
+	persisted := map[string]recordtest.Row{}
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) {
 		persistedMu.Lock()
 		persisted[id] = v
 		persistedMu.Unlock()
-	}
+	})
 
 	taskID := "agy-async000-1111-2222-3333-444444444444"
 	cwd := filepath.Join(n.home, "proj")
-	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
+	recordtest.Put(n.state, taskID, recordtest.Row{Launcher: "agy", Cwd: cwd})
 	row := proto.Session{SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base}
 	pushAgyRow(t, n, host, row)
 
@@ -1304,9 +1305,9 @@ func TestAgyIdleAutoCompactMaxAgeBoundsAndEdgeCases(t *testing.T) {
 	freshID := "agy-88888888-1111-2222-3333-444444444444"
 	dormantID := "agy-90000000-1111-2222-3333-444444444444"
 	weekOldRestartID := "agy-a0000000-1111-2222-3333-444444444444"
-	n2.state.put(freshID, sessionState{Launcher: "agy", Cwd: assistantCwd2, RuntimeAssistant: true})
-	n2.state.put(dormantID, sessionState{Launcher: "agy", Cwd: assistantCwd2, RuntimeAssistant: true})
-	n2.state.put(weekOldRestartID, sessionState{Launcher: "agy", Cwd: projCwd2})
+	recordtest.Put(n2.state, freshID, recordtest.Row{Launcher: "agy", Cwd: assistantCwd2, RuntimeAssistant: true})
+	recordtest.Put(n2.state, dormantID, recordtest.Row{Launcher: "agy", Cwd: assistantCwd2, RuntimeAssistant: true})
+	recordtest.Put(n2.state, weekOldRestartID, recordtest.Row{Launcher: "agy", Cwd: projCwd2})
 	freshRow := proto.Session{SessionID: freshID, Cwd: assistantCwd2, Status: proto.StatusDone, Rev: 1, ContextTokens: 180_000, UpdatedAt: restartNow.Add(-20 * time.Minute)}
 	dormantRow := proto.Session{SessionID: dormantID, Cwd: assistantCwd2, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: restartNow.Add(-72 * time.Hour)}
 	weekOldRestartRow := proto.Session{SessionID: weekOldRestartID, Cwd: projCwd2, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: restartNow.Add(-170 * time.Hour)}
@@ -1391,7 +1392,7 @@ func TestAgyAssistantCompactionOffTheSendPath(t *testing.T) {
 			n, host, _ := runtimeCompactFixture(t)
 			setAgyIdleClock(n, base.Add(15*time.Second))
 			cwd := filepath.Join(n.home, ".persona", "assistant")
-			n.state.put(id, sessionState{Launcher: "agy", Cwd: cwd, IsMain: true, RuntimeAssistant: true})
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: "agy", Cwd: cwd, IsMain: true, RuntimeAssistant: true})
 			n.setAgyIdleCompaction(assistantwire.AgyIdleCompaction{Enabled: true, MainCompactWindow: 400_000, MainCompactSessions: []string{id}})
 			row := proto.Session{SessionID: id, Cwd: cwd, Status: proto.StatusWorking, Rev: 1, ContextTokens: tc.tokens, ContextWindow: 1_000_000, UpdatedAt: base}
 			if tc.watched {
@@ -1470,7 +1471,7 @@ func TestAgyQuotaBlocksPeerDuringCooldownAndProbe(t *testing.T) {
 	peer := first
 	peer.SessionID = "agy-22222222-aaaa-bbbb-cccc-222222222222"
 	for _, row := range []proto.Session{first, peer} {
-		n.state.put(row.SessionID, sessionState{Launcher: agyAgent, Cwd: row.Cwd})
+		recordtest.Put(n.state, row.SessionID, recordtest.Row{Launcher: agyAgent, Cwd: row.Cwd})
 	}
 	pushAgyRow(t, n, host, first, peer)
 	run := func(id string, want int) {
@@ -1515,7 +1516,7 @@ func TestAgyQuotaManagerAutoCompactSharesProbe(t *testing.T) {
 	host := dialRuntime(t, n, hello)
 	const id = runtimeCompactTestID
 	row := proto.Session{SessionID: id, Cwd: filepath.Join(n.home, ".persona", "assistant"), Status: proto.StatusIdle, Rev: 1}
-	n.state.put(id, sessionState{Launcher: agyAgent, Cwd: row.Cwd, IsLeader: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: agyAgent, Cwd: row.Cwd, IsLeader: true})
 	pushAgyRow(t, n, host, row)
 	scope := agyIdleQuotaScope(n.runtimes.ownerOf(id), row)
 	saved := make(chan devicewire.AgyIdleQuota, 2)
@@ -1598,8 +1599,8 @@ func TestAgyIdleCompactionPrewarmsMCPDiscovery(t *testing.T) {
 	clock := setAgyIdleClock(n, base)
 	sameAgyIdleThresholds(n)
 	assistantID, taskID := runtimeCompactTestID, "agy-33333333-4444-5555-6666-777777777777"
-	n.state.put(assistantID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
-	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
+	recordtest.Put(n.state, assistantID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, ".persona", "assistant")})
+	recordtest.Put(n.state, taskID, recordtest.Row{Launcher: "agy", Cwd: filepath.Join(n.home, "proj")})
 
 	var mcpCalls atomic.Int32
 	answerDiscovery(hub, func(q assistantwire.MCPToolsQuery) (any, error, bool) {

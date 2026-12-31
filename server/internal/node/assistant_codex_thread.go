@@ -16,6 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -219,7 +221,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 		if c.Process().StartedWith().Visitor {
 			return nodekit.ErrVisitorMismatch
 		}
-		if st, ok := n.state.get(id); ok && st.SegmentOperation != "" && st.AwaitingFirstMessage {
+		if st, ok := n.state.Get(id); ok && st.SegmentOperation() != "" && st.AwaitingFirstMessage() {
 			return nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
 		}
 		if link.ResumeHome != "" {
@@ -231,7 +233,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 			return err
 		}
 	}
-	if c.Process().StartedWith().Visitor && !resume && (before[sessionID] || !n.state.claimVisitorThread(sessionID, c.Process().StartedWith().Cwd, c.Process().StartedWith().Launcher)) {
+	if c.Process().StartedWith().Visitor && !resume && (before[sessionID] || !n.state.ReserveVisitor(sessionID, recordwire.VisitorStart{Launcher: c.Process().StartedWith().Launcher, Cwd: c.Process().StartedWith().Cwd})) {
 		return nodekit.ErrVisitorMismatch
 	}
 	var permissions codex.ThreadPermissions
@@ -270,8 +272,8 @@ func (n *Node) codexPermissionMode(id string) string {
 		return mode
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok {
-			return st.AppMode
+		if st, ok := n.state.Get(id); ok {
+			return st.AppMode()
 		}
 	}
 	return ""
@@ -283,8 +285,8 @@ func (n *Node) checkCodexAssistantPick(ctx context.Context, id, mode, effort str
 	n.mu.Lock()
 	p := n.processes.Session(id)
 	n.mu.Unlock()
-	st, _ := n.state.get(id)
-	if mode != "" && (st.DispatchReadonly || st.IsSubagent || st.Guest != nil || st.Visitor || st.Origin == originInbox || n.isRouterSession(id) || mode == proto.ModeBypass && codexModeIsReadOnly(st.AppMode)) {
+	st, _ := n.state.Get(id)
+	if mode != "" && (st.DispatchReadonly() || st.IsSubagent() || st.Guest() != nil || st.Visitor() || st.Origin() == originInbox || n.isRouterSession(id) || mode == proto.ModeBypass && codexModeIsReadOnly(st.AppMode())) {
 		return nodeassistant.CodexPermissionUnavailable(ctx)
 	}
 	if p == nil || p.StartedWith().Agent != "codex" || p.Codex() == nil || !p.Alive() {
@@ -297,8 +299,8 @@ func (n *Node) checkCodexAssistantPick(ctx context.Context, id, mode, effort str
 }
 
 // codexMainBarred: the main conversation's write boundary leaves no permission mode to pick.
-func (n *Node) codexMainBarred(ctx context.Context, execution modelswitch.Execution, st sessionState, p *nodeassistant.Process) bool {
-	return (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)
+func (n *Node) codexMainBarred(ctx context.Context, execution modelswitch.Execution, st record.View, p *nodeassistant.Process) bool {
+	return (execution.IsMain || st.IsMain()) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)
 }
 
 // assistantCodexSend is what a message to Codex changes on the node of its process while it goes in.

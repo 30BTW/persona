@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -36,13 +37,13 @@ func checkClearResult(t *testing.T, n *Node, f *fakeHerdr, old, cwd, wantID stri
 	if !ok || a.PaneID != clearPaneID || a.TabID != "w1:t1" || a.WorkspaceID != "w1" || a.Cwd != cwd {
 		t.Fatalf("new Agent placement = %+v, live=%v", a, ok)
 	}
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.Pane != clearPaneID || st.Cwd != cwd || st.InheritedTitle != "My agent" || len(st.EngineHistory) != 0 ||
 		st.PendingSwitch != nil || st.PendingHandoff != nil {
 		t.Fatalf("new Agent state = %+v", st)
 	}
 	if old != id {
-		if st, _ := n.state.get(old); st.Pane != "" {
+		if st, _ := recordtest.Get(n.state, old); st.Pane != "" {
 			t.Fatalf("previous session still owns pane %q", st.Pane)
 		}
 	}
@@ -55,7 +56,7 @@ func checkClearResult(t *testing.T, n *Node, f *fakeHerdr, old, cwd, wantID stri
 
 func TestSessionClearClaude(t *testing.T) {
 	n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.update(sidA, func(st *sessionState) bool {
+	recordtest.Edit(n.state, sidA, func(st *recordtest.Row) bool {
 		st.Pane, st.ConfigDir, st.Model, st.ModelEffort, st.AppMode = clearPaneID, filepath.Join(home, ".claude"), "sonnet", "high", proto.ModeBypass
 		st.PendingSwitch = &proto.PendingSwitch{Launcher: "work", At: time.Now()}
 		st.PendingHandoff = &recordwire.Handoff{Text: "previous context"}
@@ -78,10 +79,10 @@ func TestSessionClearClaude(t *testing.T) {
 	if bound != sidC || !ended {
 		t.Fatalf("clearing took another session's binding (now %q), or left the pane's grant (ended %v)", bound, ended)
 	}
-	if left, _ := n.state.get(sidA); compactMarks(left) != 5 {
+	if left, _ := recordtest.Get(n.state, sidA); compactMarks(left) != 5 {
 		t.Fatalf("the conversation that was left lost compaction marks: %+v", left)
 	}
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.Launcher != "claude" || st.ConfigDir != filepath.Join(home, ".claude") || st.Model != "sonnet" ||
 		st.ModelEffort != "high" || st.AppMode != proto.ModeBypass || st.SideOf != sidB {
 		t.Fatalf("fresh launch lost its settings: %+v", st)
@@ -104,7 +105,7 @@ func TestSessionClearCodex(t *testing.T) {
 	n, f, home, cwd := clearCodexNode(t)
 	files := codexComesUp(t, f, home, clearPaneID, true)
 	id := checkClearResult(t, n, f, sidB, cwd, switchedThread)
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.Launcher != "codex" || st.Model != "gpt-6" || st.ModelEffort != "high" || st.AppMode != proto.ModeBypass {
 		t.Fatalf("fresh Codex lost its settings: %+v", st)
 	}
@@ -184,7 +185,7 @@ func TestSessionClearCodexLazyThread(t *testing.T) {
 	if !n.attachCodexWait(t.Context(), w, switchedThread, "new pane thread") {
 		t.Fatal("the waiting row did not bind its new thread")
 	}
-	st, _ := n.state.get(switchedThread)
+	st, _ := recordtest.Get(n.state, switchedThread)
 	if st.InheritedTitle != "My agent" || st.AppMode != proto.ModeBypass || st.Pane != clearPaneID {
 		t.Fatalf("binding lost metadata: %+v", st)
 	}
@@ -198,9 +199,9 @@ func TestSessionClearAgy(t *testing.T) {
 	agyTestCall(t, n, "session.watch", id, map[string]any{"since_seq": before["to_seq"]})
 	t.Cleanup(func() { n.unwatch(id) })
 	cmds := agyComesUp(t, f, cwd, sidB, true)
-	n.state.update(id, compacted)
+	recordtest.Edit(n.state, id, compacted)
 	checkClearResult(t, n, f, id, cwd, id)
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if compactMarks(st) != 0 || st.Launcher != agyAgent || st.Model != "gemini-4-neon-high" || st.ModelEffort != "high" || st.AppMode != proto.ModePlan {
 		t.Fatalf("fresh Antigravity lost its settings: %+v", st)
 	}
@@ -259,7 +260,7 @@ func TestSessionClearRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, _, _, _ := switchNode(t, tc.status, nil)
-			n.state.update(sidA, func(st *sessionState) bool { st.Launcher = tc.launcher; return true })
+			recordtest.Edit(n.state, sidA, func(st *recordtest.Row) bool { st.Launcher = tc.launcher; return true })
 			_, err := request(t, n, nodeproto.MethodSessionClear, map[string]any{"session_id": sidA})
 			if refusalCode(err) != tc.code || len(drove(f)) != 0 {
 				t.Fatalf("clear = %v, want %s and an untouched terminal. Inputs: %v", err, tc.code, drove(f))
@@ -319,12 +320,12 @@ func TestSessionClearRollback(t *testing.T) {
 		for range codexWaitGone {
 			n.lookForCodexThreadsOnce(t.Context(), []*panes.Wait{old}, false)
 		}
-		st, _ := n.state.get(id)
+		st, _ := recordtest.Get(n.state, id)
 		if again == nil || again == old || n.panes.View().WaitByID(id) != again || boundTo(n, clearPaneID) != id || !n.readonlyReports.Make().Has(token) || st.Pane != clearPaneID {
 			t.Errorf("row %p, the one before %p: pane bound to %q, granted %v, saved as %q", again, old, boundTo(n, clearPaneID), n.readonlyReports.Make().Has(token), st.Pane)
 		}
 		n.mu.Lock()
-		n.panes = boundPanes(n.state.panes()) // a restart
+		n.panes = boundPanes(n.state.Panes()) // a restart
 		n.mu.Unlock()
 		f.reply("session.snapshot", snapshot(nil, nil, []any{waiting}, nil))
 		listSessions(t, n)
@@ -345,10 +346,10 @@ func TestSessionClearRollback(t *testing.T) {
 			f.setScreens(clearPaneID, "? for shortcuts\n", "? for shortcuts\n")
 			f.reply("session.snapshot", snapshot(nil, nil, []any{agyAgentRow(proto.StatusIdle, clearPaneID, "w1:t1", "w1", cwd, agySwitchConv)}, nil))
 		})
-		n.state.update(id, compacted)
+		recordtest.Edit(n.state, id, compacted)
 		checkClearRollback(t, n, f, id)
-		if conv := n.agyConversation(id, clearPaneID); conv != agySwitchConv || compactMarks(n.state.Sessions[id]) != 5 {
-			t.Fatalf("Antigravity resumed %q with %d compaction marks", conv, compactMarks(n.state.Sessions[id]))
+		if conv := n.agyConversation(id, clearPaneID); conv != agySwitchConv || compactMarks(recordtest.Of(n.state, id)) != 5 {
+			t.Fatalf("Antigravity resumed %q with %d compaction marks", conv, compactMarks(recordtest.Of(n.state, id)))
 		}
 	})
 }
@@ -368,7 +369,7 @@ func TestSessionClearCodexPreservesLiveSettings(t *testing.T) {
 		t.Helper()
 		files := codexComesUp(t, f, home, clearPaneID, true)
 		id := checkClearResult(t, n, f, sidB, cwd, switchedThread)
-		st, _ := n.state.get(id)
+		st, _ := recordtest.Get(n.state, id)
 		got := files()
 		if len(got) != 1 || st.Model != model || st.ModelEffort != effort {
 			t.Fatalf("cleared Codex state = model %q effort %q, want %q / %q; starts %+v", st.Model, st.ModelEffort, model, effort, got)
@@ -427,7 +428,7 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 
 		cmds := agyComesUp(t, f, cwd, sidB, true)
 		checkClearResult(t, n, f, id, cwd, id)
-		st, _ := n.state.get(id)
+		st, _ := recordtest.Get(n.state, id)
 		if st.Model != "gemini-4-neon-low" || st.ModelEffort != "low" || st.AppMode != proto.ModeDefault {
 			t.Fatalf("fresh Antigravity state = model %q effort %q mode %q, want gemini-4-neon-low / low / default",
 				st.Model, st.ModelEffort, st.AppMode)
@@ -446,7 +447,7 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 
 	t.Run("unsuffixed effort switch preserved", func(t *testing.T) {
 		n, f, cwd, id := clearAgyNode(t)
-		n.state.update(id, func(st *sessionState) bool {
+		recordtest.Edit(n.state, id, func(st *recordtest.Row) bool {
 			st.Model, st.ModelEffort, st.AppMode = "claude-sonnet-4-6", "low", proto.ModeDefault
 			return true
 		})
@@ -454,7 +455,7 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 
 		cmds := agyComesUp(t, f, cwd, sidB, true)
 		checkClearResult(t, n, f, id, cwd, id)
-		st, _ := n.state.get(id)
+		st, _ := recordtest.Get(n.state, id)
 		if st.Model != "claude-sonnet-4-6" || st.ModelEffort != "high" {
 			t.Fatalf("fresh Antigravity state = model %q effort %q, want claude-sonnet-4-6 / high", st.Model, st.ModelEffort)
 		}
@@ -466,7 +467,7 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 
 	t.Run("switch to orchestrator drops stale startup effort", func(t *testing.T) {
 		n, f, cwd, id := clearAgyNode(t)
-		n.state.update(id, func(st *sessionState) bool {
+		recordtest.Edit(n.state, id, func(st *recordtest.Row) bool {
 			st.Model, st.ModelEffort, st.AppMode = "claude-sonnet-4-6", "high", proto.ModeDefault
 			return true
 		})
@@ -474,7 +475,7 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 
 		cmds := agyComesUp(t, f, cwd, sidB, true)
 		checkClearResult(t, n, f, id, cwd, id)
-		st, _ := n.state.get(id)
+		st, _ := recordtest.Get(n.state, id)
 		if st.Model != "orchestrator" || st.ModelEffort != "" {
 			t.Fatalf("fresh Antigravity state = model %q effort %q, want orchestrator / empty", st.Model, st.ModelEffort)
 		}
@@ -486,13 +487,13 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 }
 
 // compacted marks st as compacted in every way there is; compactMarks counts the ways.
-func compacted(st *sessionState) bool {
+func compacted(st *recordtest.Row) bool {
 	st.AutomaticCompacts, st.Compaction, st.IdleCompaction = []recordwire.AutomaticCompact{{AfterSeq: 1}}, &proto.Compaction{}, &recordwire.IdleCompactionState{}
 	st.AgyIdleUncompactable, st.AgyIdleCompacted = &recordwire.AgyIdleMarker{}, &recordwire.AgyIdleMarker{}
 	return true
 }
 
-func compactMarks(st sessionState) int {
+func compactMarks(st recordtest.Row) int {
 	marks := map[bool]int{}
 	for _, on := range []bool{st.AutomaticCompacts != nil, st.Compaction != nil, st.IdleCompaction != nil, st.AgyIdleUncompactable != nil, st.AgyIdleCompacted != nil} {
 		marks[on]++

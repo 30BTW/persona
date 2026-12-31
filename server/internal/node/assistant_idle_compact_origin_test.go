@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,7 +35,7 @@ func TestIdleCompactionRPCPreservesConversationOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.idle(t, out.SessionID)
-			st, ok := f.n.state.get(out.SessionID)
+			st, ok := recordtest.Get(f.n.state, out.SessionID)
 			if !ok || st.Origin != tc.origin || st.IsMain != tc.main || st.AppMode != tc.mode {
 				t.Fatalf("RPC lost origin or scope: state=%+v, present=%v", st, ok)
 			}

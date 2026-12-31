@@ -15,7 +15,7 @@ import (
 //
 // The node makes the side's starting point; the manager starts and names it:
 //   - a Claude Code conversation is copied as a Branch is (fork.go), up to its last finished turn when one is running,
-//     under the id the manager chose and noted first, with the side's origin and its link (sessionState.SideOf);
+//     under the id the manager chose and noted first, with the side's origin and its link (record.View.SideOf);
 //   - any other (Codex, and an Antigravity runtime with caps.assistant) gets a read-only record of the conversation,
 //     which the manager puts in the first message of a new conversation of the same launcher, then links
 //     (assistant.aside_link). Other runtime engines still use their existing unsupported response.
@@ -76,8 +76,8 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 		}
 		// Its only turn still running, or a transcript the copy cannot read: a record instead, below.
 	}
-	st, _ := n.state.get(parent.SessionID)
-	_, owned := n.state.personaStart(parent.SessionID)
+	st, _ := n.state.Get(parent.SessionID)
+	_, owned := n.state.PersonaStart(parent.SessionID)
 	n.mu.Lock()
 	m, _ := n.settings.View(parent.SessionID)
 	n.mu.Unlock()
@@ -85,13 +85,13 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 	if agent == "codex" {
 		mode = firstValidMode(agent, n.codexPermissionMode(parent.SessionID), parent.PermissionMode)
 	}
-	launcher, cwd := firstNonEmpty(parent.Launcher, st.Launcher), firstNonEmpty(parent.Cwd, st.Cwd)
-	model := modelswitch.InheritedModelForAgent(agent, parent.SourceKind, parent.RequestedModel, firstNonEmpty(n.pickedModel(parent.SessionID), st.Model), parent.Model, owned)
+	launcher, cwd := firstNonEmpty(parent.Launcher, st.Launcher()), firstNonEmpty(parent.Cwd, st.Cwd())
+	model := modelswitch.InheritedModelForAgent(agent, parent.SourceKind, parent.RequestedModel, firstNonEmpty(n.pickedModel(parent.SessionID), st.Model()), parent.Model, owned)
 	notedEffort := m.EffortFor(model)
-	modelEffort := modelswitch.InheritedModelEffort(model, st.Model, st.ModelEffort, agySameModel)
+	modelEffort := modelswitch.InheritedModelEffort(model, st.Model(), st.ModelEffort(), agySameModel)
 	effort := ""
 	if !proto.IsOrchestratorModelID(model) {
-		effort = firstValidEffort(agent, parent.Effort, notedEffort, st.AppEffort, modelEffort)
+		effort = firstValidEffort(agent, parent.Effort, notedEffort, st.AppEffort(), modelEffort)
 	}
 	if agent == agyAgent {
 		// A runtime's listed row may name neither its launcher nor its directory; the manager needs both to start the
@@ -101,7 +101,7 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 		}
 	}
 	return assistantAsideResult{Record: n.sideRecord(ctx, parent), Agent: agent, Launcher: launcher, Model: model,
-		Parent: parent.SessionID, Cwd: cwd, PermissionMode: mode, Effort: effort, ConfigDir: st.ConfigDir}, nil
+		Parent: parent.SessionID, Cwd: cwd, PermissionMode: mode, Effort: effort, ConfigDir: st.ConfigDir()}, nil
 }
 
 // asideRefusal is the agent of assistant conversation s, or why it cannot have a side chat.

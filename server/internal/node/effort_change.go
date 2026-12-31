@@ -33,7 +33,7 @@ func (p terminalEditPort) StrayPicker(ctx context.Context, pane string) (bool, e
 func (p terminalEditPort) ConfirmModelEffort(id, effort string) {
 	n := p.n
 	if n.state != nil {
-		n.state.confirmModelEffort(id, effort)
+		n.state.ConfirmModelEffort(id, effort)
 	}
 	if serving := n.switches().serving(); serving != nil && serving != n {
 		serving.notifySessionsSoon()

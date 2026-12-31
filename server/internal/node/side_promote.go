@@ -27,11 +27,11 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 	}
 	unlock := n.execution().Recovery().Take(id)
 	defer unlock()
-	st, exists := n.state.get(id)
-	if !exists || (st.SideOf == "" && !st.SidePromoted) || (n.isAssistantSession(id) != assistant) {
+	st, exists := n.state.Get(id)
+	if !exists || (st.SideOf() == "" && !st.SidePromoted()) || (n.isAssistantSession(id) != assistant) {
 		return nil, refusal("side_unsupported", "That conversation is not a side question", nil)
 	}
-	if st.SidePromoted {
+	if st.SidePromoted() {
 		return map[string]string{"session_id": id}, nil
 	}
 	session, listed := n.sideParent(ctx, id)
@@ -39,7 +39,7 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 		return nil, refusal("conversation_busy", "Wait for the side question to finish before continuing as a regular conversation", nil)
 	}
 	if assistant {
-		if st.Origin != originAside {
+		if st.Origin() != originAside {
 			return nil, refusal("aside_unsupported", "That conversation is not a side question", nil)
 		}
 		n.forgetCacheWarm(id)
@@ -56,7 +56,7 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 			}
 		}
 	}
-	n.state.promoteSide(id, assistant)
+	n.state.PromoteSide(id, assistant)
 	n.notifySessions()
 	return map[string]string{"session_id": id}, nil
 }

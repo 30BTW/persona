@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -708,7 +709,7 @@ func TestOneShotIsProgramKeepsTheOfflineListsExceptions(t *testing.T) {
 		driven   = "5d500000-0000-4000-8000-0000000000a7"
 		under    = "5d500000-0000-4000-8000-0000000000a8"
 	)
-	n.state.Sessions[driven] = sessionState{Cwd: "/src/app"}
+	recordtest.Set(n.state, driven, recordtest.Row{Cwd: "/src/app"})
 	projects := filepath.Join(home, ".claude", "projects")
 	app := func(id string) string { return filepath.Join(projects, "-src-app", id+".jsonl") }
 	persona := n.personaProjectDirs()
@@ -732,7 +733,7 @@ func TestOneShotIsProgramKeepsTheOfflineListsExceptions(t *testing.T) {
 			t.Errorf("%s: a program's = %v, want %v", tc.s.SessionID, got, tc.want)
 		}
 	}
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	if n.oneShotIsProgram(&proto.Session{SessionID: plain}, app(plain), nil, nil, persona) {
 		t.Error("taken for a program's while the state loads")
 	}

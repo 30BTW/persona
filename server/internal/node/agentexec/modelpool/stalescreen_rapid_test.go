@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -102,7 +103,7 @@ func TestRapidStaleScreenModeSwitch(t *testing.T) {
 			at = from + time.Duration(rapid.IntRange(1, 30_000).Draw(rt, "lasts ms"))*time.Millisecond
 			c.reads, stale = append(c.reads, historyRead{from: from, to: at}), stale+at-from
 		}
-		list := &modeList{site: NewModeSite("s1", pane, 1, nil, time.Time{}, "", 0, ""), mode: cycle[start]}
+		list := &modeList{site: NewModeSite("s1", pane, 1, record.PaneRun{}, time.Time{}, "", 0, ""), mode: cycle[start]}
 		c.look()
 
 		changed, err := list.drive(t, c, target)
@@ -139,7 +140,8 @@ func TestRapidStaleScreenModeSwitch(t *testing.T) {
 func TestSeeModeFollowsOnlyAFailedChange(t *testing.T) {
 	const pane = "w1:p1"
 	started := time.Unix(1, 0)
-	site := NewModeSite("s1", pane, 1, &started, started, "i1", 7, "p1")
+	run := record.NewPaneRun(started)
+	site := NewModeSite("s1", pane, 1, run, started, "i1", 7, "p1")
 	fail := func(t *testing.T, l *modeList) {
 		t.Helper()
 		c := &staleClaude{fakeTerminal: &fakeTerminal{}, cycle: tuiModeCycle, mode: "acceptEdits", reads: []historyRead{{to: time.Hour}}}
@@ -167,16 +169,16 @@ func TestSeeModeFollowsOnlyAFailedChange(t *testing.T) {
 	want(t, l, l.picks.BeforeRead("w1:p2"), modeFooter("plan"), "acceptEdits")
 	want(t, l, now, modeFooter("acceptEdits"), "acceptEdits") // the old picture settles nothing
 	want(t, l, now, "a dialog hides the footer", "acceptEdits")
-	again := started
+	again := record.NewPaneRun(started)
 	for _, other := range []ModeSite{
-		NewModeSite("s2", pane, 1, &started, started, "i1", 7, "p1"),
-		NewModeSite("s1", "w1:p2", 1, &started, started, "i1", 7, "p1"),
-		NewModeSite("s1", pane, 2, &started, started, "i1", 7, "p1"),
-		NewModeSite("s1", pane, 1, &again, started, "i1", 7, "p1"), // confirmed again in the same instant
-		NewModeSite("s1", pane, 1, &started, started.Add(1), "i1", 7, "p1"),
-		NewModeSite("s1", pane, 1, &started, started, "i2", 7, "p1"),
-		NewModeSite("s1", pane, 1, &started, started, "i1", 8, "p1"),
-		NewModeSite("s1", pane, 1, &started, started, "i1", 7, "p2"),
+		NewModeSite("s2", pane, 1, run, started, "i1", 7, "p1"),
+		NewModeSite("s1", "w1:p2", 1, run, started, "i1", 7, "p1"),
+		NewModeSite("s1", pane, 2, run, started, "i1", 7, "p1"),
+		NewModeSite("s1", pane, 1, again, started, "i1", 7, "p1"), // confirmed again in the same instant
+		NewModeSite("s1", pane, 1, run, started.Add(1), "i1", 7, "p1"),
+		NewModeSite("s1", pane, 1, run, started, "i2", 7, "p1"),
+		NewModeSite("s1", pane, 1, run, started, "i1", 8, "p1"),
+		NewModeSite("s1", pane, 1, run, started, "i1", 7, "p2"),
 	} {
 		l.site = other
 		want(t, l, now, modeFooter("plan"), "acceptEdits")

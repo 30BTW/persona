@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // The main conversation whose stored folder is gone starts in the assistant directory of the data directory it moved
@@ -27,7 +28,7 @@ func TestAssistantResumesInTheMovedFolder(t *testing.T) {
 	}
 	old := filepath.Join(t.TempDir(), ".previous", "assistant")
 	id := newUUID()
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: old})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: old})
 
 	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "hello"}); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestAssistantResumesInTheMovedFolder(t *testing.T) {
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("the old folder was made again: %v", err)
 	}
-	if st, _ := n.state.get(id); st.Cwd != moved {
+	if st, _ := recordtest.Get(n.state, id); st.Cwd != moved {
 		t.Fatalf("stored folder %q, want it corrected to %q", st.Cwd, moved)
 	}
 }

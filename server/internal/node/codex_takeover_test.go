@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -180,7 +181,7 @@ func TestCodexTakeoverExitedWriterUsesSharedNewTab(t *testing.T) {
 	if want := []string{"codex", "--remote", "unix:///shared/socket", "-C", p.Cwd, "resume", startThread}; !slices.Equal(file().Argv, want) {
 		t.Fatalf("argv=%v, want %v", file().Argv, want)
 	}
-	if st, ok := n.state.get(startThread); !ok || st.Launcher != "codex" || st.Cwd != p.Cwd || st.Pane != "w1:p2" {
+	if st, ok := recordtest.Get(n.state, startThread); !ok || st.Launcher != "codex" || st.Cwd != p.Cwd || st.Pane != "w1:p2" {
 		t.Fatalf("recorded %+v, want its launcher, directory and new terminal", st)
 	}
 	if _, err := n.commitCodexTakeover(context.Background(), startThread, p.Token, false); refusalCode(err) != "codex_takeover_expired" {

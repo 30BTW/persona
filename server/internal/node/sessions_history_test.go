@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
@@ -439,9 +440,9 @@ func TestSessionsHistoryRestoresOriginForEndedContinuedAndExternalSessions(t *te
 	for _, id := range []string{ended, continued, external, resumedExternal} {
 		writeHistoryTranscript(t, project, id, "Synthetic English session evidence", now.Add(-time.Minute))
 	}
-	n.state.put(ended, sessionState{Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
-	n.state.put(aliasOwner, sessionState{Launcher: "dsh", Cwd: "/src/app", StartedAt: now.Add(-time.Hour), LaunchTranscript: continued})
-	n.state.put(resumedExternal, sessionState{Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour), ExternalResume: true})
+	recordtest.Put(n.state, ended, recordtest.Row{Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
+	recordtest.Put(n.state, aliasOwner, recordtest.Row{Launcher: "dsh", Cwd: "/src/app", StartedAt: now.Add(-time.Hour), LaunchTranscript: continued})
+	recordtest.Put(n.state, resumedExternal, recordtest.Row{Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour), ExternalResume: true})
 
 	ans := historyCall(t, n, map[string]any{
 		"since": now.Add(-2 * time.Hour).Format(time.RFC3339Nano), "source": "claude",
@@ -481,7 +482,7 @@ func TestRuntimeHistoryRestoresPersonaOriginFromNodeState(t *testing.T) {
 	now := time.Now().UTC()
 	const owned = "runtime-history-owned"
 	const external = "runtime-history-external"
-	n.state.put(owned, sessionState{Launcher: "dsh", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
+	recordtest.Put(n.state, owned, recordtest.Row{Launcher: "dsh", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
 	hello := dshHello()
 	hello["caps"].(map[string]any)["history"] = true
 	rt := dialRuntime(t, n, hello)
@@ -518,7 +519,7 @@ func TestSessionsHistoryRestoresOriginFromOlderStarts(t *testing.T) {
 	now := time.Now().UTC()
 	const id = "11111111-0000-4000-8000-000000000106"
 	writeHistoryTranscript(t, project, id, "Synthetic older start", now.Add(-time.Minute))
-	n.state.rememberOlderStarts([]string{id})
+	n.state.RememberOlderStarts([]string{id})
 
 	ans := historyCall(t, n, map[string]any{
 		"since": now.Add(-2 * time.Hour).Format(time.RFC3339Nano), "source": "claude",
@@ -551,7 +552,7 @@ func TestSessionsHistoryWaitsForInitialStateBeforeRestoringOrigin(t *testing.T) 
 	base, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ctx := &taskInventoryWaitContext{Context: base, entered: make(chan struct{})}
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	type historyResult struct {
 		answer historywire.Answer
 		err    error
@@ -566,8 +567,8 @@ func TestSessionsHistoryWaitsForInitialStateBeforeRestoringOrigin(t *testing.T) 
 	case <-base.Done():
 		t.Fatal("history did not wait for the initial launch state")
 	}
-	n.state.merge(map[string]sessionState{id: {Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)}})
-	n.state.endLoad()
+	recordtest.Load(n.state, map[string]recordtest.Row{id: {Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)}})
+	n.state.EndLoad()
 
 	var result historyResult
 	select {
@@ -596,7 +597,7 @@ func TestRuntimeHistoryKeepsStartedAtKeyWhenNormalizationFillsUpdatedAt(t *testi
 	now := time.Now().UTC()
 	startedAt := now.Add(-time.Hour).Truncate(time.Millisecond)
 	const id = "runtime-started-at-only"
-	n.state.put(id, sessionState{Launcher: "dsh", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "dsh", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
 	hello := dshHello()
 	hello["caps"].(map[string]any)["history"] = true
 	rt := dialRuntime(t, n, hello)

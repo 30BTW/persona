@@ -111,9 +111,9 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	if n.restarting(id) {
 		return false, nil
 	}
-	st, had := n.state.get(id)
-	if st.Launcher != "" {
-		if _, ok := n.managed.Catalog(st.Launcher); !ok {
+	st, had := n.state.Get(id)
+	if st.Launcher() != "" {
+		if _, ok := n.managed.Catalog(st.Launcher()); !ok {
 			return false, nil
 		}
 	}
@@ -131,7 +131,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 		if run, ok := n.claudeDirsOwner().SessionRun(id); !ok || run.RunPID() != pid || run.RunStart() != start || !mcpConfigsHold(run.RunMCPConfig(), n.agentMCPConfig()) {
 			return false, nil
 		}
-		name = st.Launcher
+		name = st.Launcher()
 	}
 	l, ok := n.managed.Launcher(name)
 	if !ok || l.AgentType() != "claude" {
@@ -174,7 +174,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	if cwd == "" {
 		return false, refusal(notDelivered, "Cannot find the conversation's folder to resume it with updated provider settings.", nil)
 	}
-	execution := n.ranExecution(id, launchRestoreOf(st))
+	execution := n.ranExecution(id, st.LaunchRestore())
 	if _, _, err := n.checkSwitchLauncher(pctx, id, name, execution.Model); err != nil {
 		return false, modelswitch.AsSwitchError(err, modelswitch.SwitchUnsupported)
 	}

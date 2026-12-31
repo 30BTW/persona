@@ -15,7 +15,7 @@ package claudemodelpick
 import "time"
 
 // Needed reports whether model, confirmed at at, is still to be stored as the session's pick: stored and fingerprint
-// are what the node holds (sessionState.Model, ModelFingerprint), pending and pendingAt the app's pick it noted in
+// are what the node holds (record.View.Model, ModelFingerprint), pending and pendingAt the app's pick it noted in
 // memory and when ("": none). It is not needed when it is the pick already, or when a different, newer pick from the
 // app is waiting for its record.
 func Needed(model string, at time.Time, stored, fingerprint, pending string, pendingAt time.Time) bool {

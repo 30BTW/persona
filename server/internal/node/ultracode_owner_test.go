@@ -18,6 +18,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -28,22 +31,20 @@ import (
 // putRecorder records the records written to the hub (state.put events).
 type putRecorder struct {
 	mu   sync.Mutex
-	puts map[string][]sessionState
+	puts map[string][]recordtest.Row
 }
 
-func recordPuts(s *stateFile) *putRecorder {
-	r := &putRecorder{puts: map[string][]sessionState{}}
-	s.mu.Lock()
-	s.persist = func(id string, v sessionState) {
+func recordPuts(s *record.Store) *putRecorder {
+	r := &putRecorder{puts: map[string][]recordtest.Row{}}
+	recordtest.OnSave(s, func(id string, v recordtest.Row) {
 		r.mu.Lock()
 		r.puts[id] = append(r.puts[id], v)
 		r.mu.Unlock()
-	}
-	s.mu.Unlock()
+	})
 	return r
 }
 
-func (r *putRecorder) of(id string) []sessionState {
+func (r *putRecorder) of(id string) []recordtest.Row {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.puts[id])
@@ -87,7 +88,7 @@ func TestReportOnlyAfterSessionStartWithSourceKeepsReporting(t *testing.T) {
 					t.Errorf("report %d = %v, want %s", i, got, want)
 				}
 			}
-			if _, ours := n.state.get(reportSession); ours {
+			if _, ours := recordtest.Get(n.state, reportSession); ours {
 				t.Fatal("the user's session got a record of Persona's")
 			}
 			if got := puts.of(reportSession); len(got) != 0 {
@@ -128,7 +129,7 @@ func TestUltracodeObservationsOfTheUsersSessionWriteNoRecord(t *testing.T) {
 	if s := byID(listSessions(t, n))[sidA]; s.Ultracode == nil || *s.Ultracode || s.StartedByPersona {
 		t.Fatalf("after switching off: %+v", s)
 	}
-	if _, ours := n.state.get(sidA); ours {
+	if _, ours := recordtest.Get(n.state, sidA); ours {
 		t.Fatal("the user's session got a record of Persona's")
 	}
 	if got := puts.of(sidA); len(got) != 0 {
@@ -145,12 +146,12 @@ func TestUltracodeObservationsOfTheUsersSessionWriteNoRecord(t *testing.T) {
 func TestUltracodeWaitsForTheStateToLoad(t *testing.T) {
 	old := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	boundary := old.Add(time.Hour)
-	stored := func() sessionState {
-		rec := ultracodeRecord{Since: boundary, Value: ultraBool(false), At: boundary}
-		return sessionState{Pane: "test-pane", Launcher: "work_claude", Cwd: "/work/project", Model: "opus",
+	stored := func() recordtest.Row {
+		rec := recordwire.Ultracode{Since: boundary, Value: new(recordwire.UltracodeSwitch(false)), At: boundary}
+		return recordtest.Row{Pane: "test-pane", Launcher: "work_claude", Cwd: "/work/project", Model: "opus",
 			ModelFingerprint: "fp", StartedAt: old.Add(-time.Hour), Ultracode: &rec}
 	}
-	same := func(t *testing.T, got, want sessionState) {
+	same := func(t *testing.T, got, want recordtest.Row) {
 		t.Helper()
 		if got.Pane != want.Pane || got.Launcher != want.Launcher || got.Cwd != want.Cwd || got.Model != want.Model ||
 			got.ModelFingerprint != want.ModelFingerprint || !got.StartedAt.Equal(want.StartedAt) {
@@ -164,7 +165,7 @@ func TestUltracodeWaitsForTheStateToLoad(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"type":"attachment","timestamp":"`+old.Format(time.RFC3339)+`","attachment":{"type":"ultra_effort_enter","reminderType":"full"}}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n.state.beginLoad()
+		n.state.BeginLoad()
 		row := proto.Session{SessionID: ultraProcessTestID, Agent: "claude", PaneID: "test-pane", Status: proto.StatusIdle}
 		n.ultracodeRow(&row, nil)
 		if row.Ultracode != nil {
@@ -174,14 +175,14 @@ func TestUltracodeWaitsForTheStateToLoad(t *testing.T) {
 		if got := puts.of(ultraProcessTestID); len(got) != 0 {
 			t.Fatalf("written before the state loaded: %+v", got)
 		}
-		n.state.merge(map[string]sessionState{ultraProcessTestID: stored()})
+		recordtest.Load(n.state, map[string]recordtest.Row{ultraProcessTestID: stored()})
 		n.ultracodeStateLoaded()
 		row = proto.Session{SessionID: ultraProcessTestID, Agent: "claude", PaneID: "test-pane", Status: proto.StatusIdle}
 		n.ultracodeRow(&row, nil)
 		if row.Ultracode == nil || *row.Ultracode {
 			t.Fatalf("an old process's evidence counted: %v", row.Ultracode)
 		}
-		st, _ := n.state.get(ultraProcessTestID)
+		st, _ := recordtest.Get(n.state, ultraProcessTestID)
 		same(t, st, stored())
 		for _, put := range puts.of(ultraProcessTestID) {
 			same(t, put, stored())
@@ -191,7 +192,7 @@ func TestUltracodeWaitsForTheStateToLoad(t *testing.T) {
 	t.Run("a new process before the load", func(t *testing.T) {
 		n, path := ultracodeProcessNode(t)
 		puts := recordPuts(n.state)
-		n.state.beginLoad()
+		n.state.BeginLoad()
 		n.ultracodeHook(sockRequest{}, hookInput{SessionID: ultraProcessTestID, TranscriptPath: path, HookEventName: "SessionStart", Source: "resume"})
 		if got := puts.of(ultraProcessTestID); len(got) != 0 {
 			t.Fatalf("written before the state loaded: %+v", got)
@@ -199,7 +200,7 @@ func TestUltracodeWaitsForTheStateToLoad(t *testing.T) {
 		n.mu.Lock()
 		since := n.ultracodeLocked(ultraProcessTestID).Since
 		n.mu.Unlock()
-		n.state.merge(map[string]sessionState{ultraProcessTestID: stored()})
+		recordtest.Load(n.state, map[string]recordtest.Row{ultraProcessTestID: stored()})
 		n.ultracodeStateLoaded()
 		got := puts.of(ultraProcessTestID)
 		if len(got) != 1 || got[0].Ultracode == nil || !got[0].Ultracode.Since.Equal(since) || !since.After(boundary) {
@@ -215,7 +216,7 @@ type loadHub struct {
 	answer  chan func() (any, error)
 	flushed chan struct{}
 	mu      sync.Mutex
-	puts    map[string][]sessionState
+	puts    map[string][]recordtest.Row
 }
 
 func withLoadHub(t *testing.T, n *Node) *loadHub {
@@ -225,7 +226,7 @@ func withLoadHub(t *testing.T, n *Node) *loadHub {
 	h2nR, h2nW := io.Pipe()
 	n.peer = rpc.New("n", n2hW)
 	hub := rpc.New("h", h2nW)
-	h := &loadHub{answer: make(chan func() (any, error), 1), flushed: make(chan struct{}, 1), puts: map[string][]sessionState{}}
+	h := &loadHub{answer: make(chan func() (any, error), 1), flushed: make(chan struct{}, 1), puts: map[string][]recordtest.Row{}}
 	hub.OnRequest = func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
 		if method != "state.load" {
 			return nil, fmt.Errorf("unexpected %s", method)
@@ -241,8 +242,8 @@ func withLoadHub(t *testing.T, n *Node) *loadHub {
 		switch event {
 		case "state.put":
 			var p struct {
-				SessionID string       `json:"session_id"`
-				State     sessionState `json:"state"`
+				SessionID string         `json:"session_id"`
+				State     recordtest.Row `json:"state"`
 			}
 			_ = json.Unmarshal(params, &p)
 			h.mu.Lock()
@@ -259,7 +260,7 @@ func withLoadHub(t *testing.T, n *Node) *loadHub {
 }
 
 // putsOf is what the hub got for id, once every event the node sent so far has arrived (events come in order).
-func (h *loadHub) putsOf(t *testing.T, n *Node, id string) []sessionState {
+func (h *loadHub) putsOf(t *testing.T, n *Node, id string) []recordtest.Row {
 	t.Helper()
 	if err := n.peer.Notify("test.flush", nil); err != nil {
 		t.Fatal(err)
@@ -280,15 +281,15 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 	old := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	boundary := old.Add(time.Hour)
 	recent := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
-	stored := func(cwd string, lost bool) sessionState {
-		rec := ultracodeRecord{Since: boundary, Value: ultraBool(false), At: boundary}
+	stored := func(cwd string, lost bool) recordtest.Row {
+		rec := recordwire.Ultracode{Since: boundary, Value: new(recordwire.UltracodeSwitch(false)), At: boundary}
 		if lost {
-			rec.LostAt = &boundary
+			rec.LostAt = &recordwire.UltracodeLoss{Time: boundary}
 		}
-		return sessionState{Pane: "w1:p1", Launcher: "work_claude", Cwd: cwd, Model: "opus", ModelFingerprint: "fp",
+		return recordtest.Row{Pane: "w1:p1", Launcher: "work_claude", Cwd: cwd, Model: "opus", ModelFingerprint: "fp",
 			StartedAt: old.Add(-time.Hour), Ultracode: &rec}
 	}
-	same := func(t *testing.T, got, want sessionState) {
+	same := func(t *testing.T, got, want recordtest.Row) {
 		t.Helper()
 		if got.Pane != want.Pane || got.Launcher != want.Launcher || got.Cwd != want.Cwd || got.Model != want.Model ||
 			got.ModelFingerprint != want.ModelFingerprint || !got.StartedAt.Equal(want.StartedAt) {
@@ -308,7 +309,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 		lines = append(lines, `{"type":"system","subtype":"turn_duration","timestamp":"`+recent+`","durationMs":1000}`)
 		n.localTranscripts.Paths().SetNow(sidA, writeTranscript(t, home, cwd, sidA, time.Now(), lines...))
 		h = withLoadHub(t, n)
-		n.state.beginLoad() // Serve does, before anything lists or takes a hook
+		n.state.BeginLoad() // Serve does, before anything lists or takes a hook
 		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
 		done = make(chan struct{})
 		go func() { n.loadState(context.Background()); close(done) }()
@@ -330,7 +331,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 		}
 		h.answer <- func() (any, error) { return nil, errors.New("database is down") }
 		finish(t, done)
-		if n.state.isLoading() {
+		if n.state.IsLoading() {
 			t.Fatal("still loading after the load failed")
 		}
 		if s := byID(cachedSessions(n))[sidA]; s.Ultracode == nil || !*s.Ultracode {
@@ -352,7 +353,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 		since := n.ultracodeLocked(sidA).Since
 		n.mu.Unlock()
 		h.answer <- func() (any, error) {
-			return map[string]any{"sessions": map[string]sessionState{sidA: stored(cwd, false)}}, nil
+			return map[string]any{"sessions": map[string]recordtest.Row{sidA: stored(cwd, false)}}, nil
 		}
 		finish(t, done)
 		got := h.putsOf(t, n, sidA)
@@ -368,10 +369,10 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 	t.Run("the session is not in it", func(t *testing.T) {
 		n, h, _, done := start(t, true)
 		n.ultracodeHook(sockRequest{}, hookInput{SessionID: sidA, TranscriptPath: n.localTranscripts.Paths().Path(sidA), HookEventName: "SessionStart", Source: "startup"})
-		h.answer <- func() (any, error) { return map[string]any{"sessions": map[string]sessionState{}}, nil }
+		h.answer <- func() (any, error) { return map[string]any{"sessions": map[string]recordtest.Row{}}, nil }
 		finish(t, done)
-		if _, ours := n.state.get(sidA); ours || n.state.isLoading() {
-			t.Fatalf("record made up, or still loading: %v", n.state.isLoading())
+		if _, ours := recordtest.Get(n.state, sidA); ours || n.state.IsLoading() {
+			t.Fatalf("record made up, or still loading: %v", n.state.IsLoading())
 		}
 		if got := h.putsOf(t, n, sidA); len(got) != 0 {
 			t.Fatalf("written: %+v", got)
@@ -388,7 +389,7 @@ func TestUltracodeStateLoadsFromTheHub(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 		h.answer <- func() (any, error) {
-			return map[string]any{"sessions": map[string]sessionState{sidA: stored(cwd, true)}}, nil
+			return map[string]any{"sessions": map[string]recordtest.Row{sidA: stored(cwd, true)}}, nil
 		}
 		finish(t, done)
 		select {
@@ -445,10 +446,10 @@ func TestUltracodeStoredObservationSurvivesALateLoad(t *testing.T) {
 	h.answer <- func() (any, error) { return nil, errors.New("database is restarting") }
 	wait(n.stateMissed, "the first try to fail")
 	cachedSessions(n) // read in against the empty state
-	rec := ultracodeRecord{Since: boundary, Value: ultraBool(false), At: boundary, LostAt: &boundary, LostDismissed: true}
-	stored := sessionState{Pane: "w1:p1", Launcher: "work_claude", Cwd: cwd, Model: "opus", ModelFingerprint: "fp",
+	rec := recordwire.Ultracode{Since: boundary, Value: new(recordwire.UltracodeSwitch(false)), At: boundary, LostAt: &recordwire.UltracodeLoss{Time: boundary}, LostDismissed: true}
+	stored := recordtest.Row{Pane: "w1:p1", Launcher: "work_claude", Cwd: cwd, Model: "opus", ModelFingerprint: "fp",
 		StartedAt: old.Add(-time.Hour), Ultracode: &rec}
-	h.answer <- func() (any, error) { return map[string]any{"sessions": map[string]sessionState{sidA: stored}}, nil }
+	h.answer <- func() (any, error) { return map[string]any{"sessions": map[string]recordtest.Row{sidA: stored}}, nil }
 	wait(n.stateReady, "the state on a later try")
 	n.persistUltracode(sidA)
 	got := h.putsOf(t, n, sidA)
@@ -468,13 +469,13 @@ func TestUltracodeStoredObservationSurvivesALateLoad(t *testing.T) {
 func TestStoredObservationOnlyRecordsAreNotPersonas(t *testing.T) {
 	n, _ := testNode(t)
 	at := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
-	rec := ultracodeRecord{Since: at, Value: ultraBool(true), At: at, LostAt: &at}
+	rec := recordwire.Ultracode{Since: at, Value: new(recordwire.UltracodeSwitch(true)), At: at, LostAt: &recordwire.UltracodeLoss{Time: at}}
 	const branch = "22222222-2222-3333-4444-555555555555"
-	n.state.merge(map[string]sessionState{
+	recordtest.Load(n.state, map[string]recordtest.Row{
 		reportSession: {Pane: "p_9", Ultracode: &rec},
 		branch:        {Launcher: "claude", Cwd: "/work/project", Ultracode: &rec},
 	})
-	if _, ours := n.state.get(reportSession); ours {
+	if _, ours := recordtest.Get(n.state, reportSession); ours {
 		t.Fatal("an observation-only record read as Persona's session")
 	}
 	if !n.takesReport(hookInput{SessionID: reportSession, HookEventName: "Stop"}) {
@@ -485,14 +486,14 @@ func TestStoredObservationOnlyRecordsAreNotPersonas(t *testing.T) {
 	if row.Ultracode != nil || row.UltracodeLostAt != nil {
 		t.Fatalf("the old observation came back: %+v", row)
 	}
-	if _, ours := n.state.get(branch); !ours {
+	if _, ours := recordtest.Get(n.state, branch); !ours {
 		t.Fatal("a branch without a start time is still Persona's")
 	}
 	n.mu.Lock()
 	u := n.ultracodeLocked(branch)
 	n.mu.Unlock()
-	if !u.Since.Equal(at) || u.Value == nil || !*u.Value {
-		t.Fatalf("Persona's own observation was lost: %+v", u.ultracodeRecord)
+	if !u.Since.Equal(at) || u.Value == nil || !bool(*u.Value) {
+		t.Fatalf("Persona's own observation was lost: %+v", u.Ultracode)
 	}
 }
 
@@ -507,7 +508,7 @@ func TestResumedBranchIsStartedByPersona(t *testing.T) {
 		ours  bool // StartedByPersona after the resume: the original launch's attribution
 	}{
 		{"branch", func(n *Node, cwd string) {
-			n.state.put(startID, sessionState{Launcher: "claude", Cwd: cwd})
+			recordtest.Put(n.state, startID, recordtest.Row{Launcher: "claude", Cwd: cwd})
 		}, true},
 		{"observed before", func(n *Node, _ string) {
 			n.ultracodeHook(sockRequest{}, hookInput{SessionID: startID, HookEventName: "SessionStart", Source: "startup"})
@@ -529,7 +530,7 @@ func TestResumedBranchIsStartedByPersona(t *testing.T) {
 			if s := decodeSessions(t, []any{res["session"]})[0]; s.StartedByPersona != tc.ours {
 				t.Fatalf("StartedByPersona %v after Persona's same-ID resume, want %v (the original launch's): %+v", s.StartedByPersona, tc.ours, s)
 			}
-			if st, ok := n.state.get(startID); !ok || st.StartedAt.IsZero() {
+			if st, ok := recordtest.Get(n.state, startID); !ok || st.StartedAt.IsZero() {
 				t.Fatalf("record: %+v", st)
 			}
 		})
@@ -723,7 +724,7 @@ func TestUltracodeRequestBackToTheCurrentValueCancelsTheQueue(t *testing.T) {
 	ultraScreens(t, f, "w1:p1")
 	n.mu.Lock()
 	u := n.ultracodeLocked(sidA)
-	u.Value, u.At = ultraBool(false), time.Now()
+	u.Value, u.At = new(recordwire.UltracodeSwitch(false)), time.Now()
 	n.mu.Unlock()
 	if err := requestUltra(t, n, true); err != nil {
 		t.Fatal(err)

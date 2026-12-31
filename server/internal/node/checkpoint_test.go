@@ -23,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -332,7 +333,7 @@ func TestCheckpointFirstTurnBeforeAnyCommit(t *testing.T) {
 	home := reviewGitEnv(t)
 	dir := t.TempDir()
 	runPullGit(t, dir, "init", "-q", "--initial-branch=main")
-	r := &reviewRepo{t: t, node: &Node{home: home, state: newState()}, dir: dir}
+	r := &reviewRepo{t: t, node: &Node{home: home, state: newRecords()}, dir: dir}
 	r.write("new.txt", "new\n")
 	res, err := r.node.captureCheckpoint(context.Background(), dir, "session-1", 1)
 	if err != nil {
@@ -678,7 +679,7 @@ func TestCheckpointSendSucceedsAfterCapture(t *testing.T) {
 
 func TestCheckpointFirstDoneObservationIsCaptured(t *testing.T) {
 	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	r.node.state.put("session-1", sessionState{Cwd: r.dir})
+	recordtest.Put(r.node.state, "session-1", recordtest.Row{Cwd: r.dir})
 	r.node.noteCheckpointEnds([]proto.Session{{SessionID: "session-1", Status: proto.StatusDone}})
 	if refs := waitForCheckpointRefs(t, r, "session-1", 1); len(refs) != 1 {
 		t.Fatalf("first done observation refs: %+v", refs)
@@ -691,7 +692,7 @@ func TestCheckpointRefsSurviveANewNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted := &Node{home: r.node.home, state: newState()}
+	restarted := &Node{home: r.node.home, state: newRecords()}
 	r.write("a.txt", "after restart\n")
 	second, err := restarted.captureCheckpoint(context.Background(), r.dir, "session-1", 0)
 	if err != nil {

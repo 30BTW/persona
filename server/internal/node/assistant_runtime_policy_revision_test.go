@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -59,7 +60,7 @@ func newRevisionRuntime(t *testing.T, policy, role string) *revisionRuntime {
 	_, err := nodeCall(t, n, "assistant.send", map[string]any{
 		"launcher": "agy", "cwd": r.dir, "text": "Start", "supervision_instructions": policy, "supervision_role": role,
 	})
-	st, _ := n.state.get(revisionSession)
+	st, _ := recordtest.Get(n.state, revisionSession)
 	if err != nil || st.SupervisionInstructions != policy || string(st.SupervisionRole) != role {
 		t.Fatalf("start: %v, stored %q / %q", err, st.SupervisionInstructions, st.SupervisionRole)
 	}
@@ -121,7 +122,7 @@ func checkOpeningRefresh(t *testing.T, field, before, initialRole, role, status 
 	if err := send(); err != nil || !slices.Equal(r.sent(), want) {
 		t.Fatalf("busy: %v, sends %q, want %q", err, r.sent(), want)
 	}
-	st, _ := r.n.state.get(revisionSession)
+	st, _ := recordtest.Get(r.n.state, revisionSession)
 	if !st.Opening.NeedsRefresh() || string(st.SupervisionRole) != initialRole || st.StyleInstructions != "" || st.SystemPrompt != "" || st.SupervisionInstructions != before {
 		t.Fatal("fallback advanced the opening")
 	}
@@ -143,7 +144,7 @@ func checkOpeningRefresh(t *testing.T, field, before, initialRole, role, status 
 	if err := send(); err != nil || !slices.Equal(r.sent(), append(want, update)) {
 		t.Fatalf("idle: %v, sends %q", err, r.sent())
 	}
-	st, _ = r.n.state.get(revisionSession)
+	st, _ = recordtest.Get(r.n.state, revisionSession)
 	if st.Opening.NeedsRefresh() || role != "" && (st.SupervisionInstructions != update || string(st.SupervisionRole) != role) {
 		t.Fatalf("idle stored %q / %q", st.SupervisionInstructions, st.SupervisionRole)
 	}

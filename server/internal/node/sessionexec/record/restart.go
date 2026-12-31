@@ -1,4 +1,4 @@
-package nodekit
+package record
 
 import (
 	"time"
@@ -26,29 +26,9 @@ func RestartBoundary(nodeBoot, hostBoot, hostStart time.Time) time.Time {
 	}
 }
 
-// ExplicitStopExemptsRestart reports whether cause is a deliberate, non-restart stop (task completion, normal
-// exit, idle cleanup, user stop, or supervision timeout) that must never be reclassified as StatusInterrupted
-// or overwritten with StopRestart.
-func ExplicitStopExemptsRestart(cause proto.StopCause) bool {
-	switch cause {
-	case proto.StopTaskCompleted, proto.StopExit, proto.StopIdle, proto.StopUser, proto.StopTimeout:
-		return true
-	}
-	return false
-}
-
-// LastSeen is when an Agent that started at startedAt, and was last seen running at ranAt (Unix seconds, 0 for never),
-// is last known to have run.
-func LastSeen(startedAt time.Time, ranAt int64) time.Time {
-	if ran := time.Unix(ranAt, 0); ran.After(startedAt) && ranAt > 0 {
-		return ran
-	}
-	return startedAt
-}
-
-// RanUntilRestart reports whether an Agent last seen running at ranAt (Unix seconds) was still alive within
+// ranUntilRestart reports whether an Agent last seen running at ranAt (Unix seconds) was still alive within
 // window of boundary.
-func RanUntilRestart(ranAt int64, boundary time.Time, window time.Duration) bool {
+func ranUntilRestart(ranAt int64, boundary time.Time, window time.Duration) bool {
 	if ranAt <= 0 || boundary.IsZero() {
 		return false
 	}
@@ -68,7 +48,7 @@ func RanUntilRestart(ranAt int64, boundary time.Time, window time.Duration) bool
 // window of a candidate restart boundary; this prevents long-finished sessions and stale historical StopRestart
 // records written during earlier hot restarts from showing as errors.
 func ClassifyRestartInterruption(startedAt time.Time, ranAt int64, cause proto.StopCause, stopCauseAt int64, nodeBoot, hostBoot, hostStart time.Time, window time.Duration) (interrupted, recordRestart bool, matched time.Time) {
-	if startedAt.IsZero() || ExplicitStopExemptsRestart(cause) {
+	if startedAt.IsZero() || explicitStopExemptsRestart(cause) {
 		return false, false, time.Time{}
 	}
 	var candidates [2]time.Time
@@ -90,7 +70,7 @@ func ClassifyRestartInterruption(startedAt time.Time, ranAt int64, cause proto.S
 	}
 	if ranAt > 0 {
 		for _, b := range candidates[:n] {
-			if startedAt.Before(b) && RanUntilRestart(ranAt, b, window) {
+			if startedAt.Before(b) && ranUntilRestart(ranAt, b, window) {
 				if matched.IsZero() || b.After(matched) {
 					matched = b
 				}
@@ -122,7 +102,27 @@ func ClassifyRestartInterruption(startedAt time.Time, ranAt int64, cause proto.S
 	return true, false, latest
 }
 
-// CanDetachReclaimedHerdrPane reports whether a verified post-close Herdr terminal reclaim may clear the
+// explicitStopExemptsRestart reports whether cause is a deliberate, non-restart stop (task completion, normal
+// exit, idle cleanup, user stop, or supervision timeout) that must never be reclassified as StatusInterrupted
+// or overwritten with StopRestart.
+func explicitStopExemptsRestart(cause proto.StopCause) bool {
+	switch cause {
+	case proto.StopTaskCompleted, proto.StopExit, proto.StopIdle, proto.StopUser, proto.StopTimeout:
+		return true
+	}
+	return false
+}
+
+// lastSeen is when an Agent that started at startedAt, and was last seen running at ranAt (Unix seconds, 0 for never),
+// is last known to have run.
+func lastSeen(startedAt time.Time, ranAt int64) time.Time {
+	if ran := time.Unix(ranAt, 0); ran.After(startedAt) && ranAt > 0 {
+		return ran
+	}
+	return startedAt
+}
+
+// canDetachReclaimedHerdrPane reports whether a verified post-close Herdr terminal reclaim may clear the
 // session's saved Pane binding while preserving stop provenance and avoiding detachment of an unrelated
 // pre-restart interruption.
 //
@@ -132,7 +132,7 @@ func ClassifyRestartInterruption(startedAt time.Time, ranAt int64, cause proto.S
 //     allowing finished terminals to be cleanly detached even across personad hot restarts.
 //
 // Stop provenance (StopCause and StopCauseAt) is preserved untouched by the caller.
-func CanDetachReclaimedHerdrPane(startedAt time.Time, ranAt int64, paneRun *time.Time, cause proto.StopCause, stopCauseAt int64, nodeBoot, boundary time.Time) bool {
+func canDetachReclaimedHerdrPane(startedAt time.Time, ranAt int64, paneRun *time.Time, cause proto.StopCause, stopCauseAt int64, nodeBoot, boundary time.Time) bool {
 	if nodeBoot.IsZero() {
 		return false
 	}
@@ -146,7 +146,7 @@ func CanDetachReclaimedHerdrPane(startedAt time.Time, ranAt int64, paneRun *time
 	if cause == proto.StopUnknown {
 		return true
 	}
-	if !ExplicitStopExemptsRestart(cause) && !(cause == proto.StopRestart && sameHostEpoch) {
+	if !explicitStopExemptsRestart(cause) && !(cause == proto.StopRestart && sameHostEpoch) {
 		return false
 	}
 	if stopCauseAt <= 0 {

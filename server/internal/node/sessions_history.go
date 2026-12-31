@@ -66,7 +66,7 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (histor
 	ownedOnly := n.personaStartedSessionsOnly.Load()
 	// History is one-shot, unlike the live list which publishes again when the launch state arrives. Wait for the
 	// initial copy even without the Persona-only filter: the rows assembled below restore their origin from it.
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return historywire.Answer{}, err
 	}
 	linkedCursor := n.cursorPanes.LinkedIDs()
@@ -233,7 +233,7 @@ func (n *Node) claudeHistory(q historywire.Query, ownedOnly bool) []sessionhisto
 		if !validID(id) {
 			continue
 		}
-		if ownedOnly && !n.state.ownsLaunch(id) {
+		if ownedOnly && !n.state.OwnsLaunch(id) {
 			continue
 		}
 		st, err := os.Stat(p)
@@ -311,7 +311,7 @@ func (n *Node) codexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 				continue
 			}
 			id := n.codexPublicID(home, thread)
-			if ownedOnly && !n.state.ownsLaunch(id) {
+			if ownedOnly && !n.state.OwnsLaunch(id) {
 				continue
 			}
 			if c, ok := newest[id]; ok && !st.ModTime().After(c.st.ModTime()) {

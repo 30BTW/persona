@@ -60,8 +60,8 @@ func (n *Node) codexPermissionEligible(id string, t remoteThread) bool {
 		return false
 	}
 	if n.state != nil {
-		st, _ := n.state.get(id)
-		if st.DispatchReadonly || st.Guest != nil || st.IsSubagent || st.IsMain || st.Origin == originInbox || codexModeIsReadOnly(st.AppMode) {
+		st, _ := n.state.Get(id)
+		if st.DispatchReadonly() || st.Guest() != nil || st.IsSubagent() || st.IsMain() || st.Origin() == originInbox || codexModeIsReadOnly(st.AppMode()) {
 			return false
 		}
 	}
@@ -129,7 +129,7 @@ func (n *Node) changeCodexPermission(ctx context.Context, id string, c *codexRem
 		return nodeassistant.CodexSettingsUnknown(ctx)
 	}
 	if mode == proto.ModeDefault && n.state != nil {
-		n.state.confirmCodexDefault(id)
+		n.state.ConfirmCodexDefault(id)
 	}
 	if !settings.Matches(cur.model, cur.effort) {
 		return nodeassistant.CodexSettingsUnknown(ctx)

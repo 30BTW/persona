@@ -702,7 +702,7 @@ engine: the same pick, the same message that carries it out, the same time bound
   typed nothing counts as one that did not come up. The typing lock is not
   what holds it: the claude start's first prompt takes that lock itself.
 - **Fallbacks**: a parked session that does not come up gives way to a fresh one once (its record put back,
-  `stateFile.putBack`); a fresh one that does not come up loses the history it was given, the pane is cleared and the
+  `record.Store.UndoEngineSwitch`); a fresh one that does not come up loses the history it was given, the pane is cleared and the
   agent resumed on its own launcher (`comeBack`: Claude Code as above; Codex `codex resume <id>` with its record's
   model and mode), `switch_failed`, or `switch_failed_stopped` when that does not come up either. A start in the adopted
   pane never closes it (`closeNewTab`, `closeCodexStart`).

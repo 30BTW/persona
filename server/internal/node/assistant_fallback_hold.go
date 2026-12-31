@@ -25,9 +25,9 @@ func (n *Node) heldFallbackWithExpiry(id, launcher string, asked modelExecution)
 	if held.Known() {
 		return asked, held.Expired()
 	}
-	s, ok := n.state.get(id)
+	s, ok := n.state.Get(id)
 	asked.Execution = nodeassistant.AfterRestart(asked.Execution, launcher, n.processes.MarkOf(markRecords{n}, id),
-		assistantrecovery.NewColdState(s.Launcher, s.Model, s.ModelEffort, s.ModelFingerprint, ok))
+		assistantrecovery.NewColdState(s.Launcher(), s.Model(), s.ModelEffort(), s.ModelFingerprint(), ok))
 	return asked, false
 }
 

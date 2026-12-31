@@ -85,16 +85,16 @@ func (n *Node) switchOrchDeps() agy.SwitchOrchDeps {
 	d.ShownModel = n.shownModel
 	d.StateLauncherModel = func(id string) (string, string) {
 		if n.state != nil {
-			if st, ok := n.state.get(id); ok {
-				return st.Launcher, st.Model
+			if st, ok := n.state.Get(id); ok {
+				return st.Launcher(), st.Model()
 			}
 		}
 		return "", ""
 	}
 	d.StateAppMode = func(id string) string {
 		if n.state != nil {
-			if st, ok := n.state.get(id); ok {
-				return st.AppMode
+			if st, ok := n.state.Get(id); ok {
+				return st.AppMode()
 			}
 		}
 		return ""

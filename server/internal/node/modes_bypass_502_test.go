@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -216,7 +217,7 @@ func TestStoppedClaudeModeSavedForNextResumeAndSurvivesRestart(t *testing.T) {
 	writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
 
-	n.state.put(sidA, sessionState{
+	recordtest.Put(n.state, sidA, recordtest.Row{
 		Launcher:        "claude",
 		Cwd:             cwd,
 		Pane:            "w1:p1",
@@ -233,7 +234,7 @@ func TestStoppedClaudeModeSavedForNextResumeAndSurvivesRestart(t *testing.T) {
 		t.Fatalf("answer = %+v, want ok=true applied=resume changed=true", ans)
 	}
 
-	st, ok := n.state.get(sidA)
+	st, ok := recordtest.Get(n.state, sidA)
 	if !ok || st.AppMode != proto.ModeBypass || !st.AppModeExplicit || st.AppModeAt == 0 {
 		t.Fatalf("persisted state = %+v, want bypassPermissions explicit with AppModeAt", st)
 	}

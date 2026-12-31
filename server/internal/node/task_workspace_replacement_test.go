@@ -30,7 +30,7 @@ func TestBackendWorkspaceReplacementInspection(t *testing.T) {
 	t.Run("Git checkout", func(t *testing.T) {
 		home := workspaceTemp(t)
 		engine := &workspaceReplacementHost{bareHost: bareHost{kind: host.Herdr}}
-		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), hosts: host.NewRegistry(engine)}
+		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), hosts: host.NewRegistry(engine)}
 		req := taskworkspace.Request{
 			WorkspaceID: "ws_replacement",
 			OperationID: "op_original",
@@ -97,7 +97,7 @@ func TestBackendWorkspaceReplacementInspection(t *testing.T) {
 	t.Run("folder-only checkout", func(t *testing.T) {
 		home := workspaceTemp(t)
 		engine := &workspaceReplacementHost{bareHost: bareHost{kind: host.Herdr}}
-		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), hosts: host.NewRegistry(engine)}
+		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), hosts: host.NewRegistry(engine)}
 		req := taskworkspace.Request{
 			WorkspaceID: "ws_replacement",
 			OperationID: "op_original",

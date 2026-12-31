@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -76,7 +77,7 @@ func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
 						}
 						p := testProcAt(start, run, old)
 						n.processes.Register(testThread, "", p)
-						n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC(), Model: old.Model, ModelEffort: old.Effort, ModelFingerprint: old.Fingerprint, Tasks: nowOf(p).Tasks, Origin: "task"})
+						recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC(), Model: old.Model, ModelEffort: old.Effort, ModelFingerprint: old.Fingerprint, Tasks: nowOf(p).Tasks, Origin: "task"})
 						_, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, cwd: p.StartedWith().Cwd, launcher: launcher, text: "scheduled request", mode: "default"}, asked)
 						refused := strict && change != "matching"
 						if refused {
@@ -93,7 +94,7 @@ func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
 						if retire != (change == "round model" && !strict) {
 							t.Fatalf("round process retirement changed: %v", retire)
 						}
-						state, _ := n.state.get(testThread)
+						state, _ := recordtest.Get(n.state, testThread)
 						if state.Model != old.Model || state.ModelEffort != old.Effort || state.ModelFingerprint != old.Fingerprint || state.Origin != "task" {
 							t.Fatalf("running execution was misreported: %+v", state)
 						}

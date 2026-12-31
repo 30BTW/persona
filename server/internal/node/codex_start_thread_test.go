@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -147,7 +148,7 @@ func TestCodexStartSettingsWithoutEffortOnSharedDaemon(t *testing.T) {
 			if tc.key != "developerInstructions" && starts[0]["developerInstructions"] != nil {
 				t.Fatalf("prompt fallback became a developer instruction: %v", starts)
 			}
-			st, _ := n.state.get(s.SessionID)
+			st, _ := recordtest.Get(n.state, s.SessionID)
 			wantChannel := ""
 			if tc.name == "matching instructions" {
 				wantChannel = "codex"

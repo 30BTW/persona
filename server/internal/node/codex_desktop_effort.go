@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -152,16 +153,16 @@ func (n *Node) codexDesktopModes(ctx context.Context, id string, src codexSource
 	} else if !errors.Is(err, errCodexNoOwner) {
 		return refusal("codex_read_only", err.Error(), nil)
 	}
-	var pending sessionState
+	var pending record.View
 	if n.state != nil {
-		if err := n.state.loaded(ctx); err != nil {
+		if err := n.state.Loaded(ctx); err != nil {
 			return err
 		}
-		pending, _ = n.state.get(id)
+		pending, _ = n.state.Get(id)
 	}
-	wanted := cmp.Or(effort, pending.DesktopPendingEffort)
-	if model != "" && effort == "" && pending.DesktopPendingEffort != "" {
-		if meta, known := n.codexAppModelMeta(src.home, model); known && !slices.Contains(meta.Levels, pending.DesktopPendingEffort) {
+	wanted := cmp.Or(effort, pending.DesktopPendingEffort())
+	if model != "" && effort == "" && pending.DesktopPendingEffort() != "" {
+		if meta, known := n.codexAppModelMeta(src.home, model); known && !slices.Contains(meta.Levels, pending.DesktopPendingEffort()) {
 			// Changing the model supersedes an initial effort that the new model cannot use, just as a normal model
 			// change reconciles the current effort. The UI may choose its new effort in a subsequent request.
 			wanted = codex.ReconcileEffort(effortsOf(meta))
@@ -169,11 +170,11 @@ func (n *Node) codexDesktopModes(ctx context.Context, id string, src codexSource
 	}
 	// A partial change also resolves the rest of the original setup before acknowledging it. Otherwise the first
 	// message could replay older settings or reconcile its effort against a model the change never read back.
-	if err := n.setCodexDesktopSettings(ctx, id, src, cmp.Or(model, pending.DesktopPendingModel), wanted); err != nil {
+	if err := n.setCodexDesktopSettings(ctx, id, src, cmp.Or(model, pending.DesktopPendingModel()), wanted); err != nil {
 		return err
 	}
-	if pending.DesktopPendingModel != "" || pending.DesktopPendingEffort != "" {
-		n.state.confirmDesktopPending(id, pending.DesktopPendingModel, pending.DesktopPendingEffort)
+	if pending.DesktopPendingModel() != "" || pending.DesktopPendingEffort() != "" {
+		n.state.ConfirmDesktopPending(id, pending.DesktopPendingModel(), pending.DesktopPendingEffort())
 	}
 	return nil
 }

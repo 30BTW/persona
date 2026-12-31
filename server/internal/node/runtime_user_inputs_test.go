@@ -729,7 +729,7 @@ func TestRuntimeUserInputsSingleflightCoalescesIsolatesCancelAndInvalidates(t *t
 			return map[string]any{"items": []proto.Item{{ID: "u-new#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "after send"}}, "has_more": false, "history": "post-send", "user_inputs_compact": true}, nil
 		})
 		hSend.hello.Caps.Send, hSend.hello.Caps.Interrupt = true, true
-		nSend := &Node{runtimes: newRuntimeRegistry(), state: newState()}
+		nSend := &Node{runtimes: newRuntimeRegistry(), state: newRecords()}
 		if _, _, err := nSend.runtimes.registerHello(hSend, hSend.hello, nil, nil); err != nil {
 			t.Fatal(err)
 		}

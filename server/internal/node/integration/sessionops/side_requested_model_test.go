@@ -145,7 +145,7 @@ func latestStatePutModel(t *testing.T, n *testNode, sessionID string) string {
 
 // Opening a side chat beside a running Claude Code session takes the record-based sideStart path.
 // When a custom gateway echoes a backend snapshot ID in the transcript (parent.Model) that differs from the
-// session's launch route ID (RequestedModel / sessionState.Model), the side chat MUST launch with the
+// session's launch route ID (RequestedModel / record.View.Model), the side chat MUST launch with the
 // requested route ID, never the gateway echo (#10125), and must preserve matching ModelEffort.
 func TestSideStartPreservesRequestedModelOverGatewayEcho(t *testing.T) {
 	const (
@@ -393,7 +393,7 @@ func TestSideStartRuntimeReflectsConfirmedModeSwitchAndDefaultReset(t *testing.T
 }
 
 // Forking a runtime session whose Claude transcript reports a gateway-echoed model preserves the parent's
-// persisted RequestedModel / sessionState.Model instead of writing the gateway echo onto the forked state record.
+// persisted RequestedModel / record.View.Model instead of writing the gateway echo onto the forked state record.
 func TestForkRuntimeTranscriptPreservesStateModelOverGatewayEcho(t *testing.T) {
 	const (
 		parentID   = "rt-parent-1"

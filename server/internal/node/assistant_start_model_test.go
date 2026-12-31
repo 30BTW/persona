@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -71,7 +72,7 @@ sleep 30
 			if i < 0 || i+1 >= len(nowOf(p).Cmd.Args) || nowOf(p).Cmd.Args[i+1] != tc.model {
 				t.Fatalf("spawned args missing --model %q: %q", tc.model, nowOf(p).Cmd.Args)
 			}
-			st, ok := n.state.get(id)
+			st, ok := recordtest.Get(n.state, id)
 			if !ok || st.Model != tc.model {
 				t.Fatalf("persisted state model = %q (ok=%v), want %q", st.Model, ok, tc.model)
 			}

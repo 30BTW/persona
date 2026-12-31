@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -200,7 +201,7 @@ func (n *Node) closeFinishedRound(ctx context.Context, grace time.Duration, now 
 	return closed
 }
 
-func (n *Node) finishedOrcaScreen(ctx context.Context, h *orcaHost, id, pane string, st sessionState) ([32]byte, bool) {
+func (n *Node) finishedOrcaScreen(ctx context.Context, h *orcaHost, id, pane string, st record.View) ([32]byte, bool) {
 	t, _, err := n.orcaStoppedTarget(ctx, h, id, pane, st)
 	if err != nil || t.Handle == "" {
 		return [32]byte{}, false
@@ -363,7 +364,7 @@ func (n *Node) worktreeShellLocked(v panes.View, p host.Agent, marks bool, inUse
 // or a CLI Persona does not know is none either (#17039).
 func (n *Node) finishedAtRest(ctx context.Context, c finishedPane) (screen [32]byte, state finishedRestState) {
 	if h, ok := c.h.(*orcaHost); ok && validID(c.id) {
-		if st, _ := n.state.get(c.id); st.OrcaTerminal != nil {
+		if st, _ := n.state.Get(c.id); st.OrcaTerminal() != nil {
 			if hash, ok := n.finishedOrcaScreen(ctx, h, c.id, c.p.PaneID, st); ok {
 				return hash, restAtRest
 			}
@@ -415,8 +416,8 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 		}
 		defer release()
 	}
-	st, _ := n.state.get(c.id)
-	if h, ok := c.h.(*orcaHost); ok && validID(c.id) && st.OrcaTerminal != nil {
+	st, _ := n.state.Get(c.id)
+	if h, ok := c.h.(*orcaHost); ok && validID(c.id) && st.OrcaTerminal() != nil {
 		unlock, ok := n.execution().Writes().TryTake(c.id)
 		if !ok {
 			return false
@@ -439,7 +440,7 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 	}
 	// Sample before the reclaim query: it can wait on the manager for seconds, during which a retried start cache can
 	// update RanAt. The post-close identity check then keeps the binding instead of reclaiming the new run.
-	run, canReclaim := n.state.finishedRun(c.id)
+	run, canReclaim := n.state.FinishedRun(c.id)
 	if c.h.Kind() == host.Herdr && !n.queryTerminalReclaim(ctx, c.id, grace, idle) {
 		return false
 	}
@@ -491,10 +492,10 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 	}
 	// Detach a verified reclaimed pane from this run or across a personad hot restart on the same host epoch.
 	if h, ok := c.h.(*herdrHost); ok && validID(c.id) && canReclaim &&
-		run.detachable(p.PaneID, n.boot.node, n.restartBoundaryForPane(p.PaneID)) &&
+		run.Detachable(p.PaneID, n.boot.node, n.restartBoundaryForPane(p.PaneID)) &&
 		!n.startingSession(c.id) && h.ReclaimedPaneGone(ctx, p.PaneID) &&
 		n.confirmHerdrPaneGone(ctx, c.id, p.PaneID) == nil && !n.startingSession(c.id) {
-		n.state.reclaimPane(ctx, c.id, run, func(commit func(current func() bool, book *panes.PaneBook, grants panes.GrantStore)) {
+		n.state.ReclaimPane(ctx, c.id, run, func(commit func(current func() bool, book *panes.PaneBook, grants panes.GrantStore)) {
 			n.mu.Lock()
 			defer n.mu.Unlock()
 			commit(func() bool { return n.hostCurrent(c.h) }, &n.panes, n.paneGrants())

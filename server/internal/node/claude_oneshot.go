@@ -40,10 +40,10 @@ func (n *Node) oneShotRun(id, base, p string, st os.FileInfo, persona []string) 
 		return false // started under Persona's state directory
 	}
 	if n.state != nil {
-		if n.state.isLoading() {
+		if n.state.IsLoading() {
 			return false // which sessions the node keeps state for is not known yet
 		}
-		if _, ok := n.state.get(id); ok {
+		if _, ok := n.state.Get(id); ok {
 			return false // the node started or drove it
 		}
 	}
@@ -58,10 +58,10 @@ func (n *Node) oneShotIsProgram(s *proto.Session, p string, unlisted, forked map
 		return false
 	}
 	if n.state != nil {
-		if n.state.isLoading() {
+		if n.state.IsLoading() {
 			return false
 		}
-		if _, ok := n.state.get(s.SessionID); ok {
+		if _, ok := n.state.Get(s.SessionID); ok {
 			return false
 		}
 	}

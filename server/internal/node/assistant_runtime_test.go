@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -233,7 +234,7 @@ func TestAssistantOnARuntimeStartsAndSendsWithTheSnapshot(t *testing.T) {
 	if got := readNote(t, p.MemoryDir, "runtime-copy.md"); got != "A note from another profile.\n" {
 		t.Fatalf("the runtime's memory note: %q", got)
 	}
-	if st, ok := n.state.get(sid); !ok || st.Launcher != "dsh" || !strings.HasSuffix(st.Cwd, "/.persona/assistant") {
+	if st, ok := recordtest.Get(n.state, sid); !ok || st.Launcher != "dsh" || !strings.HasSuffix(st.Cwd, "/.persona/assistant") {
 		t.Fatalf("state %+v", st)
 	}
 	if !n.isAssistantSession(sid) || !n.runtimeAssistant(sid) {
@@ -260,9 +261,7 @@ func TestAssistantOnARuntimeStartsAndSendsWithTheSnapshot(t *testing.T) {
 	}
 
 	// A message without a launcher (the node forgot the conversation's state: a restart) still reaches its runtime.
-	n.state.mu.Lock()
-	delete(n.state.Sessions, sid)
-	n.state.mu.Unlock()
+	n.state.AbandonStart(sid)
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"session_id": sid, "text": "after a restart"}); err != nil {
 		t.Fatalf("without a launcher: %v", err)
 	}
@@ -875,7 +874,7 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		input       string
-		state       func(cwd string) sessionState
+		state       func(cwd string) recordtest.Row
 		origin      string
 		originKnown bool
 		wantText    string
@@ -884,8 +883,8 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 		{
 			name:  "ordinary session promotes workflow command to byte 0",
 			input: raw,
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantText: "/teamwork take over the workspace",
 			wantCtx:  true,
@@ -893,8 +892,8 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 		{
 			name:  "origin:inbox session does not promote workflow command and keeps context",
 			input: raw,
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			origin:      originInbox,
 			originKnown: true,
@@ -904,8 +903,8 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 		{
 			name:  "origin:inbox single-line slash workflow keeps context and working state",
 			input: "/teamwork take over the workspace",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			origin:      originInbox,
 			originKnown: true,
@@ -915,8 +914,8 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 		{
 			name:  "persisted origin:inbox with unknown send origin blocks promotion and keeps context",
 			input: raw,
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantText: raw,
 			wantCtx:  true,
@@ -924,8 +923,8 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 		{
 			name:  "guest session does not promote workflow command and marks working",
 			input: raw,
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Guest: []string{"read_only"}, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Guest: []string{"read_only"}, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantText: raw,
 			wantCtx:  false,
@@ -942,7 +941,7 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 				cwd = filepath.Join(n.home, ".persona", "guest")
 				st.Cwd = cwd
 			}
-			n.state.put(id, st)
+			recordtest.Put(n.state, id, st)
 			n.runtimes.setSessions(conn, []proto.Session{{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusIdle}})
 			host.mu.Lock()
 			host.answer = func(method string, _ json.RawMessage) (any, error) {
@@ -1152,9 +1151,9 @@ func TestRemoteAgentMemoryToolsAndPlanMode(t *testing.T) {
 
 	// Guest sessions neither see nor can invoke memory tools.
 	n.noteModes("pac-remote-1", "default", "")
-	st, _ := n.state.get("pac-remote-1")
+	st, _ := recordtest.Get(n.state, "pac-remote-1")
 	st.Guest = []string{"read_only"}
-	n.state.put("pac-remote-1", st)
+	recordtest.Put(n.state, "pac-remote-1", st)
 
 	var guestTools struct {
 		Tools []proto.Tool `json:"tools"`
@@ -1655,15 +1654,15 @@ func TestRemoteAgentConfirmWritesPersistsAcrossDisconnectOwnershipChangeAndResta
 	}
 	hub.mu.Unlock()
 
-	// 3. stateFile.put preserves the RemoteAgent latch even if a subsequent write omits it.
-	n.state.put("pac-bypass-1", sessionState{Launcher: "pac", Cwd: cwd})
-	if st, ok := n.state.get("pac-bypass-1"); !ok || !st.RemoteAgent {
-		t.Fatalf("expected RemoteAgent latch to survive stateFile.put, got %+v (ok=%v)", st, ok)
+	// 3. a whole write preserves the RemoteAgent latch even if a subsequent write omits it.
+	recordtest.Put(n.state, "pac-bypass-1", recordtest.Row{Launcher: "pac", Cwd: cwd})
+	if st, ok := recordtest.Get(n.state, "pac-bypass-1"); !ok || !st.RemoteAgent {
+		t.Fatalf("expected RemoteAgent latch to survive a whole write, got %+v (ok=%v)", st, ok)
 	}
 
 	// 4. Fresh Node (simulating restart) loading persisted state enforces confirm-writes before any runtime connects.
 	n2, hub2, cwd2 := setupNode()
-	n2.state.merge(map[string]sessionState{
+	recordtest.Load(n2.state, map[string]recordtest.Row{
 		"pac-bypass-1": {Launcher: "pac", Cwd: cwd2, RemoteAgent: true, AppMode: proto.ModeBypass},
 	})
 	n2.noteModes("pac-bypass-1", proto.ModeBypass, "")
@@ -1735,7 +1734,7 @@ func TestAgyAssistantDegradedAutoModePersistsAndReturnsSettledMode(t *testing.T)
 		if got := n.assistantModeOf("agy-degraded-1"); got != proto.ModeBypass {
 			t.Fatalf("assistantModeOf = %q, want %q", got, proto.ModeBypass)
 		}
-		if st, _ := n.state.get("agy-degraded-1"); st.AppMode != proto.ModeBypass {
+		if st, _ := recordtest.Get(n.state, "agy-degraded-1"); st.AppMode != proto.ModeBypass {
 			t.Fatalf("persisted AppMode = %q, want %q", st.AppMode, proto.ModeBypass)
 		}
 
@@ -1747,7 +1746,7 @@ func TestAgyAssistantDegradedAutoModePersistsAndReturnsSettledMode(t *testing.T)
 		if got := n.assistantModeOf("agy-degraded-1"); got != proto.ModeBypass {
 			t.Fatalf("after session.modes assistantModeOf = %q, want %q", got, proto.ModeBypass)
 		}
-		if st, _ := n.state.get("agy-degraded-1"); st.AppMode != proto.ModeBypass {
+		if st, _ := recordtest.Get(n.state, "agy-degraded-1"); st.AppMode != proto.ModeBypass {
 			t.Fatalf("after session.modes persisted AppMode = %q, want %q", st.AppMode, proto.ModeBypass)
 		}
 	})

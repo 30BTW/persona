@@ -68,9 +68,9 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 	if _, _, runtime := n.runtimes.belongs(id); runtime || n.runtimes.unlistedTranscripts()[id] {
 		return claudeTakeoverSource{}, claudeTakeoverRefusal("unsupported")
 	}
-	st, _ := n.state.get(id)
+	st, _ := n.state.Get(id)
 	path := n.claudeTranscript(id, true)
-	if st.IsSubagent || path == "" || !n.forkableIn(proto.Session{SessionID: id, Agent: "claude"}, nil) {
+	if st.IsSubagent() || path == "" || !n.forkableIn(proto.Session{SessionID: id, Agent: "claude"}, nil) {
 		return claudeTakeoverSource{}, claudeTakeoverRefusal("unsupported")
 	}
 	profile := claude.TranscriptProfile(path)
@@ -79,7 +79,7 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 		return claudeTakeoverSource{}, claudeTakeoverRefusal("unsupported")
 	}
 	m := n.meta(path, file)
-	cwd := claude.TranscriptCwd(path, []string{st.Cwd, m.start, m.cwd}, nodeassistant.W122GuestClaudeProjectName)
+	cwd := claude.TranscriptCwd(path, []string{st.Cwd(), m.start, m.cwd}, nodeassistant.W122GuestClaudeProjectName)
 	if cwd == "" || identity.IsAssistantDir(cwd) || !n.sessionScopeAllows(cwd) || n.listBlockedIn(id, cwd, nil) {
 		return claudeTakeoverSource{}, claudeTakeoverRefusal("unsupported")
 	}
@@ -89,14 +89,14 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 	}
 	launcher, execution := n.resumeLauncher(st, id, sendOpts{})
 	execution.Model = firstNonEmpty(execution.Model, m.model)
-	execution.Source, execution.ConfigDir, execution.PlanThen, execution.EnforceReadonly, execution.SkipLiveReplies = st.ModelSource, profile, st.PlanThen, st.DispatchReadonly, st.SkipLiveReplies
+	execution.Source, execution.ConfigDir, execution.PlanThen, execution.EnforceReadonly, execution.SkipLiveReplies = st.ModelSource(), profile, st.PlanThen(), st.DispatchReadonly(), st.SkipLiveReplies()
 	mode, effort := n.currentModes(id, m)
 	return claudeTakeoverSource{path: path, file: file, desktop: indexed || m.surface == transcript.SurfaceDesktop || isDesktopLauncher(launcher),
 		resume: resumed{cwd: cwd, launcher: launcher, mode: mode, effort: effort, tab: m.title, execution: execution}}, nil
 }
 
 func (n *Node) prepareClaudeTakeover(ctx context.Context, id string) (*proto.ClaudeTakeoverPlan, error) {
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return nil, err
 	}
 	if n.isVisitorSession(id) {

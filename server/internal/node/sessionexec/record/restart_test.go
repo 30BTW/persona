@@ -1,4 +1,4 @@
-package nodekit
+package record
 
 import (
 	"testing"
@@ -6,6 +6,141 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestCanDetachReclaimedHerdrPane(t *testing.T) {
+	hostBoot := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	nodeBoot := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+	runAt := nodeBoot
+
+	cases := []struct {
+		name      string
+		startedAt time.Time
+		ranAt     int64
+		paneRun   *time.Time
+		cause     proto.StopCause
+		stopAt    int64
+		nodeBoot  time.Time
+		boundary  time.Time
+		want      bool
+	}{
+		{
+			name:      "started after nodeBoot with StopUnknown",
+			startedAt: nodeBoot.Add(time.Minute),
+			cause:     proto.StopUnknown,
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "resumed in this node run with paneRun and StopIdle",
+			startedAt: hostBoot.Add(-time.Hour),
+			paneRun:   &runAt,
+			cause:     proto.StopIdle,
+			stopAt:    nodeBoot.Add(5 * time.Minute).UnixNano(),
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "resumed pre-boot conversation with RanAt in current host epoch across personad hot restart",
+			startedAt: hostBoot.Add(-24 * time.Hour),
+			ranAt:     nodeBoot.Add(-10 * time.Minute).Unix(),
+			cause:     proto.StopUnknown,
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "cross personad hot restart with StopUnknown on same herdr/host epoch",
+			startedAt: hostBoot.Add(2 * time.Hour),
+			cause:     proto.StopUnknown,
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "cross personad hot restart with StopIdle before nodeBoot on same host epoch",
+			startedAt: hostBoot.Add(2 * time.Hour),
+			cause:     proto.StopIdle,
+			stopAt:    nodeBoot.Add(-5 * time.Minute).UnixNano(),
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "cross personad hot restart with StopTaskCompleted on same host epoch",
+			startedAt: hostBoot.Add(2 * time.Hour),
+			cause:     proto.StopTaskCompleted,
+			stopAt:    nodeBoot.Add(-5 * time.Minute).UnixNano(),
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "stale StopRestart from hot restart on same host epoch can detach closed pane",
+			startedAt: hostBoot.Add(2 * time.Hour),
+			cause:     proto.StopRestart,
+			stopAt:    nodeBoot.Add(-time.Minute).UnixNano(),
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      true,
+		},
+		{
+			name:      "pre-reboot session without paneRun or current-epoch RanAt is not detached",
+			startedAt: hostBoot.Add(-time.Hour),
+			ranAt:     hostBoot.Add(-2 * time.Minute).Unix(),
+			cause:     proto.StopUnknown,
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      false,
+		},
+		{
+			name:      "pre-reboot StopRestart is not detached by finished_close",
+			startedAt: hostBoot.Add(-time.Hour),
+			ranAt:     hostBoot.Add(-2 * time.Minute).Unix(),
+			paneRun:   &runAt,
+			cause:     proto.StopRestart,
+			stopAt:    nodeBoot.Add(time.Minute).UnixNano(),
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      false,
+		},
+		{
+			name:      "StopIdle with missing revision is not detached",
+			startedAt: hostBoot.Add(2 * time.Hour),
+			cause:     proto.StopIdle,
+			stopAt:    0,
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      false,
+		},
+		{
+			name:      "StopIdle before host boot is not detached",
+			startedAt: hostBoot.Add(2 * time.Hour),
+			cause:     proto.StopIdle,
+			stopAt:    hostBoot.Add(-time.Minute).UnixNano(),
+			nodeBoot:  nodeBoot,
+			boundary:  hostBoot,
+			want:      false,
+		},
+		{
+			name:      "zero nodeBoot fails closed",
+			startedAt: nodeBoot.Add(time.Minute),
+			cause:     proto.StopUnknown,
+			nodeBoot:  time.Time{},
+			boundary:  hostBoot,
+			want:      false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canDetachReclaimedHerdrPane(tc.startedAt, tc.ranAt, tc.paneRun, tc.cause, tc.stopAt, tc.nodeBoot, tc.boundary); got != tc.want {
+				t.Fatalf("canDetachReclaimedHerdrPane = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestRestartBoundary(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
@@ -227,141 +362,6 @@ func TestClassifyRestartInterruption(t *testing.T) {
 			gotInt, gotRec, _ := ClassifyRestartInterruption(tc.startedAt, tc.ranAt, tc.cause, tc.stopAt, tc.nodeBoot, tc.hostBoot, tc.hostStart, win)
 			if gotInt != tc.wantInt || gotRec != tc.wantRec {
 				t.Fatalf("got interrupted=%v record=%v, want interrupted=%v record=%v", gotInt, gotRec, tc.wantInt, tc.wantRec)
-			}
-		})
-	}
-}
-
-func TestCanDetachReclaimedHerdrPane(t *testing.T) {
-	hostBoot := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
-	nodeBoot := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
-	runAt := nodeBoot
-
-	cases := []struct {
-		name      string
-		startedAt time.Time
-		ranAt     int64
-		paneRun   *time.Time
-		cause     proto.StopCause
-		stopAt    int64
-		nodeBoot  time.Time
-		boundary  time.Time
-		want      bool
-	}{
-		{
-			name:      "started after nodeBoot with StopUnknown",
-			startedAt: nodeBoot.Add(time.Minute),
-			cause:     proto.StopUnknown,
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "resumed in this node run with paneRun and StopIdle",
-			startedAt: hostBoot.Add(-time.Hour),
-			paneRun:   &runAt,
-			cause:     proto.StopIdle,
-			stopAt:    nodeBoot.Add(5 * time.Minute).UnixNano(),
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "resumed pre-boot conversation with RanAt in current host epoch across personad hot restart",
-			startedAt: hostBoot.Add(-24 * time.Hour),
-			ranAt:     nodeBoot.Add(-10 * time.Minute).Unix(),
-			cause:     proto.StopUnknown,
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "cross personad hot restart with StopUnknown on same herdr/host epoch",
-			startedAt: hostBoot.Add(2 * time.Hour),
-			cause:     proto.StopUnknown,
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "cross personad hot restart with StopIdle before nodeBoot on same host epoch",
-			startedAt: hostBoot.Add(2 * time.Hour),
-			cause:     proto.StopIdle,
-			stopAt:    nodeBoot.Add(-5 * time.Minute).UnixNano(),
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "cross personad hot restart with StopTaskCompleted on same host epoch",
-			startedAt: hostBoot.Add(2 * time.Hour),
-			cause:     proto.StopTaskCompleted,
-			stopAt:    nodeBoot.Add(-5 * time.Minute).UnixNano(),
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "stale StopRestart from hot restart on same host epoch can detach closed pane",
-			startedAt: hostBoot.Add(2 * time.Hour),
-			cause:     proto.StopRestart,
-			stopAt:    nodeBoot.Add(-time.Minute).UnixNano(),
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      true,
-		},
-		{
-			name:      "pre-reboot session without paneRun or current-epoch RanAt is not detached",
-			startedAt: hostBoot.Add(-time.Hour),
-			ranAt:     hostBoot.Add(-2 * time.Minute).Unix(),
-			cause:     proto.StopUnknown,
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      false,
-		},
-		{
-			name:      "pre-reboot StopRestart is not detached by finished_close",
-			startedAt: hostBoot.Add(-time.Hour),
-			ranAt:     hostBoot.Add(-2 * time.Minute).Unix(),
-			paneRun:   &runAt,
-			cause:     proto.StopRestart,
-			stopAt:    nodeBoot.Add(time.Minute).UnixNano(),
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      false,
-		},
-		{
-			name:      "StopIdle with missing revision is not detached",
-			startedAt: hostBoot.Add(2 * time.Hour),
-			cause:     proto.StopIdle,
-			stopAt:    0,
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      false,
-		},
-		{
-			name:      "StopIdle before host boot is not detached",
-			startedAt: hostBoot.Add(2 * time.Hour),
-			cause:     proto.StopIdle,
-			stopAt:    hostBoot.Add(-time.Minute).UnixNano(),
-			nodeBoot:  nodeBoot,
-			boundary:  hostBoot,
-			want:      false,
-		},
-		{
-			name:      "zero nodeBoot fails closed",
-			startedAt: nodeBoot.Add(time.Minute),
-			cause:     proto.StopUnknown,
-			nodeBoot:  time.Time{},
-			boundary:  hostBoot,
-			want:      false,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := CanDetachReclaimedHerdrPane(tc.startedAt, tc.ranAt, tc.paneRun, tc.cause, tc.stopAt, tc.nodeBoot, tc.boundary); got != tc.want {
-				t.Fatalf("CanDetachReclaimedHerdrPane = %v, want %v", got, tc.want)
 			}
 		})
 	}

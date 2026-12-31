@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -49,7 +50,7 @@ func TestSwitchNowAnswersTheLimitQuestion(t *testing.T) {
 	if starts := typedStarts(f, "w1:p1"); len(starts) != 1 || !strings.Contains(starts[0], " launch work ") {
 		t.Fatalf("typed %q", starts)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" || st.PendingSwitch != nil {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" || st.PendingSwitch != nil {
 		t.Errorf("record after the switch = %+v", st)
 	}
 }
@@ -60,7 +61,7 @@ func TestSwitchNowLeavesOtherQuestions(t *testing.T) {
 	n, f, _, _, _ := switchNode(t, proto.StatusBlocked, nil)
 	q := screenFixture(t, "claude-limit-question.txt")
 	f.setScreen("w1:p1", strings.Replace(strings.Replace(q, "❯ 1.", "  1.", 1), "  3. Switch", "❯ 3. Switch", 1))
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 	f.reset()
 	err := tellNow(t, n, sidA, "go on")
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchBusy {

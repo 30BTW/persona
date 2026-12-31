@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -205,7 +206,7 @@ func TestExplicitCloseAfterExitSymlinkAndBackgroundJob(t *testing.T) {
 		if err := os.Symlink(cwd, link); err != nil {
 			t.Fatal(err)
 		}
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: link, Pane: "w1:p1"})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: link, Pane: "w1:p1"})
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +217,7 @@ func TestExplicitCloseAfterExitSymlinkAndBackgroundJob(t *testing.T) {
 	t.Run("different directory", func(t *testing.T) {
 		n, f, cwd := keptAgent(t)
 		other := mkdir(t, filepath.Join(filepath.Dir(cwd), "other"))
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: other, Pane: "w1:p1"})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: other, Pane: "w1:p1"})
 		_, _ = request(t, n, "session.close", map[string]any{"session_id": sidA})
 		closesNothing(t, f)
 	})
@@ -225,7 +226,7 @@ func TestExplicitCloseAfterExitSymlinkAndBackgroundJob(t *testing.T) {
 		const shell = 4300
 		zshWithShellPID(f, shell)
 		withProcs(t, n, map[int]proc{shell: {ppid: 1, cmd: "zsh"}, shell + 1: {ppid: shell, cmd: "python3"}})
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1"})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1"})
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err == nil {
 			t.Fatal("Close of a shell with a background job succeeded")
 		}
@@ -238,7 +239,7 @@ func TestExplicitCloseAfterExitSymlinkAndBackgroundJob(t *testing.T) {
 func TestRetireAfterExitReportsClosed(t *testing.T) {
 	t.Run("closes", func(t *testing.T) {
 		n, f, cwd := keptAgent(t)
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1"})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1"})
 		n.panes.AcceptLayout(n.panes.View().Epoch(), host.Herdr, 0, panes.NewLayout(nil, nil, nil, nil, time.Time{})) // the pane appeared after the last snapshot
 		res, err := request(t, n, "session.retire", map[string]any{"session_id": sidA, "close_terminal": true, "after_exit": true})
 		if err != nil || res["closed"] != true {
@@ -253,7 +254,7 @@ func TestRetireAfterExitReportsClosed(t *testing.T) {
 		const shell = 4400
 		zshWithShellPID(f, shell)
 		withProcs(t, n, map[int]proc{shell: {ppid: 1, cmd: "zsh"}, shell + 1: {ppid: shell, cmd: "tail"}})
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1"})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1"})
 		res, _ := request(t, n, "session.retire", map[string]any{"session_id": sidA, "close_terminal": true, "after_exit": true})
 		if res["closed"] == true {
 			t.Fatalf("retire closed a busy shell: %v", res)
@@ -270,13 +271,13 @@ func TestStartRecordsPersonaTabOwnership(t *testing.T) {
 	if !ok {
 		t.Fatal("herdr is no launcher")
 	}
-	n.state.startOtherAgent(t.Context(), sidB, n.resolveAlias, startPlaceOf(t.Context(), launch, "w1:p7", sidB), "claude", cwd, "", "", false)
-	if st, _ := n.state.get(sidB); !st.PersonaTab {
+	n.state.StartOtherAgent(sidB, n.resolveAlias, startPlaceOf(t.Context(), launch, "w1:p7", sidB), "claude", cwd, "", "", false)
+	if st, _ := recordtest.Get(n.state, sidB); !st.PersonaTab {
 		t.Fatal("a pane Persona opened is not recorded as Persona's")
 	}
 	adopted := withAdoptedPane(t.Context(), &host.Created{}, nil)
-	n.state.startOtherAgent(adopted, sidC, n.resolveAlias, startPlaceOf(adopted, launch, "w1:p8", sidC), "claude", cwd, "", "", false)
-	if st, _ := n.state.get(sidC); st.PersonaTab {
+	n.state.StartOtherAgent(sidC, n.resolveAlias, startPlaceOf(adopted, launch, "w1:p8", sidC), "claude", cwd, "", "", false)
+	if st, _ := recordtest.Get(n.state, sidC); st.PersonaTab {
 		t.Fatal("an adopted pane is recorded as Persona's")
 	}
 }
@@ -286,13 +287,13 @@ func TestStartRecordsPersonaTabOwnership(t *testing.T) {
 func TestAStartKeepsThePlaceOfTheSessionItRuns(t *testing.T) {
 	n, _, cwd := keptAgent(t)
 	const pane, fallback = "w1:p8", "omp-w1-p8"
-	n.state.put(sidC, sessionState{Launcher: "omp", Cwd: cwd, Pane: pane, PersonaTab: true, TaskID: "task", WorkspaceID: "w1", WorkspaceLabel: "Task"})
+	recordtest.Put(n.state, sidC, recordtest.Row{Launcher: "omp", Cwd: cwd, Pane: pane, PersonaTab: true, TaskID: "task", WorkspaceID: "w1", WorkspaceLabel: "Task"})
 	seedAlias(n, fallback, sidC, pane)
 	ctx, space := withTaskSpace(withAdoptedPane(t.Context(), &host.Created{}, nil), "task", "", "Other")
 	space.adopted = true
 	place := startPlaceOf(ctx, n.hosts.Get(host.Herdr).(host.Launcher), pane, fallback)
-	id := n.state.startOtherAgent(ctx, fallback, n.resolveAlias, place, "omp", cwd, "", "", false)
-	if st, _ := n.state.get(sidC); id != sidC || !st.PersonaTab || st.WorkspaceID != "w1" || st.WorkspaceLabel != "Task" {
+	id := n.state.StartOtherAgent(fallback, n.resolveAlias, place, "omp", cwd, "", "", false)
+	if st, _ := recordtest.Get(n.state, sidC); id != sidC || !st.PersonaTab || st.WorkspaceID != "w1" || st.WorkspaceLabel != "Task" {
 		t.Fatalf("%s: tab marked %v, workspace %q %q", id, st.PersonaTab, st.WorkspaceID, st.WorkspaceLabel)
 	}
 }

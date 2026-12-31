@@ -32,7 +32,7 @@ func (n *Node) idleCompactBeforeInput(ctx context.Context, p *nodeassistant.Proc
 	if !ok {
 		return nil
 	}
-	n.state.noteIdleCompactionInput(p.ID(), input.At, input.Policy, input.Source == nil) // a newly started main chat now has a record
+	n.state.NoteIdleCompactionInput(p.ID(), input.At, input.Policy, input.Source == nil) // a newly started main chat now has a record
 	return compactbeforeinput.RunIdle(ctx, &compactGate{n: n, p: p}, n.state, p.ID(),
 		compactbeforeinput.NewIdleInput(input.Policy, input.Source))
 }

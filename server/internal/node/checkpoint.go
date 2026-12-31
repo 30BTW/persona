@@ -168,8 +168,8 @@ func (n *Node) checkpointRowCwd(row proto.Session) string {
 		return row.Cwd
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(row.SessionID); ok {
-			return st.Cwd
+		if st, ok := n.state.Get(row.SessionID); ok {
+			return st.Cwd()
 		}
 	}
 	return ""
@@ -619,8 +619,8 @@ func (p rewindPort) Git(ctx context.Context, dir string, env []string, args ...s
 func (p rewindPort) GitDir(cwd string) (string, error) { return gitopsService(p.n).GitDir(cwd) }
 func (p rewindPort) SessionCwd(session string) string {
 	if p.n.state != nil {
-		if st, ok := p.n.state.get(session); ok {
-			return st.Cwd
+		if st, ok := p.n.state.Get(session); ok {
+			return st.Cwd()
 		}
 	}
 	return ""

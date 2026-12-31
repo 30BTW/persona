@@ -126,28 +126,28 @@ func (n *Node) codexTerminalSettingsOf(id string, t codexTerminal, m quickMeta) 
 	if settings.model != "" {
 		return settings
 	}
-	st, _ := n.state.get(id)
-	settings.tier = cmp.Or(settings.tier, st.CodexStartTier)
+	st, _ := n.state.Get(id)
+	settings.tier = cmp.Or(settings.tier, st.CodexStartTier())
 	a, _ := n.agent(id)
 	argv := a.ForegroundArgv
 	var launcherModel string
 	if len(argv) == 0 || progName(argv[0]) != "codex" {
-		if launcher, ok := n.managed.Launcher(st.Launcher); ok && launcher.AgentType() == "codex" {
+		if launcher, ok := n.managed.Launcher(st.Launcher()); ok && launcher.AgentType() == "codex" {
 			argv = append([]string{"codex"}, launcher.Args...)
 			launcherModel = launcher.Model
 		} else {
-			argv, _ = n.codexArgv(st.Launcher)
+			argv, _ = n.codexArgv(st.Launcher())
 			for len(argv) > 0 && shellcmd.AssignRe.MatchString(argv[0]) {
 				argv = argv[1:]
 			}
 		}
 	}
-	settings.model = cmp.Or(st.Model, modelArg(argv), launcherModel)
-	settings.effort = cmp.Or(settings.effort, st.ModelEffort)
+	settings.model = cmp.Or(st.Model(), modelArg(argv), launcherModel)
+	settings.effort = cmp.Or(settings.effort, st.ModelEffort())
 	if t.home == "" {
 		return settings
 	}
-	cfg, err := codexSourceConfig(argv, []string{"CODEX_HOME=" + t.home}, cmp.Or(st.Cwd, a.Cwd, m.start), n.home)
+	cfg, err := codexSourceConfig(argv, []string{"CODEX_HOME=" + t.home}, cmp.Or(st.Cwd(), a.Cwd, m.start), n.home)
 	if err != nil {
 		return settings
 	}

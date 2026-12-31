@@ -34,7 +34,7 @@ func newPullFixture(t *testing.T) pullFixture {
 	// unless protocol v2 advertises the unborn HEAD, so seed starts on main itself.
 	runPullGit(t, base, "init", "--initial-branch=main", seed)
 	runPullGit(t, seed, "remote", "add", "origin", remote)
-	f := pullFixture{node: &Node{home: base, state: newState()}, seed: seed, local: local}
+	f := pullFixture{node: &Node{home: base, state: newRecords()}, seed: seed, local: local}
 	f.commit(t, seed, "app.txt", "first\n")
 	runPullGit(t, seed, "push", "-u", "origin", "main")
 	runPullGit(t, base, "clone", remote, local)

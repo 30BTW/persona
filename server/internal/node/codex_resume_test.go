@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -70,7 +71,7 @@ func TestCodexHistoryResumesOnAStart(t *testing.T) {
 	if file := got(); strings.Join(file.Argv, " ") != "codex -m gpt-6 resume "+startThread || file.Prompt != "" {
 		t.Errorf("ran %q with %q", file.Argv, file.Prompt)
 	}
-	if st, _ := n.state.get(startThread); st.Launcher != "cx" || st.Cwd != cwd {
+	if st, _ := recordtest.Get(n.state, startThread); st.Launcher != "cx" || st.Cwd != cwd {
 		t.Errorf("state = %+v", st)
 	}
 }
@@ -188,7 +189,7 @@ func TestCodexUnconfirmedResumeIsNotStartedAgain(t *testing.T) {
 	if _, err := request(t, n, "session.start", map[string]any{"resume_session_id": startThread}); err == nil {
 		t.Fatal("a Codex that never showed was confirmed")
 	}
-	if st, _ := n.state.get(startThread); st.Launcher != "codex" || st.Cwd != cwd || st.Pane != "w1:p2" {
+	if st, _ := recordtest.Get(n.state, startThread); st.Launcher != "codex" || st.Cwd != cwd || st.Pane != "w1:p2" {
 		t.Errorf("state after an unconfirmed resume = %+v", st)
 	}
 	_, err := request(t, n, "session.start", map[string]any{"resume_session_id": startThread})
@@ -264,7 +265,7 @@ func TestCodexResumeUsesRequestedHost(t *testing.T) {
 						n.hosts = host.NewRegistry(n.hosts.Get(host.Herdr), &launchHost{setHost: newSetHost(host.Orca)})
 					}
 					n.eng.name, n.eng.set = proto.LegacyEngine(choice), &choice
-					n.state.put(startThread, sessionState{Pane: tc.pane})
+					recordtest.Put(n.state, startThread, recordtest.Row{Pane: tc.pane})
 					f.reset()
 					got := resumeFile(f, cwd)
 					var err error
@@ -306,7 +307,7 @@ func TestCodexResumeUsesRequestedHost(t *testing.T) {
 					if file := got(); strings.Join(file.Argv, " ") != "codex -m gpt-6 resume "+startThread || file.Prompt != "" {
 						t.Fatalf("ran %q with %q", file.Argv, file.Prompt)
 					}
-					if st, _ := n.state.get(startThread); st.Pane != "w1:p2" || st.Launcher != "cx" || st.Cwd != cwd {
+					if st, _ := recordtest.Get(n.state, startThread); st.Pane != "w1:p2" || st.Launcher != "cx" || st.Cwd != cwd {
 						t.Fatalf("state = %+v", st)
 					}
 				})

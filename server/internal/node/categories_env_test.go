@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -133,7 +134,7 @@ func TestAssistantProcessKnowsItsCategories(t *testing.T) {
 	}
 
 	// session.send for an assistant session also updates its recorded categories before invoking admitAssistant.
-	n.state.Sessions["qa-conv-rpc"] = sessionState{Cwd: own}
+	recordtest.Set(n.state, "qa-conv-rpc", recordtest.Row{Cwd: own})
 	sendParams, _ := json.Marshal(map[string]any{
 		"session_id": "qa-conv-rpc",
 		"text":       "hello",

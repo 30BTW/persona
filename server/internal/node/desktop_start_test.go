@@ -12,6 +12,7 @@ import (
 
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -48,7 +49,7 @@ func TestClaudeDesktopExplicitEnvironmentRefusesBeforeCreationOrResume(t *testin
 	fakeClaudeOnPath(t)
 	shellLaunchers(t)
 	id, current := newUUID(), t.TempDir()
-	n.state.put(id, sessionState{Launcher: claudeDesktopLauncher, Cwd: current})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: claudeDesktopLauncher, Cwd: current})
 	for _, projectID := range []string{
 		"claude-environment:profile:aaaaaaaa-0000-4000-8000-000000000001",
 		"claude-environment:other-profile:aaaaaaaa-0000-4000-8000-000000000001",
@@ -136,7 +137,7 @@ func TestDesktopFirstMessageFailurePreservesCreatedSession(t *testing.T) {
 		t.Fatalf("created %d sessions", len(seeds))
 	}
 	checkDesktopCreationError(t, err, seeds[0].id)
-	if state, ok := n.state.get(seeds[0].id); !ok || state.Launcher != claudeDesktopLauncher {
+	if state, ok := recordtest.Get(n.state, seeds[0].id); !ok || state.Launcher != claudeDesktopLauncher {
 		t.Fatal("native ownership was not retained for retry")
 	}
 }

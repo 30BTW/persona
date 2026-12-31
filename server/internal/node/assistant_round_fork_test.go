@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // When a background supervision round's Claude process forks a new session_id, the node maps the forked branch back to
@@ -32,7 +33,7 @@ func TestRoundForkInheritsAssistantIdentityAndStaysHidden(t *testing.T) {
 	n := kindTestNode(t)
 	withFakeHub(t, n)
 	roundStarted("2.1.322", 1).write(t, filepath.Join(n.home, ".claude", "projects", "-assistant", roundConversation+".jsonl"))
-	n.state.put(roundConversation, sessionState{
+	recordtest.Put(n.state, roundConversation, recordtest.Row{
 		Launcher:                "claude",
 		Cwd:                     identity.AssistantDir(n.home),
 		Origin:                  "conv1",
@@ -56,7 +57,7 @@ func TestRoundForkInheritsAssistantIdentityAndStaysHidden(t *testing.T) {
 	if !n.isAssistantSession(forkID) {
 		t.Fatal("forked round branch is not recognized as an assistant session")
 	}
-	st, ok := n.state.get(forkID)
+	st, ok := recordtest.Get(n.state, forkID)
 	if !ok || st.RoundForkOf != roundConversation || !st.OriginKnown || st.Origin != "conv1" || st.SupervisionInstructions != "rules" {
 		t.Fatalf("persisted fork state = %+v (ok=%v)", st, ok)
 	}
@@ -147,7 +148,7 @@ func TestScanOfflinePreservesAssistantDirWhenCwdDrifts(t *testing.T) {
 // follow flag) to the new branch so the branch does not lose assistant state.
 func TestForkPreservesAssistantState(t *testing.T) {
 	n, _, id := forkFixture(t)
-	n.state.put(id, sessionState{
+	recordtest.Put(n.state, id, recordtest.Row{
 		Launcher:                "claude",
 		Cwd:                     identity.AssistantDir(n.home),
 		Origin:                  "conv1",
@@ -160,7 +161,7 @@ func TestForkPreservesAssistantState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, ok := n.state.get(newID)
+	st, ok := recordtest.Get(n.state, newID)
 	if !ok {
 		t.Fatal("forked session missing state")
 	}

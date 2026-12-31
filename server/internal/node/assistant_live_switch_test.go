@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 	"pgregory.net/rapid"
@@ -83,7 +85,7 @@ func conversationControls(t *testing.T, f *cliFixture, id string, p *nodeassista
 		Wait: cliWait,
 		Row:  func() testkit.ClaudeModeRow { return observedModes(f.session(t, id)) },
 		State: func() testkit.ClaudeState {
-			st, _ := n.state.get(id)
+			st, _ := recordtest.Get(n.state, id)
 			return testkit.ClaudeState{
 				Model: st.Model, AppMode: st.AppMode,
 				AppEffort: st.AppEffort, AppModeExplicit: st.AppModeExplicit,
@@ -315,7 +317,7 @@ func codexModesFixture(t *testing.T, started ...func(*procNow)) (*Node, *nodeass
 		v.Model = modelExecution{Model: "selected", UseEffort: true, Effort: "low"}
 	}}, started...)...)
 	listModels(t, n, c, f, map[string][]string{"selected": {"low", "high"}})
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true, AppMode: proto.ModeDefault})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true, AppMode: proto.ModeDefault})
 	n.processes.Register(testThread, "", p)
 	return n, p, c, f
 }
@@ -405,21 +407,21 @@ func TestConversationModesCodexOnlyTerminalLeft(t *testing.T) {
 
 // A read-only conversation gets no other mode: not at once, not queued, and not from an edit queued before it became so.
 func TestConversationModesReadonly(t *testing.T) {
-	dispatched := func(st *sessionState) bool { st.DispatchReadonly = true; return true }
+	dispatched := func(st *recordtest.Row) bool { st.DispatchReadonly = true; return true }
 	check := func(t *testing.T, n *Node, id, mode string, failed bool) {
 		t.Helper()
 		pending, _, gone := n.assistantExec().PendingModes(id)
-		if st, _ := n.state.get(id); st.AppMode != mode || gone != failed || !failed && pending != "" {
+		if st, _ := recordtest.Get(n.state, id); st.AppMode != mode || gone != failed || !failed && pending != "" {
 			t.Fatalf("saved %q, want %q; pending %q failed=%t", st.AppMode, mode, pending, gone)
 		}
 	}
 	t.Run("queued before", func(t *testing.T) {
 		f, id, p := liveSwitchStart(t)
 		mode := nowOf(p).Mode
-		saved, _ := f.n.state.get(id)
+		saved, _ := recordtest.Get(f.n.state, id)
 		p.HoldTurn()
 		queueConversationEdit(t, f.n, id, "acceptEdits", "")
-		f.n.state.update(id, dispatched)
+		recordtest.Edit(f.n.state, id, dispatched)
 		p.ReleaseTurn()
 		f.n.settleConversationEdit(p)
 		if check(t, f.n, id, saved.AppMode, true); nowOf(p).Mode != mode || strings.Contains(f.file("stdin.jsonl"), `"mode":"acceptEdits"`) {
@@ -428,7 +430,7 @@ func TestConversationModesReadonly(t *testing.T) {
 	})
 	t.Run("codex bypass from plan", func(t *testing.T) {
 		n, _, _, _ := codexModesFixture(t)
-		n.state.update(testThread, func(st *sessionState) bool { st.AppMode = proto.ModePlan; return true })
+		recordtest.Edit(n.state, testThread, func(st *recordtest.Row) bool { st.AppMode = proto.ModePlan; return true })
 		if _, _, kind, err := n.setModelAndModes(t.Context(), testThread, "", proto.ModeBypass, "", false, nil); err == nil {
 			t.Fatalf("answered %q", kind)
 		}
@@ -436,7 +438,7 @@ func TestConversationModesReadonly(t *testing.T) {
 	})
 	t.Run("codex at once", func(t *testing.T) {
 		n, _, _, f := codexTerminalFixture(t)
-		n.state.update(testThread, dispatched)
+		recordtest.Edit(n.state, testThread, dispatched)
 		probes := len(f.sent("thread/settings/update"))
 		if err := n.setModes(t.Context(), testThread, proto.ModeBypass, ""); err == nil || len(f.sent("thread/settings/update")) != probes {
 			t.Fatalf("Codex was asked for bypass: %v", err)
@@ -585,7 +587,7 @@ func checkEditWaits(t rapid.TB, tb *testing.T, w codexapptest.EditWaits, steps [
 			hold(w.On(name))
 		}
 		p, end := processDoing(tb, n, w)
-		got := [3]bool{conversationRuntime{n, p, w.Mode, sessionState{}}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
+		got := [3]bool{conversationRuntime{n, p, w.Mode, record.View{}}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
 		end()
 		if want := [3]bool{w.Deferred(), w.Working(true), w.Working(false)}; got != want {
 			t.Fatalf("after %q: edit deferred, working, working without its process = %v, want %v", steps[:i], got, want)

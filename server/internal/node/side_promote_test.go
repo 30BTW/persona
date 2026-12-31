@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -26,7 +27,7 @@ func TestSidePromotionPreservesConversation(t *testing.T) {
 	if _, err := request(t, n, "session.side_promote", map[string]any{"session_id": id}); err != nil {
 		t.Fatal(err)
 	}
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.SideOf != "" || !st.SidePromoted {
 		t.Fatalf("not promoted: %+v", st)
 	}
@@ -39,7 +40,7 @@ func TestSidePromotionPreservesConversation(t *testing.T) {
 	if _, err := n.promoteSide(t.Context(), parent, false); rpcCode(err) != "side_unsupported" {
 		t.Fatalf("ordinary session accepted: %v", err)
 	}
-	if links := n.state.sideLinks(); links[id] != "" {
+	if links := n.state.SideLinks(); links[id] != "" {
 		t.Fatalf("still linked: %v", links)
 	}
 }
@@ -54,7 +55,7 @@ func TestAsidePromotionRefusesRunningRuntimeTurn(t *testing.T) {
 		_, ok := n.sideParent(context.Background(), id)
 		return ok
 	})
-	n.state.put(id, sessionState{Cwd: "/work", Launcher: "agy", Origin: originAside, OriginKnown: true, RuntimeAssistant: true, SideOf: "main"})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: "/work", Launcher: "agy", Origin: originAside, OriginKnown: true, RuntimeAssistant: true, SideOf: "main"})
 	// The companion still holds the turn on its connection while its last list said idle.
 	n.runtimes.mu.Lock()
 	n.runtimes.agyWork = map[string]*agy.WorkTurn{agyTestID: {InFlight: 1}}
@@ -77,7 +78,7 @@ func TestAsidePromotionRefusesBusyAndWrongKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.markSide(id, parent)
-	n.state.update(id, func(st *sessionState) bool {
+	recordtest.Edit(n.state, id, func(st *recordtest.Row) bool {
 		st.Origin, st.OriginKnown, st.RuntimeAssistant = originAside, true, true
 		return true
 	})
@@ -89,14 +90,14 @@ func TestAsidePromotionRefusesBusyAndWrongKind(t *testing.T) {
 		t.Fatalf("busy promotion: %v", err)
 	}
 	n.processes.Forget(id, "", n.processes.Session(id))
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.Origin != originAside || st.SideOf != parent {
 		t.Fatalf("refusal changed origin/link: %+v", st)
 	}
 	if _, err := n.promoteSide(t.Context(), id, true); err != nil {
 		t.Fatal(err)
 	}
-	st, _ = n.state.get(id)
+	st, _ = recordtest.Get(n.state, id)
 	if st.Origin != "user" || st.SideOf != "" || st.IsMain {
 		t.Fatalf("ordinary chat state: %+v", st)
 	}
@@ -110,7 +111,7 @@ func TestPromoteSideCommitOrder(t *testing.T) {
 	id, err := n.fork(t.Context(), parent, "")
 	mustNoErr(t, err)
 	n.markSide(id, parent)
-	n.state.update(id, func(st *sessionState) bool {
+	recordtest.Edit(n.state, id, func(st *recordtest.Row) bool {
 		st.Origin, st.OriginKnown, st.RuntimeAssistant = originAside, true, true
 		return true
 	})
@@ -124,10 +125,10 @@ func TestPromoteSideCommitOrder(t *testing.T) {
 	writes, exitedBeforeWrite := 0, false
 	var exited atomic.Bool
 	var notifications atomic.Int64
-	n.state.persist = func(string, sessionState) {
+	recordtest.OnSave(n.state, func(string, recordtest.Row) {
 		writes++
 		exitedBeforeWrite = exited.Load()
-	}
+	})
 	n.peer = cursorACPTestPeerPair(t, func(context.Context, string, json.RawMessage) (any, error) { return nil, nil },
 		func(method string, _ json.RawMessage) {
 			if method == "sessions.changed" || method == "sessions.patch" || method == "sessions.list" {
@@ -151,7 +152,7 @@ func TestPromoteSideCommitOrder(t *testing.T) {
 		t.Fatal("promotion row was written before the assistant process exited")
 	}
 	waitFor(t, "one list notification", func() bool { return notifications.Load() == 1 })
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.SideOf != "" || !st.SidePromoted || st.Origin != "user" {
 		t.Fatalf("promoted row wrong: %+v", st)
 	}

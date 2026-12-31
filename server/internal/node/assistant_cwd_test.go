@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -226,7 +227,7 @@ func TestStartRecordPlacesARowAtRest(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
 	n.transcriptMetaCache.ClearMetaAndScans()
-	n.state = newState()
+	n.state = newRecords()
 	realHome := filepath.Join(n.home, "real")
 	link := filepath.Join(n.home, "link")
 	if err := os.MkdirAll(filepath.Join(realHome, ".persona", "assistant"), 0o700); err != nil {
@@ -240,8 +241,8 @@ func TestStartRecordPlacesARowAtRest(t *testing.T) {
 	const linked, moved = "eeeeeeee-0000-0000-0000-000000000001", "eeeeeeee-0000-0000-0000-000000000002"
 	writeDrift(t, n.home, linked, resolved, filepath.Join(resolved, ".claude", "skills", "x"))
 	writeDrift(t, n.home, moved, filepath.Join(n.home, ".persona", "assistant"), "/tmp/x")
-	n.state.Sessions[linked] = sessionState{Cwd: unresolved, Launcher: "claude", StartedAt: time.Now()}
-	n.state.Sessions[moved] = sessionState{Cwd: former, Launcher: "claude", StartedAt: time.Now()}
+	recordtest.Set(n.state, linked, recordtest.Row{Cwd: unresolved, Launcher: "claude", StartedAt: time.Now()})
+	recordtest.Set(n.state, moved, recordtest.Row{Cwd: former, Launcher: "claude", StartedAt: time.Now()})
 	got := map[string]string{}
 	for _, s := range n.scanOffline() {
 		got[s.SessionID] = s.Cwd
@@ -261,13 +262,13 @@ func TestStartRecordPlacesARowAtRest(t *testing.T) {
 	}
 	const healthRun = "eeeeeeee-0000-0000-0000-000000000004"
 	healthWork := filepath.Join(n.home, ".persona", "health", "work")
-	n.state.Sessions[healthRun] = sessionState{Cwd: healthWork, Launcher: "claude", StartedAt: time.Now()}
+	recordtest.Set(n.state, healthRun, recordtest.Row{Cwd: healthWork, Launcher: "claude", StartedAt: time.Now()})
 	s = proto.Session{SessionID: healthRun, Cwd: "/work/x", PaneID: "w1:p1"}
 	n.decorateIn(&s, nil)
 	if s.Cwd != "/work/x" || s.Space != identity.SpaceHealth {
 		t.Errorf("health pane: cwd %q, space %q", s.Cwd, s.Space)
 	}
-	n.state.Sessions["eeeeeeee-0000-0000-0000-000000000003"] = sessionState{Cwd: "/work/app", Launcher: "claude", StartedAt: time.Now()}
+	recordtest.Set(n.state, "eeeeeeee-0000-0000-0000-000000000003", recordtest.Row{Cwd: "/work/app", Launcher: "claude", StartedAt: time.Now()})
 	s = proto.Session{SessionID: "eeeeeeee-0000-0000-0000-000000000003", Cwd: "/work/app/web"}
 	n.decorateIn(&s, nil)
 	if s.Cwd != "/work/app/web" {

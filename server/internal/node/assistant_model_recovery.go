@@ -23,8 +23,8 @@ func (n *Node) recoveryProtected(id string) bool {
 	if n.state == nil {
 		return false
 	}
-	st, ok := n.state.get(id)
-	return nodeassistant.W122ProtectedState(ok, st.IsMain, st.FollowsSetting)
+	st, ok := n.state.Get(id)
+	return nodeassistant.W122ProtectedState(ok, st.IsMain(), st.FollowsSetting())
 }
 
 // modelRecovery is what the apps are shown of conversation id's model recovery; treat it as immutable.
@@ -92,16 +92,24 @@ func (d markRecords) ModelSession(id string) nodeassistant.W122ModelSession {
 	if d.n.state == nil {
 		return nodeassistant.W122ModelSession{}
 	}
-	st, ok := d.n.state.get(id)
-	return nodeassistant.W122NewModelSession(ok, st.IsMain, st.FollowsSetting, st.Launcher, st.ModelFromRecovery, st.ModelRecovery)
+	st, ok := d.n.state.Get(id)
+	return nodeassistant.W122NewModelSession(ok, st.IsMain(), st.FollowsSetting(), st.Launcher(), st.ModelFromRecovery(), st.ModelRecovery())
 }
 
 func (d markRecords) ModelSessions() map[string]nodeassistant.W122ModelSession {
-	return d.n.state.modelSessions()
+	sessions := d.n.state.ModelSessions()
+	if sessions == nil {
+		return nil
+	}
+	out := make(map[string]nodeassistant.W122ModelSession, len(sessions))
+	for id, s := range sessions {
+		out[id] = nodeassistant.W122NewModelSession(true, s.Main, s.FollowsSetting, s.Launcher, s.FromRecovery, s.Recovery)
+	}
+	return out
 }
 
 func (d markRecords) KeepMark(id string, r *proto.ModelRecovery) {
-	d.n.state.saveModelRecovery(id, r)
+	d.n.state.SaveModelRecovery(id, r)
 }
 
 func (d markRecords) ModelAnswers(ctx context.Context, launcher, model string) bool {

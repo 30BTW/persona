@@ -42,13 +42,14 @@ func (n *Node) checkTaskDirectory(id, cwd, launcher string) error {
 	if id == "" {
 		return nil
 	}
-	st, ok := n.state.get(id)
-	launcher = launcherOr(launcher, st.Launcher)
+	st, ok := n.state.Get(id)
+	savedCwd, savedLauncher := st.Cwd(), st.Launcher()
+	launcher = launcherOr(launcher, savedLauncher)
 	if row, owner, listed := n.runtimes.rowOf(id); listed {
 		previous := row.Launcher
 		if previous == "" {
-			if ok && st.Launcher != "" && n.assistantRuntime(st.Launcher) == owner {
-				previous = st.Launcher
+			if ok && savedLauncher != "" && n.assistantRuntime(savedLauncher) == owner {
+				previous = savedLauncher
 			} else {
 				owner.mu.Lock()
 				previous = owner.hello.Launcher
@@ -60,7 +61,7 @@ func (n *Node) checkTaskDirectory(id, cwd, launcher string) error {
 		if !owner.assistant() || n.assistantRuntime(launcher) != owner || previous != launcher {
 			return errors.New("task execution context differs from this conversation; start a new conversation")
 		}
-		st.Cwd, st.Launcher, ok = row.Cwd, previous, true
+		savedCwd, savedLauncher, ok = row.Cwd, previous, true
 	}
 	if !ok {
 		if _, _, known := n.runtimes.belongs(id); known || n.runtimeResumablePending(id, launcher) {
@@ -68,11 +69,11 @@ func (n *Node) checkTaskDirectory(id, cwd, launcher string) error {
 		}
 		return fmt.Errorf("conversation %s is gone", id)
 	}
-	previous, err := n.taskDirectory(st.Cwd)
+	previous, err := n.taskDirectory(savedCwd)
 	if err != nil {
 		return err
 	}
-	if previous.Cwd != w.Cwd || st.Launcher != launcher {
+	if previous.Cwd != w.Cwd || savedLauncher != launcher {
 		return errors.New("task execution context differs from this conversation; start a new conversation")
 	}
 	return nil

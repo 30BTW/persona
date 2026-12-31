@@ -279,15 +279,15 @@ func (n *Node) paneOf(id string) string {
 // it with when it did, otherwise in its rollout's directory through launcher (when it runs Codex) or plain codex.
 // What it was resumed with is kept, so the next time it comes back the same way.
 func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string, images []proto.Image, mode string) error {
-	st, mine := n.state.get(id)
-	previousMode := st.AppMode
+	saved, mine := n.state.Get(id)
+	st, previousMode := codexResumeOf(saved), saved.AppMode()
 	if mode != "" {
-		st.AppMode = "" // An explicit non-plan choice restores the launcher's own permission behavior.
+		st.mode = "" // An explicit non-plan choice restores the launcher's own permission behavior.
 		if codexModeIsReadOnly(mode) {
-			st.AppMode = proto.ModePlan
+			st.mode = proto.ModePlan
 		}
 	}
-	complete := mine && st.Launcher != "" && st.Cwd != ""
+	complete := mine && st.launcher != "" && st.cwd != ""
 	busy := refusal(codexResumeRefused, "这个 Codex 会话正在电脑上运行（或还在启动），这次没有发送：等它出现在列表里再发。", nil)
 	if at, ok := codexResumes.Load(id); ok && time.Since(at.(time.Time)) < codexResumeHold {
 		return busy
@@ -313,11 +313,11 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 		if !ok || path == "" {
 			return refusal(codexResumeRefused, "Codex 会话请在电脑上恢复（codex resume）：找不到它的会话记录。", nil)
 		}
-		st.Launcher = n.codexResumeLauncher(ctx, launcher)
-		if st.Launcher == "" {
+		st.launcher = n.codexResumeLauncher(ctx, launcher)
+		if st.launcher == "" {
 			return codexwrapper.CodexWrapperError(codexResumeRefused, codexwrapper.CodexWrapperResume, scriptShown(n.codexCanonicalBin(), n.home), "")
 		}
-		st.Cwd = metaOf(src.home, path).cwd
+		st.cwd = metaOf(src.home, path).cwd
 	}
 	err := n.resumeOtherWith(ctx, id, st, text, images)
 	if err != nil && encryptedCodexFailure(err.Error()) {
@@ -330,12 +330,12 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 	} else {
 		codexResumes.Delete(id)
 	}
-	if (!complete || st.AppMode != previousMode) && (err == nil || maybeDelivered(err)) {
+	if (!complete || st.mode != previousMode) && (err == nil || maybeDelivered(err)) {
 		pane := n.paneOf(id)
 		if a, ok := n.agent(id); ok {
 			pane = a.PaneID
 		}
-		n.state.resumeCodex(id, st.Launcher, st.Cwd, st.AppMode, pane)
+		n.state.ResumeCodex(id, st.launcher, st.cwd, st.mode, pane)
 	}
 	return err
 }
@@ -350,8 +350,8 @@ func (n *Node) resumeCodexSession(ctx context.Context, id, launcher, prompt, mod
 		}
 		return n.sessionFor(id, a), nil
 	}
-	st, mine := n.state.get(id)
-	if !n.codexResumableIn(ctx, id, nil) && (n.externalCodex(id) || !mine || st.Launcher == "" || st.Cwd == "") {
+	st, mine := n.state.Get(id)
+	if !n.codexResumableIn(ctx, id, nil) && (n.externalCodex(id) || !mine || st.Launcher() == "" || st.Cwd() == "") {
 		return nil, refusal(codexResumeRefused, "这个 Codex 会话正被别的程序打开，或不是在终端里开的：请在电脑上恢复（codex resume）。", nil)
 	}
 	if err := n.resumeCodexThread(ctx, id, launcher, prompt, nil, mode); err != nil {

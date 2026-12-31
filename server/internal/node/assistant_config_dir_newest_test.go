@@ -4,6 +4,7 @@ package node
 
 import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 
 	"encoding/json"
 	"os"
@@ -23,11 +24,11 @@ func ageTranscript(t *testing.T, profile, id string) {
 func putSessionState(t *testing.T, n *Node, id string, fields map[string]any) {
 	t.Helper()
 	raw, _ := json.Marshal(fields)
-	var st sessionState
+	var st recordtest.Row
 	if err := json.Unmarshal(raw, &st); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(id, st)
+	recordtest.Put(n.state, id, st)
 }
 
 // A wrapper launcher that sets its own CLAUDE_CONFIG_DIR only ever opens its own profile. When that profile holds an
@@ -57,7 +58,7 @@ func TestAssistantResumeStaysInAWrapperProfileWithAnOlderCopy(t *testing.T) {
 	if got := envValue(nowOf(f.proc(id)).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != profile {
 		t.Fatalf("process profile %q, want %q", got, profile)
 	}
-	if st, _ := n.state.get(id); st.ConfigDir != profile {
+	if st, _ := recordtest.Get(n.state, id); st.ConfigDir != profile {
 		t.Fatalf("recorded profile %q, want %q", st.ConfigDir, profile)
 	}
 }
@@ -96,7 +97,7 @@ func TestAssistantResumeKeepsARunningProcessProfile(t *testing.T) {
 	if got := envValue(nowOf(p).Cmd.Environ(), "CLAUDE_CONFIG_DIR"); !sameScopePath(got, private) {
 		t.Fatalf("process profile %q, want %q", got, private)
 	}
-	if st, _ := n.state.get(id); !sameScopePath(st.ConfigDir, private) {
+	if st, _ := recordtest.Get(n.state, id); !sameScopePath(st.ConfigDir, private) {
 		t.Fatalf("recorded profile %q while the process runs in %q", st.ConfigDir, private)
 	}
 }

@@ -34,8 +34,8 @@ func (n *Node) agyPaneTitleIn(s *proto.Session, conversation string, pass *agyRo
 			if n.state == nil {
 				return ""
 			}
-			if st, ok := n.state.get(s.SessionID); ok {
-				return st.StartTitle
+			if st, ok := n.state.Get(s.SessionID); ok {
+				return st.StartTitle()
 			}
 			return ""
 		},

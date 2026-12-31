@@ -9,6 +9,8 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // The policy arrives with the main conversation's messages, is kept on its record, and the reaper reads it from
@@ -30,7 +32,7 @@ func TestIdleReleasePolicyComesFromTheMainRecord(t *testing.T) {
 	if got := n.assistantReleases([]string{p.ID(), "unknown"}); len(got) != 1 || got[p.ID()] != want {
 		t.Fatalf("release policy from the record: %+v, want %+v", got, want)
 	}
-	n.state.update(p.ID(), func(st *sessionState) bool { st.IsMain = false; return true })
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool { st.IsMain = false; return true })
 	if got := n.assistantReleases([]string{p.ID()}); len(got) != 0 {
 		t.Fatalf("a side conversation's record applied a release policy: %+v", got)
 	}
@@ -65,7 +67,7 @@ func TestIdleReleaseSweep(t *testing.T) {
 			})
 			policy := idleCompactPolicy
 			policy.ReleaseMinutes, policy.ReleaseTokens = c.minutes, c.tokens
-			n.state.update(p.ID(), func(st *sessionState) bool {
+			recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 				st.IsMain = c.main
 				a := *st.IdleCompaction
 				a.Policy = policy

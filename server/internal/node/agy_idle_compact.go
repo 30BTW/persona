@@ -133,7 +133,7 @@ func (h agyIdleHost) Quota() agy.IdleQuotaGate { return agyQuotaAdapter{g: &h.n.
 
 func (h agyIdleHost) IsAssistant(id string) bool {
 	if h.n.state != nil {
-		if st, ok := h.n.state.get(id); ok && (st.RuntimeAssistant || st.TaskExecution || st.IsMain) {
+		if st, ok := h.n.state.Get(id); ok && (st.RuntimeAssistant() || st.TaskExecution() || st.IsMain()) {
 			return true
 		}
 	}
@@ -148,7 +148,7 @@ func (h agyIdleHost) IsManaged(id string) bool {
 		return true
 	}
 	if h.n.state != nil {
-		if _, ok := h.n.state.get(id); ok {
+		if _, ok := h.n.state.Get(id); ok {
 			return true
 		}
 	}
@@ -172,14 +172,14 @@ func (h agyIdleHost) SessionGuarded(id, cwd string, checkGuestCwd bool) bool {
 		if !h.n.recordsLoaded() {
 			return true
 		}
-		if _, revoked := h.n.state.revokedGuestKind(id); revoked {
+		if _, revoked := h.n.state.RevokedGuestKind(id); revoked {
 			return true
 		}
-		if _, ok := h.n.state.hasGuestRoomID(id); ok {
+		if _, ok := h.n.state.HasGuestRoomID(id); ok {
 			return true
 		}
-		if st, ok := h.n.state.get(id); ok && (st.SegmentRetired || len(st.Tasks) > 0 || st.IsSubagent ||
-			st.Guest != nil || strings.TrimSpace(st.GuestKind) != "" || st.GuestRoomID != "" || st.RevokedGuestRoomID != "") {
+		if st, ok := h.n.state.Get(id); ok && (st.SegmentRetired() || len(st.Tasks()) > 0 || st.IsSubagent() ||
+			st.Guest() != nil || strings.TrimSpace(st.GuestKind()) != "" || st.GuestRoomID() != "" || st.RevokedGuestRoomID() != "") {
 			return true
 		}
 	}
@@ -196,7 +196,7 @@ func (h agyIdleHost) RevokedGuestError(id string) error {
 	if h.n.state == nil {
 		return nil
 	}
-	kind, revoked := h.n.state.revokedGuestKind(id)
+	kind, revoked := h.n.state.RevokedGuestKind(id)
 	if !revoked {
 		return nil
 	}
@@ -215,16 +215,16 @@ func (h agyIdleHost) PersistedMarkers(id string) agy.IdlePersistedMarkers {
 	if h.n.state == nil || id == "" {
 		return agy.IdlePersistedMarkers{}
 	}
-	saved, ok := h.n.state.get(id)
+	saved, ok := h.n.state.Get(id)
 	if !ok {
 		return agy.IdlePersistedMarkers{}
 	}
 	var out agy.IdlePersistedMarkers
-	if saved.AgyIdleUncompactable != nil {
-		out = out.WithUncompactable(saved.AgyIdleUncompactable.RowUpdatedAt)
+	if saved.AgyIdleUncompactable() != nil {
+		out = out.WithUncompactable(saved.AgyIdleUncompactable().RowUpdatedAt)
 	}
-	if saved.AgyIdleCompacted != nil {
-		out = out.WithCompacted(saved.AgyIdleCompacted.RowUpdatedAt)
+	if saved.AgyIdleCompacted() != nil {
+		out = out.WithCompacted(saved.AgyIdleCompacted().RowUpdatedAt)
 	}
 	return out
 }

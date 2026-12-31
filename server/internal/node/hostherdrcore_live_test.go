@@ -344,7 +344,7 @@ func TestHerdrCoreLiveReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{home: home, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState()}
+		panePIDs: map[string]panePID{}, state: newRecords()}
 	n.hosts = host.NewRegistry(newHerdrCoreHost(c))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

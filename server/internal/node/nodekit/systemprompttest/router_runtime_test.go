@@ -1313,7 +1313,7 @@ func TestNodeExternalRuntimeRouterAttestsMCPAndStartStatusOnFinalID(t *testing.T
 		t.Fatalf("expected simulated outcome-unknown error on router start, got %v", routerRes)
 	}
 
-	// 3. Node's start.status(opID) MUST find finalRouterID via persisted sessionState.StartOpID.
+	// 3. Node's start.status(opID) MUST find finalRouterID via persisted record.View.StartOpID.
 	var status proto.StartStatus
 	if err := hub.Call(t.Context(), proto.MethodStartStatus, proto.StartStatusParams{OpID: opID}, &status); err != nil {
 		t.Fatalf("start.status(opID) failed: %v", err)

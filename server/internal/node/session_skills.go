@@ -77,8 +77,8 @@ func (c claudeCLI) skillsInPane(ctx context.Context, owner, id string, a host.Ag
 	if err != nil || h.Kind() != host.Herdr && h.Kind() != host.HerdrCore && h.Kind() != host.Orca {
 		return unavailable() // an external runtime needs its own catalog and delivery contract
 	}
-	st, _ := n.state.get(id)
-	launcher := st.Launcher
+	st, _ := n.state.Get(id)
+	launcher := st.Launcher()
 	if launcher == "" {
 		launcher = n.inferLauncher(id)
 	}

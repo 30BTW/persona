@@ -91,7 +91,7 @@ func TestMarkWorktreeShellOnlyForAgents(t *testing.T) {
 // cause).
 func TestSupervisorResumeAfterFinishedTerminalClosed(t *testing.T) {
 	n, f, cwd := keptAgent(t)
-	n.state.stopped(sidA, proto.StopTaskCompleted)
+	n.state.Stopped(sidA, proto.StopTaskCompleted)
 	f.after(func(c herdrCall) {
 		if c.Method == "tab.close" || c.Method == "pane.close" {
 			f.reply("session.snapshot", snapshot([]any{map[string]any{"workspace_id": "w1", "label": "proj", "cwd": cwd}}, nil, nil, nil))

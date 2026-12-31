@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -500,9 +501,9 @@ func newMainWriteBoundaryNode(t *testing.T, mode proto.AssistantWriteMode) (*Nod
 	if err := os.MkdirAll(filepath.Join(cwd, "memory"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	st, _ := n.state.get(testThread)
+	st, _ := recordtest.Get(n.state, testThread)
 	st.IsMain, st.Cwd = true, cwd
-	n.state.put(testThread, st)
+	recordtest.Put(n.state, testThread, st)
 	n.mu.Lock()
 	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.Mode = mode })
 	n.mu.Unlock()

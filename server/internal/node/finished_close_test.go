@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -122,15 +123,15 @@ func TestFinishedHerdrTerminalKeepsWhatCameAfterClose(t *testing.T) {
 			return bindReadonlyReport(t, n, "w1:p1", sidA)
 		}, "w1:p1", sidA, "w1:p1"},
 		{"the same run confirmed again during the close", func(t *testing.T, n *Node, _ string) string {
-			n.state.confirmPaneRun(sidA, "w1:p1", n.boot.node)
+			n.state.ConfirmPaneRun(sidA, "w1:p1", n.boot.node)
 			return bindReadonlyReport(t, n, "w1:p1", sidA)
 		}, "w1:p1", sidA, "w1:p1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, cwd := keptAgent(t)
 			n.boot.node = time.Now().Add(-time.Hour)
-			n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: cwd, StartedAt: n.boot.node.Add(-time.Hour)})
-			n.state.confirmPaneRun(sidA, "w1:p1", n.boot.node)
+			recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: cwd, StartedAt: n.boot.node.Add(-time.Hour)})
+			n.state.ConfirmPaneRun(sidA, "w1:p1", n.boot.node)
 			grant := bindReadonlyReport(t, n, "w1:p1", sidA)
 			var looks atomic.Int32 // at the closed pane: that it is gone, then the host's whole layout
 			f.after(func(c herdrCall) {
@@ -154,7 +155,7 @@ func TestFinishedHerdrTerminalKeepsWhatCameAfterClose(t *testing.T) {
 				t.Fatal("the terminal was not closed")
 			}
 			once.Do(func() { t.Fatal("nothing looked for the session after the close") })
-			st, _ := n.state.get(sidA)
+			st, _ := recordtest.Get(n.state, sidA)
 			if boundTo(n, tc.pane) != tc.owner || n.readonlyReports.Make().Has(grant) != (tc.owner != "") ||
 				st.Pane != tc.record || st.ReclaimedHerdr != (tc.record == "") {
 				t.Fatalf("%s is bound to %q, grant kept: %v, record in %q, reclaimed: %v", tc.pane, boundTo(n, tc.pane),
@@ -167,17 +168,17 @@ func TestFinishedHerdrTerminalKeepsWhatCameAfterClose(t *testing.T) {
 func TestFinishedHerdrTerminalRunningDuringReclaimQueryKeepsPane(t *testing.T) {
 	n, f, cwd := keptAgent(t)
 	n.boot.node = time.Now().Add(-time.Hour)
-	n.state.put(sidA, sessionState{
+	recordtest.Put(n.state, sidA, recordtest.Row{
 		Pane: "w1:p1", Launcher: "claude", Cwd: cwd,
 		StartedAt: n.boot.node.Add(-time.Hour), RanAt: n.boot.node.Add(-2 * time.Hour).Unix(),
 	})
-	n.state.confirmPaneRun(sidA, "w1:p1", n.boot.node)
-	var writes []sessionState
-	n.state.persist = func(id string, v sessionState) {
+	n.state.ConfirmPaneRun(sidA, "w1:p1", n.boot.node)
+	var writes []recordtest.Row
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) {
 		if id == sidA {
 			writes = append(writes, v)
 		}
-	}
+	})
 
 	a, b := net.Pipe()
 	t.Cleanup(func() { a.Close(); b.Close() })
@@ -216,7 +217,7 @@ func TestFinishedHerdrTerminalRunningDuringReclaimQueryKeepsPane(t *testing.T) {
 		t.Fatal("the terminal was not closed")
 	}
 
-	st, _ := n.state.get(sidA)
+	st, _ := recordtest.Get(n.state, sidA)
 	if st.Pane != "w1:p1" || st.ReclaimedHerdr {
 		t.Fatalf("a run observed during the query was reclaimed: %+v", st)
 	}
@@ -457,19 +458,19 @@ func TestResumeAfterFinishedTerminalClosedOpensNewTab(t *testing.T) {
 				if err := os.Chtimes(f.sock, hostBoot, hostBoot); err != nil {
 					t.Fatal(err)
 				}
-				st := sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: cwd, StartedAt: hostBoot.Add(time.Hour)}
+				st := recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: cwd, StartedAt: hostBoot.Add(time.Hour)}
 				if tc.cause != proto.StopUnknown {
 					st.StopCause = tc.cause
 					st.StopCauseAt = n.boot.node.Add(-time.Minute).UnixNano()
 				}
-				n.state.put(sidA, st)
+				recordtest.Put(n.state, sidA, st)
 			} else {
 				n.boot.node = now.Add(-time.Hour)
-				n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "claude", Cwd: cwd, StartedAt: n.boot.node.Add(-time.Hour)})
-				n.state.confirmPaneRun(sidA, "w1:p1", n.boot.node)
-				n.state.stopped(sidA, tc.cause)
+				recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "claude", Cwd: cwd, StartedAt: n.boot.node.Add(-time.Hour)})
+				n.state.ConfirmPaneRun(sidA, "w1:p1", n.boot.node)
+				n.state.Stopped(sidA, tc.cause)
 			}
-			before, _ := n.state.get(sidA)
+			before, _ := recordtest.Get(n.state, sidA)
 			token := bindReadonlyReport(t, n, "w1:p1", sidA)
 			f.after(func(c herdrCall) { // herdr lists the pane no more once it is closed
 				if c.Method == "tab.close" || c.Method == "pane.close" {
@@ -479,7 +480,7 @@ func TestResumeAfterFinishedTerminalClosedOpensNewTab(t *testing.T) {
 			if got := rounds(t, n, now, 0, testGrace); !slices.Equal(got[1], []string{"w1:p1"}) {
 				t.Fatalf("closed %q", got)
 			}
-			if st, _ := n.state.get(sidA); boundTo(n, "w1:p1") != "" || n.readonlyReports.Make().Has(token) || st.Pane != "" || !st.ReclaimedHerdr || st.StopCause != tc.cause || st.StopCauseAt != before.StopCauseAt {
+			if st, _ := recordtest.Get(n.state, sidA); boundTo(n, "w1:p1") != "" || n.readonlyReports.Make().Has(token) || st.Pane != "" || !st.ReclaimedHerdr || st.StopCause != tc.cause || st.StopCauseAt != before.StopCauseAt {
 				t.Fatalf("lost stop revision or retained a reclaimed pane: %+v", st)
 			}
 			n.claudeStart, n.claudeReady = 200*time.Millisecond, 200*time.Millisecond // the fake shell never runs claude

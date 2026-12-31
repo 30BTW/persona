@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -23,9 +24,9 @@ func TestShareCreationLogActualNotification(t *testing.T) {
 	for _, mode := range []string{"sent", "failed", "no_peer", "no_callback"} {
 		t.Run(mode, func(t *testing.T) {
 			var logs, wire bytes.Buffer
-			n := &Node{state: newState(), logger: log.New(&logs, "", 0)}
+			n := &Node{state: newRecords(), logger: log.New(&logs, "", 0)}
 			if mode != "no_callback" {
-				n.state.persist = n.persistState
+				n.state.Connect(n.persistState, nil)
 			}
 			if mode == "sent" {
 				n.peer = rpc.New("synthetic", &wire)
@@ -57,7 +58,7 @@ func TestShareCreationLogSkippedReceipt(t *testing.T) {
 	for _, mode := range []string{"resume", "missing", "conflict", "failed"} {
 		t.Run(mode, func(t *testing.T) {
 			var logs bytes.Buffer
-			n := &Node{state: newState(), logger: log.New(&logs, "", 0)}
+			n := &Node{state: newRecords(), logger: log.New(&logs, "", 0)}
 			s := &proto.Session{SessionID: "synthetic-skipped"}
 			creation, incarnation, resume := "private-creation", "private-incarnation", ""
 			var startErr error
@@ -67,12 +68,12 @@ func TestShareCreationLogSkippedReceipt(t *testing.T) {
 			case "missing":
 				creation = ""
 			case "conflict":
-				n.state.put(s.SessionID, sessionState{CreationID: "private-old", Incarnation: "private-old-incarnation"})
+				recordtest.Put(n.state, s.SessionID, recordtest.Row{CreationID: "private-old", Incarnation: "private-old-incarnation"})
 			case "failed":
 				startErr = errors.New("token=must-not-be-logged")
 			}
 			out, err := n.creationResultWithTodo(s, startErr, resume, creation, incarnation, "todo_1")
-			st, recorded := n.state.get(s.SessionID)
+			st, recorded := recordtest.Get(n.state, s.SessionID)
 			skipped := (startErr == nil && resume == "" || !recorded) && (mode != "conflict" || st.CreationID == "private-old" && st.TodoCreationID == "")
 			if err != startErr || out.(map[string]any)["creation_id"] != nil || !skipped {
 				t.Fatalf("skip behavior changed: %+v", st)
@@ -103,7 +104,7 @@ func TestShareCreationLogStartFailureReasonsStayStaticAndSafe(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			n := &Node{state: newState(), logger: log.New(&logs, "", 0)}
+			n := &Node{state: newRecords(), logger: log.New(&logs, "", 0)}
 			_, err := n.creationResultWithTodo(nil, tc.err, "", "", "", "")
 			if err != tc.err {
 				t.Fatalf("err = %v, want %v", err, tc.err)

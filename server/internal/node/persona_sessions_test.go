@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,7 +32,7 @@ func TestPersonaStartedSessionsListAndHistory(t *testing.T) {
 		if method != "state.load" {
 			return nil, nil, false
 		}
-		return map[string]any{"sessions": map[string]sessionState{
+		return map[string]any{"sessions": map[string]recordtest.Row{
 			owned: {Launcher: "claude", Cwd: cwd, StartedAt: now.Add(-time.Hour)},
 		}}, nil, true
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -74,7 +75,7 @@ func usageStartupNodeFeatures(t *testing.T, dirs, temps bool) (*Node, <-chan []b
 	}
 	in, answers := io.Pipe()
 	w := usageStartupWriter{reports: make(chan []byte, 4), answers: answers, dirs: dirs, temps: temps}
-	n := &Node{home: home, dir: home, state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: home, state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	n.peer = rpc.New("usage-test", w)
 	go func() { _ = n.peer.Serve(context.Background(), in) }()
 	t.Cleanup(func() { n.peer.Close(io.EOF); _ = answers.Close() })
@@ -93,7 +94,7 @@ func TestUsageMeterWaitsForLauncherState(t *testing.T) {
 		t.Fatalf("reported before launcher state loaded: %s", p)
 	case <-time.After(50 * time.Millisecond):
 	}
-	n.state.merge(map[string]sessionState{"fixture-session": {Launcher: "fixture-launcher"}})
+	recordtest.Load(n.state, map[string]recordtest.Row{"fixture-session": {Launcher: "fixture-launcher"}})
 	close(ready)
 	select {
 	case p := <-reports:

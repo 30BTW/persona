@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -95,7 +96,7 @@ func TestCloseAfterExitOffersNoTokenForUncertainTerminals(t *testing.T) {
 			n, f, cwd := closeAfterExitFixture(t)
 			switch scenario {
 			case "assistant conversation":
-				n.state.put(sidB, sessionState{Launcher: "claude", Cwd: cwd, RuntimeAssistant: true})
+				recordtest.Put(n.state, sidB, recordtest.Row{Launcher: "claude", Cwd: cwd, RuntimeAssistant: true})
 				f.reply("session.snapshot", snapshot(nil, nil,
 					[]any{claudeAgent(sidB, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")},
 					[]any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)}))
@@ -154,7 +155,7 @@ func TestCloseAfterExitClosesAConfirmedOccupant(t *testing.T) {
 			}
 			want = append(want, `pane.close {"pane_id":"w1:p1"}`)
 			assertTrace(t, f.trace("pane.send_keys", "pane.close", "tab.close"), want)
-			if st, _ := n.state.get(sidA); st.StopCause != proto.StopUser {
+			if st, _ := recordtest.Get(n.state, sidA); st.StopCause != proto.StopUser {
 				t.Errorf("stop cause = %q", st.StopCause)
 			}
 		})

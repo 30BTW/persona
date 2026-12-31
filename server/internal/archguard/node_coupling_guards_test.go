@@ -15,12 +15,10 @@ import (
 	"testing"
 )
 
-// Three only-fall ratchets over the node root package (internal/node):
+// Two only-fall ratchets over the node root package (internal/node):
 //
 //   - cli_judgements: every ==, != and switch-case comparison with one CLI's name, resolved to the constant value,
 //     totalled per CLI family (not per file);
-//   - session_record_writes: func(*sessionState) closures passed directly to a stateFile update method, and whole
-//     stateFile.put calls, in two separate totals; the stateFile implementation itself is excluded;
 //   - node_glue: one-statement forwarding functions, aliases to packages under internal/node, and package-level
 //     variables only test files assign, in three totals.
 //
@@ -30,23 +28,19 @@ import (
 // not conflict. Files are read directly under the package and build tags are ignored.
 //
 // What the scans do not see: a predicate or helper whose body compares the name (two calls down), a name used as a map
-// key, a prefix/contains match, a function value stored in a variable and passed later, a put reached through an
-// interface, a selector assignment (obj.field = x), and a constant whose value the small evaluator cannot follow
-// (non-string arithmetic, iota, an unknown conversion). Only the exact CLI names and aliases in cliNameAliases count;
-// launcher or app identifiers outside that table are not CLI-family comparisons here.
+// key, a prefix/contains match, a selector assignment (obj.field = x), and a constant whose value the small evaluator
+// cannot follow (non-string arithmetic, iota, an unknown conversion). Only the exact CLI names and aliases in
+// cliNameAliases count; launcher or app identifiers outside that table are not CLI-family comparisons here.
 
 const (
 	cliJudgementsFile = "cli_judgements.txt"
-	recordWritesFile  = "session_record_writes.txt"
 	nodeGlueFile      = "node_glue.txt"
 
-	cliListPath    = "testdata/" + cliJudgementsFile
-	recordListPath = "testdata/" + recordWritesFile
-	glueListPath   = "testdata/" + nodeGlueFile
+	cliListPath  = "testdata/" + cliJudgementsFile
+	glueListPath = "testdata/" + nodeGlueFile
 
-	cliRule    = "node-cli-name-judgements-only-shrink"
-	recordRule = "session-record-writes-only-shrink"
-	glueRule   = "node-glue-only-shrink"
+	cliRule  = "node-cli-name-judgements-only-shrink"
+	glueRule = "node-glue-only-shrink"
 )
 
 // cliNameAliases maps every CLI name or alias a comparison may use to the CLI family it belongs to.
@@ -64,9 +58,6 @@ var cliNameAliases = map[string]string{
 }
 
 const (
-	recordClosuresKey = "record_closures"
-	recordPutsKey     = "record_puts"
-
 	glueForwardersKey = "forwarders"
 	glueAliasesKey    = "subpackage_aliases"
 	glueHooksKey      = "test_assigned_vars"
@@ -79,16 +70,11 @@ type ratchetKey struct {
 
 const cliWhy = "WHY the node root must not know one CLI's name: the difference belongs in that CLI's description or agentexec driver, so a new CLI needs no branch in the root."
 const cliFix = "FIX move the difference into the CLI's own package under internal/node/agentexec and the interface the session driver looks up, or remove the branch."
-const recordWhy = "WHY the root passing a mutable func(*sessionState) closure, or replacing the whole record, is a second writer of one session state; the stateFile owns every field and its rule."
 const glueWhy = "WHY migration leaves no transitional wrapper, alias or test-only writable state in the node root: each keeps the coupling alive."
 
 // ratchetKeys is the single table of registered keys and their rule/reason/fix text. Every CLI family has one, also a
 // family the registry has no row for: its first comparison fails.
 var ratchetKeys = append(cliRatchetKeys(), []ratchetKey{
-	{key: recordClosuresKey, file: recordListPath, rule: recordRule, why: recordWhy,
-		fix: "FIX give the record change a named operation on stateFile that states the field and its rule, and call that from the root."},
-	{key: recordPutsKey, file: recordListPath, rule: recordRule, why: recordWhy,
-		fix: "FIX update only the changed field through a named stateFile operation instead of replacing the whole record with put."},
 	{key: glueForwardersKey, file: glueListPath, rule: glueRule, why: glueWhy,
 		fix: "FIX move the call into the owning package and let the root use the domain operation directly; a one-line wrapper is transitional glue."},
 	{key: glueAliasesKey, file: glueListPath, rule: glueRule, why: glueWhy,
@@ -115,21 +101,15 @@ var ratchetKeyByName = func() map[string]ratchetKey {
 
 // nodeRootCounts are the totals one scan of the root package produces.
 type nodeRootCounts struct {
-	cli      map[string]int
-	closures int
-	puts     int
-	forward  int
-	aliases  int
-	hooks    int
+	cli     map[string]int
+	forward int
+	aliases int
+	hooks   int
 }
 
 // of is the total registered under key.
 func (c nodeRootCounts) of(key string) int {
 	switch key {
-	case recordClosuresKey:
-		return c.closures
-	case recordPutsKey:
-		return c.puts
 	case glueForwardersKey:
 		return c.forward
 	case glueAliasesKey:
@@ -156,15 +136,12 @@ type constValue struct {
 
 // nodeRootIndex holds the shared parse of every root file and the indexes the counters need.
 type nodeRootIndex struct {
-	sources      map[string][]byte
-	files        []parsedNodeFile
-	consts       map[string]constValue
-	fields       map[string]map[string]string
-	embedded     map[string][]string
-	stateMethods map[string]bool
-	prodVars     map[string]bool
-	assignProd   map[string]int
-	assignTest   map[string]int
+	sources    map[string][]byte
+	files      []parsedNodeFile
+	consts     map[string]constValue
+	prodVars   map[string]bool
+	assignProd map[string]int
+	assignTest map[string]int
 }
 
 var nodeRootSourcesOnce = sync.OnceValues(func() (map[string][]byte, error) {
@@ -182,14 +159,11 @@ var nodeRootIndexOnce = sync.OnceValues(func() (*nodeRootIndex, error) {
 // parseNodeRoot parses every non-test and test file once and builds the shared indexes.
 func parseNodeRoot(sources map[string][]byte) (*nodeRootIndex, error) {
 	idx := &nodeRootIndex{
-		sources:      sources,
-		consts:       map[string]constValue{},
-		fields:       map[string]map[string]string{},
-		embedded:     map[string][]string{},
-		stateMethods: map[string]bool{},
-		prodVars:     map[string]bool{},
-		assignProd:   map[string]int{},
-		assignTest:   map[string]int{},
+		sources:    sources,
+		consts:     map[string]constValue{},
+		prodVars:   map[string]bool{},
+		assignProd: map[string]int{},
+		assignTest: map[string]int{},
 	}
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		if !strings.HasSuffix(name, ".go") {
@@ -233,28 +207,6 @@ func (idx *nodeRootIndex) collectProduction(f *ast.File, imports map[string]stri
 						}
 					}
 				}
-			case token.TYPE:
-				for _, spec := range d.Specs {
-					ts := spec.(*ast.TypeSpec)
-					st, ok := ts.Type.(*ast.StructType)
-					if !ok {
-						continue
-					}
-					fields := map[string]string{}
-					var embedded []string
-					for _, fl := range st.Fields.List {
-						typeName := typeNameOf(fl.Type)
-						if len(fl.Names) == 0 {
-							embedded = append(embedded, typeName)
-							continue
-						}
-						for _, n := range fl.Names {
-							fields[n.Name] = typeName
-						}
-					}
-					idx.fields[ts.Name.Name] = fields
-					idx.embedded[ts.Name.Name] = embedded
-				}
 			case token.VAR:
 				for _, spec := range d.Specs {
 					vs := spec.(*ast.ValueSpec)
@@ -266,9 +218,6 @@ func (idx *nodeRootIndex) collectProduction(f *ast.File, imports map[string]stri
 				}
 			}
 		case *ast.FuncDecl:
-			if receiverIsStateFile(d) && methodTakesRecordClosure(d.Type) {
-				idx.stateMethods[d.Name.Name] = true
-			}
 			if d.Body != nil {
 				ast.Inspect(d.Body, func(n ast.Node) bool {
 					if a, ok := n.(*ast.AssignStmt); ok && a.Tok == token.ASSIGN {
@@ -355,10 +304,9 @@ func (idx *nodeRootIndex) counts() nodeRootCounts {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
 				if d.Body != nil {
-					inImpl := receiverIsStateFile(d)
 					ast.Inspect(d.Body, func(n ast.Node) bool {
 						if n != nil {
-							idx.visitCall(pf, n, inImpl, &out)
+							idx.visitComparison(pf, n, &out)
 						}
 						return true
 					})
@@ -367,7 +315,7 @@ func (idx *nodeRootIndex) counts() nodeRootCounts {
 			case *ast.GenDecl:
 				ast.Inspect(d, func(n ast.Node) bool {
 					if n != nil {
-						idx.visitCall(pf, n, false, &out)
+						idx.visitComparison(pf, n, &out)
 					}
 					return true
 				})
@@ -384,7 +332,7 @@ func (idx *nodeRootIndex) counts() nodeRootCounts {
 	return out
 }
 
-func (idx *nodeRootIndex) visitCall(pf parsedNodeFile, n ast.Node, inImpl bool, out *nodeRootCounts) {
+func (idx *nodeRootIndex) visitComparison(pf parsedNodeFile, n ast.Node, out *nodeRootCounts) {
 	switch x := n.(type) {
 	case *ast.BinaryExpr:
 		if x.Op != token.EQL && x.Op != token.NEQ {
@@ -400,22 +348,6 @@ func (idx *nodeRootIndex) visitCall(pf parsedNodeFile, n ast.Node, inImpl bool, 
 			if name, ok := idx.cliName(pf, e); ok {
 				out.cli[name]++
 			}
-		}
-	case *ast.CallExpr:
-		sel, ok := x.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return
-		}
-		method := sel.Sel.Name
-		if !inImpl && idx.stateMethods[method] {
-			for _, arg := range x.Args {
-				if fl, ok := arg.(*ast.FuncLit); ok && isSessionStateClosure(fl) {
-					out.closures++
-				}
-			}
-		}
-		if !inImpl && method == "put" && idx.receiverIsStateFile(pf, sel.X) {
-			out.puts++
 		}
 	}
 }
@@ -627,131 +559,6 @@ func (idx *nodeRootIndex) packageConsts(path string) (map[string]constValue, boo
 	return out, len(out) > 0
 }
 
-func receiverIsStateFile(fd *ast.FuncDecl) bool {
-	if fd.Recv == nil || len(fd.Recv.List) == 0 {
-		return false
-	}
-	return typeNameOf(fd.Recv.List[0].Type) == "stateFile"
-}
-
-func methodTakesRecordClosure(typ *ast.FuncType) bool {
-	if typ.Params == nil {
-		return false
-	}
-	for _, field := range typ.Params.List {
-		ft, ok := field.Type.(*ast.FuncType)
-		if !ok || ft.Params == nil || len(ft.Params.List) == 0 {
-			continue
-		}
-		if typeNameOf(ft.Params.List[0].Type) == "sessionState" {
-			return true
-		}
-	}
-	return false
-}
-
-func isSessionStateClosure(fl *ast.FuncLit) bool {
-	if fl.Type.Params == nil || len(fl.Type.Params.List) == 0 {
-		return false
-	}
-	return typeNameOf(fl.Type.Params.List[0].Type) == "sessionState"
-}
-
-func (idx *nodeRootIndex) receiverIsStateFile(pf parsedNodeFile, e ast.Expr) bool {
-	fd := enclosingFunc(pf.file, e)
-	locals := map[string]string{}
-	if fd != nil {
-		if fd.Recv != nil && len(fd.Recv.List) > 0 {
-			for _, n := range fd.Recv.List[0].Names {
-				locals[n.Name] = typeNameOf(fd.Recv.List[0].Type)
-			}
-		}
-		if fd.Type.Params != nil {
-			for _, field := range fd.Type.Params.List {
-				for _, n := range field.Names {
-					locals[n.Name] = typeNameOf(field.Type)
-				}
-			}
-		}
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			assign, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
-			}
-			for i, lhs := range assign.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || i >= len(assign.Rhs) {
-					continue
-				}
-				if t, ok := idx.exprTypeName(assign.Rhs[i], locals); ok {
-					locals[id.Name] = t
-				}
-			}
-			return true
-		})
-	}
-	name, ok := idx.exprTypeName(e, locals)
-	return ok && name == "stateFile"
-}
-
-func (idx *nodeRootIndex) exprTypeName(e ast.Expr, locals map[string]string) (string, bool) {
-	switch x := ast.Unparen(e).(type) {
-	case *ast.Ident:
-		if t, ok := locals[x.Name]; ok {
-			return t, true
-		}
-	case *ast.SelectorExpr:
-		base, ok := idx.exprTypeName(x.X, locals)
-		if !ok {
-			return "", false
-		}
-		return idx.fieldType(base, x.Sel.Name, map[string]bool{})
-	case *ast.IndexExpr:
-		return idx.exprTypeName(x.X, locals)
-	}
-	return "", false
-}
-
-func (idx *nodeRootIndex) fieldType(owner, field string, seen map[string]bool) (string, bool) {
-	if seen[owner] {
-		return "", false
-	}
-	seen[owner] = true
-	if t, ok := idx.fields[owner][field]; ok {
-		return t, true
-	}
-	for _, embedded := range idx.embedded[owner] {
-		if t, ok := idx.fieldType(embedded, field, seen); ok {
-			return t, true
-		}
-	}
-	return "", false
-}
-
-func enclosingFunc(f *ast.File, target ast.Expr) *ast.FuncDecl {
-	for _, decl := range f.Decls {
-		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Body == nil {
-			continue
-		}
-		found := false
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if found {
-				return false
-			}
-			if n == target {
-				found = true
-				return false
-			}
-			return true
-		})
-		if found {
-			return fd
-		}
-	}
-	return nil
-}
-
 // glueExprPackage follows selector/index/star chains to the import alias and returns its internal/ suffix.
 func glueExprPackage(e ast.Expr, imports map[string]string) string {
 	switch x := e.(type) {
@@ -775,26 +582,6 @@ func glueExprPackage(e ast.Expr, imports map[string]string) string {
 func internalSuffix(path string) string {
 	if rest, ok := strings.CutPrefix(path, serverModule+"/internal/"); ok {
 		return rest
-	}
-	return ""
-}
-
-func typeNameOf(e ast.Expr) string {
-	switch x := e.(type) {
-	case *ast.StarExpr:
-		return typeNameOf(x.X)
-	case *ast.ArrayType:
-		return typeNameOf(x.Elt)
-	case *ast.ParenExpr:
-		return typeNameOf(x.X)
-	case *ast.Ident:
-		return x.Name
-	case *ast.SelectorExpr:
-		return x.Sel.Name
-	case *ast.IndexExpr:
-		return typeNameOf(x.X)
-	case *ast.IndexListExpr:
-		return typeNameOf(x.X)
 	}
 	return ""
 }
@@ -907,16 +694,11 @@ func runRatchet(t *testing.T, now nodeRootCounts, mergeBase string) {
 	t.Helper()
 	files := map[string]string{
 		cliJudgementsFile: readTestdata(t, cliJudgementsFile),
-		recordWritesFile:  readTestdata(t, recordWritesFile),
 		nodeGlueFile:      readTestdata(t, nodeGlueFile),
 	}
 	cliAllowed, cliProblems := cliRows(files[cliJudgementsFile])
 	if len(cliProblems) != 0 {
 		t.Fatal(strings.Join(cliProblems, "; "))
-	}
-	recordAllowed, p := parseRootBaseline(recordWritesFile, files[recordWritesFile], []string{recordClosuresKey, recordPutsKey})
-	if len(p) != 0 {
-		t.Fatal(strings.Join(p, "; "))
 	}
 	glueAllowed, p := parseRootBaseline(nodeGlueFile, files[nodeGlueFile], []string{glueForwardersKey, glueAliasesKey, glueHooksKey})
 	if len(p) != 0 {
@@ -924,7 +706,6 @@ func runRatchet(t *testing.T, now nodeRootCounts, mergeBase string) {
 	}
 	allowed := map[string]int{}
 	maps.Copy(allowed, cliAllowed)
-	maps.Copy(allowed, recordAllowed)
 	maps.Copy(allowed, glueAllowed)
 
 	var baseNow nodeRootCounts
@@ -932,7 +713,7 @@ func runRatchet(t *testing.T, now nodeRootCounts, mergeBase string) {
 	if mergeBase != "" {
 		_, baseNow = baseNodeRootCounts(t, mergeBase)
 		baseAllowed = map[string]int{}
-		for _, name := range []string{cliJudgementsFile, recordWritesFile, nodeGlueFile} {
+		for _, name := range []string{cliJudgementsFile, nodeGlueFile} {
 			if text, ok := testdataAtBase(t, mergeBase, name); ok {
 				maps.Copy(baseAllowed, countRowsLenient(text))
 			}
@@ -964,6 +745,6 @@ func TestNodeCouplingRatchetsOnlyShrink(t *testing.T) {
 	t.Parallel()
 	_, now := currentNodeRootCounts(t)
 	runRatchet(t, now, domainMergeBase(t))
-	t.Logf("cli=%v record closures=%d puts=%d glue forward=%d aliases=%d hooks=%d",
-		now.cli, now.closures, now.puts, now.forward, now.aliases, now.hooks)
+	t.Logf("cli=%v glue forward=%d aliases=%d hooks=%d",
+		now.cli, now.forward, now.aliases, now.hooks)
 }

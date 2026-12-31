@@ -276,7 +276,7 @@ func TestCarryConcurrentReconnects(t *testing.T) {
 			for range 50 {
 				old := &Node{finishedSince: map[string]finishedClock{"p": {since: time.Now()}}, blockedAt: map[string]time.Time{"b": time.Now()}, agentTerms: map[string]string{"t": "s"}}
 				c.handOver(old)
-				next := &Node{state: newState()}
+				next := &Node{state: newRecords()}
 				c.adopt(next)
 			}
 		}()

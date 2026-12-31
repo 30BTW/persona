@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/resident/listpush"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"pgregory.net/rapid"
@@ -54,7 +55,7 @@ func TestStopRPCPersistsItsProvenance(t *testing.T) {
 			provenanceHerdr(n)
 			withStop(t, 1, 50*time.Millisecond)
 			cwd := mkdir(t, filepath.Join(home, "project"))
-			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", AppMode: "plan",
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", AppMode: "plan",
 				StartedAt: time.Now().Add(-time.Hour)})
 			status := proto.StatusIdle
 			if tc.name == "supervision timeout stop" {
@@ -67,7 +68,7 @@ func TestStopRPCPersistsItsProvenance(t *testing.T) {
 			if _, err := request(t, n, tc.method, tc.params); err != nil {
 				t.Fatal(err)
 			}
-			st, _ := n.state.get(sidA)
+			st, _ := recordtest.Get(n.state, sidA)
 			if st.StopCause != tc.want || st.AppMode != "plan" || st.Launcher != "claude" {
 				t.Fatalf("stop lost its provenance or launch constraints: %+v", st)
 			}
@@ -98,8 +99,8 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 			provenanceHerdr(n)
 			n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
 			cwd := mkdir(t, filepath.Join(home, "project"))
-			initial := sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle, StopCauseAt: 1}
-			n.state.put(sidA, initial)
+			initial := recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle, StopCauseAt: 1}
+			recordtest.Put(n.state, sidA, initial)
 			seedLiveAgent(n, sidA, host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1"})
 			var logs strings.Builder
 			n.logger = log.New(&logs, "", 0)
@@ -118,19 +119,19 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 				case "timestamp":
 					row.StopCauseAt--
 				case "version":
-					cause, at, _ := n.state.stopStamp(sidA)
-					n.state.stopped(sidA, cause)
+					cause, at, _ := n.state.StopStamp(sidA)
+					n.state.Stopped(sidA, cause)
 					row.StopCause, row.StopCauseAt = cause, at
 				case "running":
 					n.recordRunning(sidA)
 				case "error":
 					return nil, errors.New("store unavailable")
 				}
-				return map[string]any{"sessions": map[string]sessionState{sidA: row}}, nil
+				return map[string]any{"sessions": map[string]recordtest.Row{sidA: row}}, nil
 			}, func(event string, data json.RawMessage) {
 				if event == "state.put" && tc.failure != "stale" {
 					var put struct {
-						State sessionState `json:"state"`
+						State recordtest.Row `json:"state"`
 					}
 					if err := json.Unmarshal(data, &put); err != nil {
 						t.Error(err)
@@ -140,7 +141,7 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 					mu.Unlock()
 				}
 			})
-			n.state.persist = n.persistState
+			n.state.Connect(n.persistState, nil)
 			f.reset()
 			params := map[string]any{"session_id": sidA}
 			if tc.method == "session.start" {
@@ -170,9 +171,9 @@ func TestUserCloseEntryPointsHoldRecoveryLock(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			n, _, cwd := actionNode(t)
 			provenanceHerdr(n)
-			n.state.put(actionSession, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle})
+			recordtest.Put(n.state, actionSession, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle})
 			observed := false
-			n.state.persist = func(id string, st sessionState) {
+			recordtest.OnSave(n.state, func(id string, st recordtest.Row) {
 				if id != actionSession || st.StopCause != proto.StopUser {
 					return
 				}
@@ -181,7 +182,7 @@ func TestUserCloseEntryPointsHoldRecoveryLock(t *testing.T) {
 					release()
 					t.Error("user closure did not serialize with guarded recovery")
 				}
-			}
+			})
 			if _, err := request(t, n, action, map[string]any{
 				"session_id": actionSession, "pane": "w1:p1", "close_terminal": true,
 			}); err != nil {
@@ -199,7 +200,7 @@ func TestUnconfirmedAutomaticStopDoesNotGrantRecovery(t *testing.T) {
 	provenanceHerdr(n)
 	withStop(t, 1, 20*time.Millisecond)
 	cwd := mkdir(t, filepath.Join(home, "project"))
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle})
 	seedLiveAgent(n, sidA, host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1",
 		WorkspaceID: "w1", AgentStatus: proto.StatusIdle})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
@@ -236,7 +237,7 @@ func TestRestartStatusDoesNotAuthorizeUnknownStopCause(t *testing.T) {
 			n, _, home := herdrNode(t)
 			provenanceHerdr(n)
 			cwd := mkdir(t, filepath.Join(home, "project"))
-			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", AppMode: "plan",
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", AppMode: "plan",
 				StartedAt: n.boot.node.Add(-time.Hour), StopCause: tc.cause})
 			writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour), `{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"hi"},"uuid":"u1"}`,
 				`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`+strings.Repeat("done ", 600)+`"}]},"uuid":"a1","parentUuid":"u1"}`)
@@ -247,7 +248,7 @@ func TestRestartStatusDoesNotAuthorizeUnknownStopCause(t *testing.T) {
 			if c := r.Capabilities; r.State+r.PaneID+r.SourceKind+r.Host != "" || !c.Read || !c.Terminal || c.Send || c.Interrupt || c.Approve || c.Attach {
 				t.Fatalf("the update's wait cannot tell it stopped: state=%q pane=%q source=%q host=%q %+v", r.State, r.PaneID, r.SourceKind, r.Host, c)
 			}
-			if st, _ := n.state.get(sidA); st.StopCause != tc.cause || st.AppMode != "plan" {
+			if st, _ := recordtest.Get(n.state, sidA); st.StopCause != tc.cause || st.AppMode != "plan" {
 				t.Fatalf("restart classification changed authorization: %+v", st)
 			}
 		})
@@ -257,9 +258,9 @@ func TestRestartStatusDoesNotAuthorizeUnknownStopCause(t *testing.T) {
 func TestRunningObservationRevokesOldResumeEligibility(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	for _, cause := range []proto.StopCause{proto.StopIdle, proto.StopTaskCompleted, proto.StopRestart, proto.StopUser} {
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: "/work/project", AppMode: "plan", StopCause: cause})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: "/work/project", AppMode: "plan", StopCause: cause})
 		n.observedRunning(sidA)
-		st, _ := n.state.get(sidA)
+		st, _ := recordtest.Get(n.state, sidA)
 		if st.StopCause != proto.StopUnknown || st.AppMode != "plan" {
 			t.Fatalf("running observation left stale eligibility: %+v", st)
 		}
@@ -268,7 +269,7 @@ func TestRunningObservationRevokesOldResumeEligibility(t *testing.T) {
 
 func TestRunningObservationCannotEraseAnInFlightUserClose(t *testing.T) {
 	n, _, _ := herdrNode(t)
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: "/work/project", StopCause: proto.StopUser})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: "/work/project", StopCause: proto.StopUser})
 	release := n.execution().Recovery().Take(sidA)
 	n.observedRunning(sidA)
 	cause := n.stopCause(sidA)
@@ -280,16 +281,16 @@ func TestRunningObservationCannotEraseAnInFlightUserClose(t *testing.T) {
 
 func TestAcceptedAssistantInputKeepsNewerStop(t *testing.T) {
 	n, _, _ := herdrNode(t)
-	n.state.put(sidA, sessionState{Launcher: "claude"})
-	n.state.stopped(sidA, proto.StopExit)
-	before, _ := n.state.get(sidA)
-	n.state.stopped(sidA, proto.StopUser)
-	stopped, _ := n.state.get(sidA)
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude"})
+	n.state.Stopped(sidA, proto.StopExit)
+	before, _ := recordtest.Get(n.state, sidA)
+	n.state.Stopped(sidA, proto.StopUser)
+	stopped, _ := recordtest.Get(n.state, sidA)
 
 	before.AppMode = "plan"
-	n.state.put(sidA, before)
-	n.state.acceptInput(sidA, before.StopCauseAt, false, "")
-	after, _ := n.state.get(sidA)
+	recordtest.Put(n.state, sidA, before)
+	n.state.AcceptInput(sidA, before.StopCauseAt, false, "")
+	after, _ := recordtest.Get(n.state, sidA)
 	if after.StopCause != proto.StopUser || after.StopCauseAt != stopped.StopCauseAt || after.AppMode != "plan" {
 		t.Fatalf("accepting the input lost the newer Stop or its updated mode: %+v", after)
 	}
@@ -298,11 +299,11 @@ func TestAcceptedAssistantInputKeepsNewerStop(t *testing.T) {
 	cut := &assistantwire.RewindCut{From: "from", Last: "last", Keep: true}
 	after.PendingRewindAnchor, after.PendingRewindCutUUID, after.PendingRewindCut = "anchor", "from", cut
 	after.RewindHeld = []assistantwire.RewindHeld{{ID: "in"}, {ID: "behind"}}
-	n.state.put(sidA, after)
-	var puts []sessionState
-	n.state.persist = func(_ string, v sessionState) { puts = append(puts, v) }
-	n.state.acceptInput(sidA, after.StopCauseAt, true, "in")
-	n.state.acceptInput(sidA, after.StopCauseAt, false, "in") // settled already
+	recordtest.Put(n.state, sidA, after)
+	var puts []recordtest.Row
+	recordtest.OnSave(n.state, func(_ string, v recordtest.Row) { puts = append(puts, v) })
+	n.state.AcceptInput(sidA, after.StopCauseAt, true, "in")
+	n.state.AcceptInput(sidA, after.StopCauseAt, false, "in") // settled already
 	if len(puts) != 1 || puts[0].StopCause != proto.StopUnknown || puts[0].StopCauseAt <= after.StopCauseAt || puts[0].PendingRewindAnchor != "" ||
 		puts[0].PendingRewindCut != nil || !slices.Equal(puts[0].RewindCuts, []assistantwire.RewindCut{*cut}) || len(puts[0].RewindHeld) != 1 || puts[0].RewindHeld[0].ID != "behind" {
 		t.Fatalf("accepting a held message after a rewind wrote %+v", puts)
@@ -326,7 +327,7 @@ func TestGuardedResumeRejectsStaleRowsAndPermissionOverrides(t *testing.T) {
 			n, f, _ := keptAgent(t)
 			provenanceHerdr(n)
 			n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
-			n.state.stopped(sidA, tc.cause)
+			n.state.Stopped(sidA, tc.cause)
 			_, err := request(t, n, "session.start", map[string]any{
 				"resume_session_id": sidA, "resume_automatic": true, "prompt": "Continue the assigned task",
 				"permission_mode": tc.mode, "launcher": tc.launcher,
@@ -347,8 +348,8 @@ func TestGuardedResumeRejectsStaleRowsAndPermissionOverrides(t *testing.T) {
 		n, f, _ := keptAgent(t)
 		provenanceHerdr(n)
 		n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
-		n.state.update(sidA, func(st *sessionState) bool { st.Pane = "w1:p1"; return true })
-		n.state.stopped(sidA, proto.StopIdle)
+		recordtest.Edit(n.state, sidA, func(st *recordtest.Row) bool { st.Pane = "w1:p1"; return true })
+		n.state.Stopped(sidA, proto.StopIdle)
 		cached := proto.Session{SessionID: sidA, Agent: "claude", Host: proto.EngineHerdr, Status: proto.StatusOffline,
 			Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: n.stopCause(sidA)}}
 		if err := n.close(t.Context(), sidA); err != nil {
@@ -375,7 +376,7 @@ func TestClosingStoppedTerminalsRecordsUserIntent(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			n, _, _ := keptAgent(t)
 			provenanceHerdr(n)
-			n.state.stopped(sidA, proto.StopIdle)
+			n.state.Stopped(sidA, proto.StopIdle)
 			switch action {
 			case "pane":
 				if err := n.closePane(t.Context(), "w1:p1"); err != nil {
@@ -410,7 +411,7 @@ func TestClosingStoppedTerminalsRecordsUserIntent(t *testing.T) {
 func TestOwnerResumeStillUsesItsExplicitPathAfterUserStop(t *testing.T) {
 	n, f, _ := keptAgent(t)
 	provenanceHerdr(n)
-	n.state.stopped(sidA, proto.StopUser)
+	n.state.Stopped(sidA, proto.StopUser)
 	n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
 	// The scripted shell does not launch Claude; reaching its resume command is the boundary under test.
 	_, _ = request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
@@ -430,7 +431,7 @@ func TestOwnerResumeStillUsesItsExplicitPathAfterUserStop(t *testing.T) {
 func TestSupervisorResumesAnUnknownStop(t *testing.T) {
 	n, f, _ := keptAgent(t)
 	provenanceHerdr(n)
-	n.state.stopped(sidA, proto.StopUnknown)
+	n.state.Stopped(sidA, proto.StopUnknown)
 	n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
 	// The scripted shell does not launch Claude; reaching its resume command is the boundary under test.
 	_, err := request(t, n, "session.start", map[string]any{
@@ -456,11 +457,11 @@ func TestResumeStartsSettle(t *testing.T) {
 	n, _, _ := keptAgent(t)
 	provenanceHerdr(n)
 	n.uncertainResumes.BeginResume(sidA, time.Now())(errors.New("no answer"))
-	n.state.stopped(sidA, proto.StopUnknown)
+	n.state.Stopped(sidA, proto.StopUnknown)
 	if err := n.supervisorResumeAllowed(sidA, "", ""); err == nil {
 		t.Fatal("the assistant's resume went while an uncertain one was settling")
 	}
-	n.state.stopped(sidA, proto.StopCompactFailed) // the resumed Agent quit while it was compacted: known since
+	n.state.Stopped(sidA, proto.StopCompactFailed) // the resumed Agent quit while it was compacted: known since
 	if err := n.supervisorResumeAllowed(sidA, "", ""); err != nil {
 		t.Fatalf("a stop recorded after the resume was held off: %v", err)
 	}
@@ -468,20 +469,20 @@ func TestResumeStartsSettle(t *testing.T) {
 
 // An input that came while a stop waited for its write is before the stop, and before the stop taken back.
 func TestAStopIsLaterThanWhatItWaitedFor(t *testing.T) {
-	s, at := newState(), int64(0)
-	s.Sessions[sidA] = sessionState{Launcher: "claude"}
+	s, at := newRecords(), int64(0)
+	recordtest.Set(s, sidA, recordtest.Row{Launcher: "claude"})
 	for i, write := range []func(){
-		func() { at, _ = s.stopped(sidA, proto.StopUser) },
-		func() { s.restoreStopCause(sidA, proto.StopUnknown, proto.StopUser, at) },
+		func() { at, _ = s.Stopped(sidA, proto.StopUser) },
+		func() { s.RestoreStopCause(sidA, proto.StopUnknown, proto.StopUser, at) },
 	} {
-		s.persistMu.Lock()
+		release := recordtest.HoldWrites(s)
 		done := make(chan struct{})
 		go func() { defer close(done); write() }()
-		waitFor(t, "the stop to wait", func() bool { return goroutineAt("sync.Mutex.Lock", "node.(*stateFile).update(") })
+		waitFor(t, "the stop to wait", func() bool { return goroutineAt("sync.Mutex.Lock", "record.(*Store).update(") })
 		input := time.Now().UnixNano()
-		s.persistMu.Unlock()
+		release()
 		<-done
-		if st, _ := s.get(sidA); st.StopCauseAt < input {
+		if st, _ := recordtest.Get(s, sidA); st.StopCauseAt < input {
 			t.Fatalf("write %d is %d ns before the input", i, input-st.StopCauseAt)
 		}
 	}
@@ -493,7 +494,7 @@ func TestResumeConsumesItsPreviousStopEvenWhenStartFails(t *testing.T) {
 			n, f, _ := keptAgent(t)
 			provenanceHerdr(n)
 			n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
-			n.state.stopped(sidA, proto.StopIdle)
+			n.state.Stopped(sidA, proto.StopIdle)
 			_, _ = request(t, n, "session.start", map[string]any{
 				"resume_session_id": sidA, "resume_automatic": automatic,
 			})
@@ -528,7 +529,7 @@ func TestGuardedCodexResumeKeepsItsOriginalReadOnlyMode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rollout-2026-11-02T10-00-00-"+startThread+".jsonl"), append(meta, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(startThread, sessionState{Launcher: "cx", Cwd: cwd, Model: "gpt-7", AppMode: "plan", StopCause: proto.StopIdle})
+	recordtest.Put(n.state, startThread, recordtest.Row{Launcher: "cx", Cwd: cwd, Model: "gpt-7", AppMode: "plan", StopCause: proto.StopIdle})
 	f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "project"}}})
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
@@ -558,7 +559,7 @@ func TestGuardedCodexResumeKeepsItsOriginalReadOnlyMode(t *testing.T) {
 		!strings.Contains(args, "--model gpt-7") || !strings.Contains(args, "resume "+startThread) {
 		t.Fatalf("guarded resume changed the original constraints: %s", args)
 	}
-	if st, _ := n.state.get(startThread); st.AppMode != "plan" || st.Launcher != "cx" {
+	if st, _ := recordtest.Get(n.state, startThread); st.AppMode != "plan" || st.Launcher != "cx" {
 		t.Fatalf("stored permissions changed: %+v", st)
 	}
 }
@@ -567,7 +568,7 @@ func TestA2AWakeOnlyResumesTheStoppedSession(t *testing.T) {
 	n, f, _ := keptAgent(t)
 	provenanceHerdr(n)
 	n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
-	n.state.stopped(sidA, proto.StopIdle)
+	n.state.Stopped(sidA, proto.StopIdle)
 	// An ordinary start with these overrides would fail the automatic resume guard.
 	_, err := request(t, n, "session.a2a.wake", map[string]any{
 		"session_id": sidA, "text": "Continue", "launcher": "other", "permission_mode": "other",
@@ -593,7 +594,7 @@ type closeCauseNode struct {
 	h      *runtimeConn
 	answer func() error // the plugin's, to the first close
 	load   func() error // the hub's, to the read back of a stop
-	hub    sessionState
+	hub    recordtest.Row
 	drop   func() // the plugin's connection
 }
 
@@ -616,22 +617,22 @@ func newCloseCauseNode(t rapid.TB, conn, record proto.StopCause) (*closeCauseNod
 		}
 		return map[string]any{"ok": true}, nil
 	})
-	c.Node = &Node{state: newState(), runtimes: newRuntimeRegistry(), logger: log.New(io.Discard, "", 0), listPush: listpush.Coalescer{}}
+	c.Node = &Node{state: newRecords(), runtimes: newRuntimeRegistry(), logger: log.New(io.Discard, "", 0), listPush: listpush.Coalescer{}}
 	hub, dropHub := closeCausePeer(func(_ context.Context, method string, _ json.RawMessage) (any, error) {
 		if method != "state.load" {
 			return nil, nil
 		}
 		err := c.load()
-		return map[string]any{"sessions": map[string]sessionState{closeCauseID: c.hub}}, err
+		return map[string]any{"sessions": map[string]recordtest.Row{closeCauseID: c.hub}}, err
 	})
 	c.peer, c.drop = hub, drop
-	c.state.persist = func(_ string, v sessionState) {
+	recordtest.OnSave(c.state, func(_ string, v recordtest.Row) {
 		if old := c.hub; old.StopCauseAt > v.StopCauseAt ||
 			old.StopCauseAt == v.StopCauseAt && old.StopCause == proto.StopUser && v.StopCause != proto.StopUser {
 			v.StopCause, v.StopCauseAt = old.StopCause, old.StopCauseAt
 		}
 		c.hub = v
-	}
+	})
 	c.h = c.runtimes.add(plugin)
 	c.h.ready, c.h.sessionsListed, c.h.profileGen = true, true, 1
 	c.h.hello.Name, c.h.hello.Caps.Close = "rt", true
@@ -643,7 +644,7 @@ func newCloseCauseNode(t rapid.TB, conn, record proto.StopCause) (*closeCauseNod
 		c.h.setStopCause(closeCauseID, conn)
 	}
 	if record != noCause {
-		c.state.put(closeCauseID, sessionState{Launcher: "claude", StopCause: record, StopCauseAt: closeCauseAt})
+		recordtest.Put(c.state, closeCauseID, recordtest.Row{Launcher: "claude", StopCause: record, StopCauseAt: closeCauseAt})
 	}
 	return c, func() { drop(); dropHub() }
 }
@@ -655,13 +656,13 @@ func (c *closeCauseNode) causes(t rapid.TB) (conn, record proto.StopCause) {
 	if !ok {
 		conn = noCause
 	}
-	st, ok := c.state.get(closeCauseID)
+	st, ok := recordtest.Get(c.state, closeCauseID)
 	if !ok {
 		return conn, noCause
 	}
-	again := newState()
-	again.merge(map[string]sessionState{closeCauseID: c.hub})
-	if got, _ := again.get(closeCauseID); got.StopCause != st.StopCause || got.StopCauseAt != st.StopCauseAt {
+	again := newRecords()
+	recordtest.Load(again, map[string]recordtest.Row{closeCauseID: c.hub})
+	if got, _ := recordtest.Get(again, closeCauseID); got.StopCause != st.StopCause || got.StopCauseAt != st.StopCauseAt {
 		t.Fatalf("the hub has %#v@%d, the record %#v@%d", got.StopCause, got.StopCauseAt, st.StopCause, st.StopCauseAt)
 	}
 	return conn, st.StopCause
@@ -677,7 +678,7 @@ func TestFailedUserCloseKeepsRecordedCause(t *testing.T) {
 	if conn, got := c.causes(t); conn != noCause || got != proto.StopIdle {
 		t.Fatalf("connection %#v, record %#v; want none and idle", conn, got)
 	}
-	if st, _ := c.state.get(closeCauseID); st.StopCauseAt <= closeCauseAt {
+	if st, _ := recordtest.Get(c.state, closeCauseID); st.StopCauseAt <= closeCauseAt {
 		t.Fatalf("the stop went back to version %d", st.StopCauseAt)
 	}
 }

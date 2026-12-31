@@ -26,8 +26,8 @@ func (n *Node) recordedRuntimeSessionCwd(session string) string {
 		return ""
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(session); ok && st.Cwd != "" {
-			return st.Cwd
+		if st, ok := n.state.Get(session); ok && st.Cwd() != "" {
+			return st.Cwd()
 		}
 	}
 	if n.runtimes != nil {

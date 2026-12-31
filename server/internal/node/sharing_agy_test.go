@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -48,7 +49,7 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
-	n := &Node{home: home, state: newState()}
+	n := &Node{home: home, state: newRecords()}
 
 	const (
 		cliConvID     = "a0000000-0000-4000-8000-000000000001"
@@ -161,7 +162,7 @@ func TestShareProjectionAgyCLIAndDesktop(t *testing.T) {
 	const convID2 = "a0000000-0000-4000-8000-000000000002"
 	const sessionID2 = "agy-" + convID2
 	agyFullTestFile(t, n.agyDataRoot(), convID2, turn1)
-	n.state.put(sessionID2, sessionState{Incarnation: "recorded-inc"})
+	recordtest.Put(n.state, sessionID2, recordtest.Row{Incarnation: "recorded-inc"})
 	inspected := shareProjectionCall(t, n, devicewire.ShareProjectionRequest{
 		Inspect:     true,
 		SessionID:   wireids.SessionID(sessionID2),
@@ -226,7 +227,7 @@ func TestShareProjectionAgyRefusals(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
-	n := &Node{home: home, state: newState()}
+	n := &Node{home: home, state: newRecords()}
 
 	turn := `{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Synthetic answer"}` + "\n"
 
@@ -277,7 +278,7 @@ func TestShareProjectionAgyRefusals(t *testing.T) {
 	const scopedID = "b0000000-0000-4000-8000-000000000005"
 	agyFullTestFile(t, n.agyDataRoot(), scopedID, turn)
 	agyFullTestFile(t, n.agyDesktopDataRoot(), scopedID, turn)
-	scoped := &Node{home: home, state: newState(), sessionScope: &nodeSessionScope{dir: t.TempDir()}}
+	scoped := &Node{home: home, state: newRecords(), sessionScope: &nodeSessionScope{dir: t.TempDir()}}
 	if got := shareProjectionCall(t, scoped, devicewire.ShareProjectionRequest{SessionID: wireids.SessionID("agy-" + scopedID), Incarnation: "inc-1"}); got.Complete || got.Reason != "source_unsupported" {
 		t.Fatalf("scoped node exposed agy CLI transcript: %+v", got)
 	}

@@ -13,7 +13,7 @@ import (
 // Node RPC's source field already names a screen source. Provenance must use a
 // distinct optional request key so older nodes still decode automated sends.
 func TestMessageSourceRequestCompatibility(t *testing.T) {
-	n := &Node{state: newState()}
+	n := &Node{state: newRecords()}
 	source := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conversation-1", Title: "Research"}
 	params, err := json.Marshal(map[string]any{"text": prompts.MessageSourceText("Read the result.", source), "message_source": source})
 	if err != nil {

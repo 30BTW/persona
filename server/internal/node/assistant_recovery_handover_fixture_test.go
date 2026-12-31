@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -79,7 +80,7 @@ func sendsStop(t *testing.T, n *Node, id string) *syncBuffer {
 	t.Helper()
 	logs := &syncBuffer{}
 	n.logger = log.New(logs, "", 0)
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true})
 	modelProbeCache.Lock()
 	defer modelProbeCache.Unlock()
 	for _, model := range []string{"primary-model", "fallback-model", "second-fallback"} {
@@ -368,17 +369,22 @@ func TestAnAttemptThatHungThroughATakeOverEndsItsTurn(t *testing.T) {
 			t.Fatal("the next connection did not take the process over")
 		}
 		follows, over := func() { t.Cleanup(b.failTurn(p).Ended) }, make(chan struct{})
-		gate := map[string]sync.Locker{"followed late": &b.mu, "followed late, no model left": &b.mu, "followed as it ends": &b.state.mu}[name]
-		if gate != nil {
-			gate.Lock() // which the attempt that hung needs next: to end the chain, or to record that it ended
+		// release lets go of what the attempt that hung needs next: to end the chain, or to record that it ended.
+		var release func()
+		if name == "followed as it ends" { // the main conversation's record says so
+			recordtest.Set(b.state, id, recordtest.Row{Launcher: "claude", OriginKnown: true, IsMain: true})
+			release = recordtest.HoldWrites(b.state)
+		} else if strings.HasPrefix(name, "followed late") {
+			b.mu.Lock()
+			release = b.mu.Unlock
 		} else if followed {
 			follows()
 		}
 		go func() { defer close(over); a.runAssistantRecovery(p, attempt) }()
-		if gate != nil {
+		if release != nil {
 			waitForTaskGoroutine(t, "sync.Mutex.Lock", "node.(*Node).finishAssistantRecovery(")
 			follows()
-			gate.Unlock()
+			release()
 		}
 		<-over
 		if strings.Contains(logs.String(), "stopped on primary-model") == noModel || (b.recoveries().Of(id) != nil) != followed || p.Turning() != followed || p.Stopped() {

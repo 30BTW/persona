@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -113,7 +114,10 @@ func reviewFixture(t *testing.T, setup codexapptest.ReviewSetup) codexapptest.Re
 		Status: func(key proto.StartIdempotencyKey) (proto.StartStatus, error) {
 			return n.startRequestStatus(t.Context(), key)
 		},
-		Receipt: func() (string, string) { st, _ := n.state.get(startThread); return st.AppMode, st.StartOpID },
+		Receipt: func() (string, string) {
+			st, _ := recordtest.Get(n.state, startThread)
+			return st.AppMode, st.StartOpID
+		},
 		Replace: func() {
 			f.reply("agent.get", map[string]any{"agent": agentOf("claude", "", proto.StatusIdle, reviewPane, "w1:t2", "w1", cwd, "")})
 		},
@@ -281,7 +285,7 @@ func TestCodexReviewOrcaReadOnlyTask(t *testing.T) {
 	if s := decodeSessions(t, []any{res["session"]})[0]; s.SessionID != startThread || launched.Load() != 1 || continued.Load() != 1 || len(hub.interactions()) != 1 || len(f.handlerErrors) != 0 {
 		t.Fatalf("session=%v launches=%d choices=%d errors=%v", s, launched.Load(), continued.Load(), f.handlerErrors)
 	}
-	if st, _ := n.state.get(startThread); st.AppMode != proto.ModePlan || st.StartOpID != string(key) {
+	if st, _ := recordtest.Get(n.state, startThread); st.AppMode != proto.ModePlan || st.StartOpID != string(key) {
 		t.Fatalf("mode=%s op=%s", st.AppMode, st.StartOpID)
 	}
 	assertNoOrcaSettingsMutations(t, f.o)

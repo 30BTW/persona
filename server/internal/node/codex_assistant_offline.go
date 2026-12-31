@@ -33,12 +33,12 @@ func (n *Node) resolvedCodexAssistantDir(id, storedCwd string, pass *codexRound)
 	if n.state == nil || n.codices == nil || !validID(id) || n.sessionListingPending.Load() {
 		return ""
 	}
-	current, ok := n.state.get(id)
-	if !ok || !current.canRestoreCodexAssistant() {
+	current, ok := n.state.Get(id)
+	if !ok || !current.CanRestoreCodexAssistant() {
 		return ""
 	}
-	if current.Cwd != "" {
-		return n.resolvedCodexAssistantDir(id, current.Cwd, pass)
+	if current.Cwd() != "" {
+		return n.resolvedCodexAssistantDir(id, current.Cwd(), pass)
 	}
 	manager := n.assistantManagerID.Load()
 	if manager != nil && *manager == "" || manager == nil && n.sessionScope == nil {
@@ -66,7 +66,7 @@ func (n *Node) resolvedCodexAssistantDir(id, storedCwd string, pass *codexRound)
 	if source.home == "" && n.registerCanonicalCodex(rollout.home, rollout.thread, rollout.path) != id {
 		return ""
 	}
-	return n.state.reuseCodexDirectory(id, cwd, current.CreationID, current.Incarnation, current.TodoCreationID, manager, n.assistantManagerID.Load)
+	return n.state.ReuseCodexDirectory(id, cwd, current.CreationID(), current.Incarnation(), current.TodoCreationID(), manager, n.assistantManagerID.Load)
 }
 
 func (n *Node) checkAssistantDir(cwd string, manager *string) error {
@@ -97,20 +97,12 @@ func (n *Node) checkLiveAssistantDir(ref nodeassistant.Ref) error {
 	return nil
 }
 
-func (n *Node) codexAssistantResumeDir(id string, st sessionState) (string, error) {
-	cwd := st.Cwd
+func (n *Node) codexAssistantResumeDir(id string, st record.View) (string, error) {
+	cwd := st.Cwd()
 	if cwd == "" {
-		cwd = n.resolvedCodexAssistantDir(id, st.Cwd, nil)
+		cwd = n.resolvedCodexAssistantDir(id, st.Cwd(), nil)
 	}
 	return cwd, n.checkAssistantDir(cwd, n.assistantManagerID.Load())
-}
-
-func (v sessionState) canRestoreCodexAssistant() bool {
-	return record.NewCodexRestoreCheck(
-		v.Pane, v.PersonaTab, v.OrcaTerminal != nil, v.OrcaBackendWorkspace, v.RuntimeAssistant,
-		v.EngineRuntime, v.LaunchTranscript, v.RemoteAgent, v.ExternalResume, v.IsSubagent,
-		v.SegmentRetired, v.SideOf, v.RoundForkOf, v.Launcher,
-	).Allows()
 }
 
 func (n *Node) offlineCodexAssistantSource(id string, src codexSource, pass *rolloutRound) codexSource {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -39,7 +40,7 @@ func TestPersonaBoundCodexPaneStaysWritableUnderUnindexedTitle(t *testing.T) {
 		rf.mu.Unlock()
 
 		n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
-		n.state.put(remoteRaw, sessionState{Pane: "w1:p1", Cwd: cwd})
+		recordtest.Put(n.state, remoteRaw, recordtest.Row{Pane: "w1:p1", Cwd: cwd})
 		// Host reports agent=="codex" without agent_session, with an unindexed "<title> | <repo>" pane title.
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
 			agentOf("codex", "", proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, "Unindexed summary | repo"),
@@ -75,7 +76,7 @@ func TestPersonaBoundCodexPaneStaysWritableUnderUnindexedTitle(t *testing.T) {
 		writeRollout(t, n.home, remoteRaw, cwd, now, now, activeRolloutEvent(now, "task_started"))
 
 		n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
-		n.state.put(remoteRaw, sessionState{Pane: "w1:p9", Cwd: cwd})
+		recordtest.Put(n.state, remoteRaw, recordtest.Row{Pane: "w1:p9", Cwd: cwd})
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
 			agentOf("codex", "", proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, "Unindexed summary | repo"),
 		}, nil))

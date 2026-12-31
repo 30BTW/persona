@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -201,7 +202,7 @@ func TestAgySkillCatalogScopeIsolationAndManagedLauncher(t *testing.T) {
 	// Existing agy assistant session: GET /assistant/skills omits launcher when SourceKind == runtime,
 	// and must produce the same bound IDs as send-time resolution (even if session state was forgotten).
 	const sid = "agy-11111111-2222-3333-4444-555555555555"
-	n.state.put(sid, sessionState{Cwd: cwd, Launcher: agyAgent})
+	recordtest.Put(n.state, sid, recordtest.Row{Cwd: cwd, Launcher: agyAgent})
 	if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{
 		{SessionID: sid, Cwd: cwd, Status: proto.StatusIdle},
 	}}); err != nil {
@@ -223,7 +224,7 @@ func TestAgySkillCatalogScopeIsolationAndManagedLauncher(t *testing.T) {
 	}
 
 	// Even after state is cleared, runtime ownership resolves to agy consistently.
-	n.state.put(sid, sessionState{Cwd: cwd})
+	recordtest.Put(n.state, sid, recordtest.Row{Cwd: cwd})
 	afterReset, err := n.skillCatalog(context.Background(), skillCatalogRequest{
 		Owner:     req.Owner,
 		Machine:   n.machineID,
@@ -394,11 +395,11 @@ func TestAgySkillCatalogRejectsUnsupportedRuntimesAndGuests(t *testing.T) {
 
 	// Guest session recorded in state.
 	const guestID = "550e8400-e29b-41d4-a716-446655440000"
-	n.state.put(guestID, sessionState{Cwd: cwd, Launcher: "claude", Guest: []string{"ask_user"}})
+	recordtest.Put(n.state, guestID, recordtest.Row{Cwd: cwd, Launcher: "claude", Guest: []string{"ask_user"}})
 
 	// Existing Claude assistant session.
 	const claudeID = "550e8400-e29b-41d4-a716-446655440001"
-	n.state.put(claudeID, sessionState{Cwd: cwd, Launcher: "claude"})
+	recordtest.Put(n.state, claudeID, recordtest.Row{Cwd: cwd, Launcher: "claude"})
 
 	cases := []struct {
 		name string
@@ -470,7 +471,7 @@ func TestAgyConnectedPreservesBuiltinUUIDSessionWithOmittedLauncher(t *testing.T
 		"---\nname: agy-only\ndescription: Agy skill\n---\nInstructions\n")
 
 	const claudeID = "550e8400-e29b-41d4-a716-446655440010"
-	n.state.put(claudeID, sessionState{Cwd: cwd, Launcher: "claude", ConfigDir: profile})
+	recordtest.Put(n.state, claudeID, recordtest.Row{Cwd: cwd, Launcher: "claude", ConfigDir: profile})
 
 	// Omitting launcher on an existing UUID Claude session while an agy runtime is connected
 	// must stay on the built-in Claude catalog path and resolve consistently on send.
@@ -499,7 +500,7 @@ func TestAgyConnectedPreservesBuiltinUUIDSessionWithOmittedLauncher(t *testing.T
 	// A UUID Claude session whose saved state uses a managed Claude launcher must also keep the built-in path.
 	n.setManaged([]proto.ManagedLauncher{{Name: "gw-claude", Agent: "claude"}})
 	const managedClaudeID = "550e8400-e29b-41d4-a716-446655440011"
-	n.state.put(managedClaudeID, sessionState{Cwd: cwd, Launcher: "gw-claude", ConfigDir: profile})
+	recordtest.Put(n.state, managedClaudeID, recordtest.Row{Cwd: cwd, Launcher: "gw-claude", ConfigDir: profile})
 	managedCatalog, err := n.skillCatalog(context.Background(), skillCatalogRequest{
 		Owner:     "helper-a",
 		Machine:   n.machineID,

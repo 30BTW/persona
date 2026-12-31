@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -115,11 +116,11 @@ func TestEngineSwitchClaudePlanToAgyDoesNotEscalateBypass(t *testing.T) {
 func TestEngineSwitchReadonlyCodexToAgyDoesNotEscalateBypass(t *testing.T) {
 	n, f, _, cwd, _ := codexSwitchNode(t)
 	withAgyLauncher(t)
-	n.state.update(sidB, func(v *sessionState) bool {
+	recordtest.Edit(n.state, sidB, func(v *recordtest.Row) bool {
 		v.AppMode, v.DispatchReadonly = proto.ModeBypass, true
 		return true
 	})
-	n.state.queueSwitch(sidB, &proto.PendingSwitch{Launcher: "agy", Agent: agyAgent, Model: "gemini-4-neon-high", At: time.Now()})
+	n.state.QueueLauncher(sidB, &proto.PendingSwitch{Launcher: "agy", Agent: agyAgent, Model: "gemini-4-neon-high", At: time.Now()})
 	quitsOn(f, "w1:p1", sidB, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidB))
 	cmds := agyComesUp(t, f, cwd, agySwitchConv, true)
 	f.reply("agent.prompt", map[string]any{})
@@ -154,7 +155,7 @@ func TestEngineSwitchAgyToClaudeReadsTranscriptAndServesParkedItems(t *testing.T
 			"content":    "Updated border propagation in layout.ts.",
 		},
 	)
-	n.state.put(agyPaneID, sessionState{Launcher: "agy", Cwd: cwd, Model: "gemini-4-neon-high", StartedAt: now.Add(-3 * time.Minute)})
+	recordtest.Put(n.state, agyPaneID, recordtest.Row{Launcher: "agy", Cwd: cwd, Model: "gemini-4-neon-high", StartedAt: now.Add(-3 * time.Minute)})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{agyAgentRow(proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, agySwitchConv)}, nil))
 	f.setScreens("w1:p1", "? for shortcuts\n", "? for shortcuts\n")
 	listSessions(t, n)
@@ -228,8 +229,8 @@ func TestEngineSwitchBackToParkedAgyResumesConversationWithDelta(t *testing.T) {
 		},
 	)
 	parkedID := agyAgent + "-" + agySwitchConv
-	n.state.put(parkedID, sessionState{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
-	n.state.transferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
+	recordtest.Put(n.state, parkedID, recordtest.Row{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
+	n.state.TransferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
 
 	if err := pick(t, n, map[string]any{"launcher": "agy", "model": "gemini-4-neon-high"}); err != nil {
 		t.Fatal(err)
@@ -313,8 +314,8 @@ func TestEngineSwitchToRemoteAgyDoesNotResumeLocalConversation(t *testing.T) {
 		},
 	)
 	parkedID := agyAgent + "-" + agySwitchConv
-	n.state.put(parkedID, sessionState{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
-	n.state.transferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
+	recordtest.Put(n.state, parkedID, recordtest.Row{Launcher: "agy", Cwd: cwd, StartedAt: until.Add(-5 * time.Minute)})
+	n.state.TransferEngineHistory(sidA, []proto.EngineLeg{{SessionID: parkedID, Agent: agyAgent, Until: until}})
 
 	if err := pick(t, n, map[string]any{"launcher": agyRemoteCLILauncher, "model": "gemini-4-neon-high"}); err != nil {
 		t.Fatal(err)

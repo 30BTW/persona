@@ -15,6 +15,7 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -208,7 +209,7 @@ done
 	if err := os.MkdirAll(mainDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(mainID, sessionState{Cwd: mainDir, Launcher: "claude", AppMode: "plan"})
+	recordtest.Put(n.state, mainID, recordtest.Row{Cwd: mainDir, Launcher: "claude", AppMode: "plan"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	peer := rpc.New("probe-node", os.Stdout)

@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -337,8 +338,8 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		resumeWithTranscript = n.transcriptPath(resume) != ""
 		if !resumeWithTranscript {
 			execution.TaskInstructions = ""
-		} else if st, ok := n.state.get(resume); ok {
-			execution.TaskInstructions = st.TaskInstructions
+		} else if st, ok := n.state.Get(resume); ok {
+			execution.TaskInstructions = st.TaskInstructions()
 		}
 	}
 	// Main-repo TRAE active launch is retired. A live TRAE pane attached above and a runtime/remote-driver-owned
@@ -371,8 +372,8 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			instructionChannel = "claude"
 		default:
 			if clearingSession(ctx) == nil {
-				previous, _ := n.state.get(resume)
-				prompt, err = nodekit.TaskResumeFallback(ctx, prompt, execution.TaskInstructions, resume != "", previous.TaskInstructionChannel)
+				previous, _ := n.state.Get(resume)
+				prompt, err = nodekit.TaskResumeFallback(ctx, prompt, execution.TaskInstructions, resume != "", previous.TaskInstructionChannel())
 				if err != nil {
 					return nil, err
 				}
@@ -638,13 +639,13 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	if resumeWithTranscript {
 		args = "--resume " + id
 	}
-	prev, storedPick, hasPrev := n.state.resumeRead(id)
-	visitor = visitor || (hasPrev && prev.Visitor)
-	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly)
-	skipLive := secgate.SkipLiveRepliesForStart(execution.SkipLiveReplies, resume != "", hasPrev && prev.SkipLiveReplies)
+	prev, storedPick, hasPrev := n.state.ResumeRead(id)
+	visitor = visitor || (hasPrev && prev.Visitor())
+	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly())
+	skipLive := secgate.SkipLiveRepliesForStart(execution.SkipLiveReplies, resume != "", hasPrev && prev.SkipLiveReplies())
 	spec.Display, spec.SkipLiveReplies = secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, hooks, n.live.off.Load(), skipLive, os.Stat), skipLive
 	// Capture the pick before the tab opens: a new pick queued while the tab opens must not be failed by this resume.
-	var resumePick *resumePick
+	var resumePick *record.ResumePick
 	if resume != "" {
 		resumePick = n.resumeSelection(id, storedPick)
 	}
@@ -685,10 +686,10 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	}
 
 	n.notePaneStart(launcher) // not in the agent sandbox unless a managed launcher (agentsandbox.go)
-	c := claudeStartFacts{effort: effort, mode: storedMode, planThen: planThen, instructionFile: instructionFile, instructionChannel: instructionChannel,
-		explicitMode: explicitMode, readonly: enforceReadonly, visitor: visitor, skipLiveReplies: skipLive, policy: mcpPolicy, resume: resumePick}
-	if n.state.startClaude(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, execution, c) && resumePick != nil {
-		n.finishResumePick(id, resumePick.pick)
+	c := recordwire.ClaudeStart{Effort: effort, Mode: storedMode, PlanThen: planThen, InstructionFile: instructionFile, InstructionChannel: instructionChannel,
+		ExplicitMode: explicitMode, Readonly: enforceReadonly, Visitor: visitor, SkipLiveReplies: skipLive, Policy: mcpPolicy}
+	if n.state.StartClaude(id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, execution.terminal(), execution.Source, c, resumePick) {
+		n.finishResumePick(id, resumePick)
 	}
 	n.noteModes(id, storedMode, effort) // shown before the first prompt writes them down
 	// The fresh shell at rest first: a question its startup files ask would eat the typed line's head (#2570).
@@ -735,7 +736,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 		return nil, b.CwdMismatch()
 	}
 	n.bindPaneSeen(pane, id, time.Now)
-	n.state.confirmPaneRun(id, pane, n.boot.node)
+	n.state.ConfirmPaneRun(id, pane, n.boot.node)
 	n.starts.recovered(id)
 	_ = launch.NameAgent(ctx, created.Pane, "j-"+id[:6])
 	spec.Mode, spec.PlanThen, spec.DispatchReadonly, spec.Visitor = resumeMode, planThen, enforceReadonly, visitor // it resumes in the mode it started in (claudeResumeArgv, #18250)
@@ -797,8 +798,8 @@ func (n *Node) resumeKnown(ctx context.Context, id string) bool {
 	if hasUltra {
 		return true
 	}
-	_ = n.state.loaded(ctx)
-	_, ok := n.state.get(id)
+	_ = n.state.Loaded(ctx)
+	_, ok := n.state.Get(id)
 	return ok
 }
 
@@ -843,12 +844,12 @@ func (n *Node) resumeOutsideHealth(ctx context.Context, id string) bool {
 		started = true
 	}
 	if n.state != nil {
-		if n.state.loaded(ctx) != nil {
+		if n.state.Loaded(ctx) != nil {
 			return false // its record, which may say the space, is not in yet
 		}
-		if st, ok := n.state.get(id); ok {
-			dirs = append(dirs, st.Cwd)
-			started = started || st.EngineRuntime != "" && st.Cwd != ""
+		if st, ok := n.state.Get(id); ok {
+			dirs = append(dirs, st.Cwd())
+			started = started || st.EngineRuntime() != "" && st.Cwd() != ""
 		}
 	}
 	for _, d := range dirs {
@@ -1107,8 +1108,8 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		return err
 	}
 	a, live := n.agent(id)
-	st, mine := n.state.get(id)
-	if host.ParsePane(st.Pane).Kind == host.Orca {
+	st, mine := n.state.Get(id)
+	if host.ParsePane(st.Pane()).Kind == host.Orca {
 		if h := n.hosts.Get(host.Orca); h != nil {
 			// An Agent that just quit can still be in the poll cache. Do not
 			// send interrupts to its shell or close it as a live Agent.
@@ -1116,7 +1117,7 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 				return err
 			}
 			a, live = n.agent(id)
-			st, mine = n.state.get(id)
+			st, mine = n.state.Get(id)
 		}
 	}
 	if route, routed := sessionRouteFrom(ctx); routed && route.Kind == proto.SessionRouteTerminal &&
@@ -1128,12 +1129,12 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
 			return err
 		}
-		defer n.state.stopped(id, proto.StopUser)
+		defer n.state.Stopped(id, proto.StopUser)
 	} else {
-		n.state.stopped(id, proto.StopUnknown) // an automatic close that fails grants no recovery
+		n.state.Stopped(id, proto.StopUnknown) // an automatic close that fails grants no recovery
 		defer func() {
 			if err == nil && !paneGone {
-				n.state.stopped(id, cause)
+				n.state.Stopped(id, cause)
 			}
 		}()
 	}
@@ -1201,7 +1202,7 @@ func (n *Node) exitAgent(ctx context.Context, id string) error {
 	if err := n.saveStopCause(ctx, id, proto.StopExit); err != nil {
 		return err
 	}
-	defer n.state.stopped(id, proto.StopExit)
+	defer n.state.Stopped(id, proto.StopExit)
 	a, ok := n.agent(id)
 	if !ok {
 		n.readonlyReports.Make().RevokeSession(id)

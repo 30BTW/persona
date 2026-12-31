@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -310,8 +311,8 @@ func TestTerminalSessionManagedLauncherContextWindow(t *testing.T) {
 	}
 
 	// Prime the offline cache before the launcher catalog arrives, verifying setCatalog invalidates it.
-	n.state.put(liveID, sessionState{Launcher: "gw-ag", Cwd: cwd, Model: "gemini-4-carbon", StartedAt: time.Now()})
-	n.state.put(offlineID, sessionState{Launcher: "gw-ag", Cwd: cwd, Model: "gemini-4-carbon", StartedAt: time.Now()})
+	recordtest.Put(n.state, liveID, recordtest.Row{Launcher: "gw-ag", Cwd: cwd, Model: "gemini-4-carbon", StartedAt: time.Now()})
+	recordtest.Put(n.state, offlineID, recordtest.Row{Launcher: "gw-ag", Cwd: cwd, Model: "gemini-4-carbon", StartedAt: time.Now()})
 	seedLiveAgents(n, map[string]host.Agent{
 		liveID:     {Agent: "claude", PaneID: "w1:p1", Cwd: cwd, AgentStatus: proto.StatusWorking},
 		inferredID: {Agent: "claude", PaneID: "w1:p2", Cwd: cwd, AgentStatus: proto.StatusIdle},
@@ -384,7 +385,7 @@ func TestRuntimeSessionManagedLauncherContextWindow(t *testing.T) {
 			Models: []proto.ProviderModel{{ID: "kimi-k3.1-pro", ContextWindow: 1_000_000}},
 		},
 	})
-	n.state.put("paseo-max", sessionState{Launcher: "gw-max", Cwd: "/w/app", Model: "gemini-4-carbon", StartedAt: time.Now()})
+	recordtest.Put(n.state, "paseo-max", recordtest.Row{Launcher: "gw-max", Cwd: "/w/app", Model: "gemini-4-carbon", StartedAt: time.Now()})
 
 	writeTranscript(t, n.home, "/w/app", txMax, time.Now().Add(-time.Minute),
 		`{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/w/app","message":{"role":"user","content":"hi"}}`,

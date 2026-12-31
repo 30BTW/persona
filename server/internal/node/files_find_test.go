@@ -79,7 +79,7 @@ func TestFindFilesGuard(t *testing.T) {
 
 func TestFindFilesAsRPC(t *testing.T) {
 	root := t.TempDir()
-	n := &Node{home: root, state: newState()}
+	n := &Node{home: root, state: newRecords()}
 	putFiles(t, root, "w/a.txt", "w/b/c.txt")
 	params, _ := json.Marshal(map[string]any{"cwd": "~/w", "limit": 10})
 	out, err := n.handle(context.Background(), "fs.find", params)
@@ -97,7 +97,7 @@ func TestFindFilesDotCwdKeptInResponse(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "proj")
 	putFiles(t, dir, "a.txt")
-	n := &Node{home: root, state: newState()}
+	n := &Node{home: root, state: newRecords()}
 	t.Chdir(dir)
 
 	out, err := n.handleMethod(context.Background(), methodFsFind,

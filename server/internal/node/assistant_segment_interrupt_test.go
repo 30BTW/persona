@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -107,7 +108,7 @@ func TestClearSegmentInterrupt(t *testing.T) {
 			if len(f.sent("thread/backgroundTerminals/clean")) != 0 {
 				t.Fatal("clear called the broad Stop cleanup")
 			}
-			if st, _ := n.state.get(testThread); st.StopCause != "" {
+			if st, _ := recordtest.Get(n.state, testThread); st.StopCause != "" {
 				t.Fatalf("clear recorded a user Stop: %v", st.StopCause)
 			}
 		})
@@ -120,7 +121,7 @@ func clearSegmentCodex(t *testing.T) (*Node, *nodeassistant.CodexConn, *fakeAppS
 	withFakeHub(t, n)
 	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd})
 	f.mu.Lock()
 	f.results["thread/backgroundTerminals/list"] = map[string]any{"data": []any{}}
 	f.results["thread/read"] = map[string]any{"thread": map[string]any{"id": testThread, "status": map[string]string{"type": "active"}}}
@@ -131,7 +132,7 @@ func clearSegmentCodex(t *testing.T) (*Node, *nodeassistant.CodexConn, *fakeAppS
 
 func TestClearSegmentWithoutOwnedTurnRefuses(t *testing.T) {
 	n := codexTestNode(t)
-	n.state.put(testThread, sessionState{Launcher: "claude"})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude"})
 	_, err := nodeCall(t, n, "assistant.segment.interrupt", map[string]any{"session_id": testThread, "expected_turn_id": "unproven", "expires_at": time.Now().Add(time.Second)})
 	if got := rpcCode(err); got != "segment_turn_unverified" {
 		t.Fatalf("unverified turn: %v", err)
@@ -145,7 +146,7 @@ func TestClearSegmentAlternateProfileUsesRawThreadID(t *testing.T) {
 	withFakeHub(t, n)
 	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{ResumeHome: customHome, ResumeThread: rawThread})
 	public := codexSourceID(customHome, rawThread, n.codexHome())
-	n.state.put(public, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd})
+	recordtest.Put(n.state, public, recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd})
 	f.mu.Lock()
 	f.results["initialize"] = map[string]string{"codexHome": customHome}
 	f.results["thread/resume"] = map[string]any{"thread": map[string]string{"id": rawThread}}
@@ -228,7 +229,7 @@ func TestClearSegmentRetireRefusesQueuedInputAndPendingCard(t *testing.T) {
 			if err := call(); rpcCode(err) != assistantwire.CodeConversationBusy {
 				t.Fatalf("retired with %s: %v", kind, err)
 			}
-			if st, _ := n.state.get(testThread); st.SegmentRetired {
+			if st, _ := recordtest.Get(n.state, testThread); st.SegmentRetired {
 				t.Fatal("refusal retired the segment")
 			}
 			n.setPendingInteractionSessions(nil)
@@ -296,7 +297,7 @@ func TestClearSegmentRetireRechecksCardAfterRefreshingTasks(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.segment.retire", req); rpcCode(err) != assistantwire.CodeConversationBusy {
 		t.Fatalf("retirement after card arrived: %v", err)
 	}
-	if st, _ := n.state.get(testThread); st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, testThread); st.SegmentRetired {
 		t.Fatal("retirement sealed while a card was pending")
 	}
 	n.setPendingInteractionSessions(nil)
@@ -419,7 +420,7 @@ func TestClearSegmentTurnAgyAndLocalIdleVsActive(t *testing.T) {
 
 	t.Run("known exited local native session reports idle while unknown session stays fail-closed", func(t *testing.T) {
 		n := codexTestNode(t)
-		n.state.put(testThread, sessionState{Launcher: "claude"})
+		recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude"})
 		if got := readTurn(t, n, testThread); got.Status != proto.StatusIdle || got.Reason != "" {
 			t.Fatalf("exited local session got %+v, want idle with empty reason", got)
 		}
@@ -430,11 +431,11 @@ func TestClearSegmentTurnAgyAndLocalIdleVsActive(t *testing.T) {
 
 	t.Run("disconnected runtime session and non-attributable local process stay fail-closed", func(t *testing.T) {
 		n := codexTestNode(t)
-		n.state.put(agySession, sessionState{Launcher: agyAgent})
+		recordtest.Put(n.state, agySession, recordtest.Row{Launcher: agyAgent})
 		if got := readTurn(t, n, agySession); got.Status != proto.StatusUnknown || got.Reason != "segment_turn_unverified" {
 			t.Fatalf("disconnected runtime session got %+v, want unknown + segment_turn_unverified", got)
 		}
-		n.state.put(testThread, sessionState{Launcher: "claude"})
+		recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude"})
 		proc := testProc(agentexec.ProcessStart{ID: testThread, Agent: "claude"})
 		proc.WaitedFor()
 		n.mu.Lock()

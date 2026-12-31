@@ -133,10 +133,10 @@ func (n *Node) visitorMCPAndTools(id string) []string {
 // theirs; the MCP servers, permission and deny rules are the same.
 func (n *Node) claudeAssistantMCPFlags(id, cwd string, toolSet string, inbox bool, mounts assistantwire.AssistantMCPMounts, direct bool) ([]string, bool) {
 	if isGuest, _, kind, guestTools, _ := n.guestSessionInfo(id, cwd); isGuest { // assistant_guest.go: nothing else of the below
-		st, _ := n.state.get(id)
+		st, _ := n.state.Get(id)
 		return nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), kind,
 			meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, guestTools,
-			sessionassistant.MeetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting), false
+			sessionassistant.MeetingWebReadAllowed(kind, st.GuestWebRead()), kind == guestMeeting), false
 	}
 	if n.isVisitorSession(id) {
 		return n.visitorMCPAndTools(id), false

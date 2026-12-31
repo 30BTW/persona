@@ -95,9 +95,9 @@ func (n *Node) cursorStartOf(id string, a host.Agent) (cursor.Launch, bool) {
 		if key == "" {
 			continue
 		}
-		st, ok := n.state.get(key)
-		if ok && !st.StartedAt.IsZero() && (st.Pane == "" || st.Pane == a.PaneID) {
-			return cursor.NewLaunch(st.Cwd, st.StartedAt.Add(-cursor.LaunchSlack)), true
+		st, ok := n.state.Get(key)
+		if ok && !st.StartedAt().IsZero() && (st.Pane() == "" || st.Pane() == a.PaneID) {
+			return cursor.NewLaunch(st.Cwd(), st.StartedAt().Add(-cursor.LaunchSlack)), true
 		}
 	}
 	return cursor.Launch{}, false

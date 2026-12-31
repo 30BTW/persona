@@ -310,7 +310,7 @@ func (n *Node) publishRuntimeList(h *runtimeConn, params json.RawMessage, list [
 			}
 		}
 	}
-	n.state.noteVisitorProcesses(n.runtimes.runsIn)
+	n.state.NoteVisitorProcesses(n.runtimes.runsIn)
 	n.observeAgySessions(h, list)
 	h.runs().listed(n, h, list)
 	n.quotaWindows().NoteProfileTurns(h, list)
@@ -381,14 +381,14 @@ func (n *Node) attestSessionOrigin(reg *runtimeRegistry, h *runtimeConn, params 
 	}
 	requireFresh := rec.ExpectedSession() == ""
 	if n.state != nil {
-		if _, revoked := n.state.revokedGuestKind(p.SessionID); revoked {
+		if _, revoked := n.state.RevokedGuestKind(p.SessionID); revoked {
 			if requireFresh {
 				return nil, &rpc.Error{Code: "session_conflict", Message: "session_id was revoked"}
 			}
 			return nil, &rpc.Error{Code: "invalid_origin_token", Message: "guest session was revoked"}
 		}
 		if requireFresh {
-			if _, exists := n.state.get(p.SessionID); exists {
+			if _, exists := n.state.Get(p.SessionID); exists {
 				return nil, &rpc.Error{Code: "session_conflict", Message: "session_id already exists in session state"}
 			}
 		}
@@ -412,30 +412,30 @@ func (n *Node) attestSessionOrigin(reg *runtimeRegistry, h *runtimeConn, params 
 		launcher, cwd := rec.Launcher(), rec.Cwd()
 		room := func(kind, cwd string) bool { return n.roomFor(kind, cwd, nil) }
 		if !requireFresh && !rec.AllowTransition() {
-			found, valid := n.state.attestInbox(p.SessionID, launcher, cwd, false, room, n.guestExtensionCwd)
+			found, valid := n.state.AttestInbox(p.SessionID, launcher, cwd, false, room, n.guestExtensionCwd)
 			if !found || !valid || !reg.originEpochMatches(p.SessionID, rec.Epoch()) {
 				reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
 				return nil, &rpc.Error{Code: "invalid_origin_token", Message: "session is no longer origin inbox"}
 			}
 		} else if !requireFresh && rec.AllowTransition() {
-			found, valid := n.state.attestInbox(p.SessionID, launcher, cwd, true, room, n.guestExtensionCwd)
+			found, valid := n.state.AttestInbox(p.SessionID, launcher, cwd, true, room, n.guestExtensionCwd)
 			if (found && !valid) || !reg.originEpochMatches(p.SessionID, rec.Epoch()) {
 				reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
 				return nil, &rpc.Error{Code: "invalid_origin_token", Message: "session cannot attest inbox origin"}
 			}
 			if !found {
-				n.state.startInbox(p.SessionID, launcher, cwd)
-				_, revoked := n.state.revokedGuestKind(p.SessionID)
-				_, stored := n.state.get(p.SessionID)
+				n.state.StartInbox(p.SessionID, launcher, cwd)
+				_, revoked := n.state.RevokedGuestKind(p.SessionID)
+				_, stored := n.state.Get(p.SessionID)
 				if revoked || !stored || !reg.originEpochMatches(p.SessionID, rec.Epoch()) {
 					reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
 					return nil, &rpc.Error{Code: "invalid_origin_token", Message: "session cannot attest inbox origin"}
 				}
 			}
 		} else {
-			n.state.startInbox(p.SessionID, launcher, cwd)
-			_, revoked := n.state.revokedGuestKind(p.SessionID)
-			_, stored := n.state.get(p.SessionID)
+			n.state.StartInbox(p.SessionID, launcher, cwd)
+			_, revoked := n.state.RevokedGuestKind(p.SessionID)
+			_, stored := n.state.Get(p.SessionID)
 			if revoked || !stored || !reg.originEpochMatches(p.SessionID, rec.Epoch()) {
 				reg.clearAttestedWorkerPID(h, p.SessionID, p.WorkerPID)
 				return nil, &rpc.Error{Code: "invalid_origin_token", Message: "origin attestation token was revoked"}
@@ -480,14 +480,14 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 	}
 	requireFresh := rec.ExpectedSession() == ""
 	if n.state != nil {
-		if _, revoked := n.state.revokedGuestKind(sid); revoked {
+		if _, revoked := n.state.RevokedGuestKind(sid); revoked {
 			if requireFresh {
 				return nil, &rpc.Error{Code: "session_conflict", Message: "session_id was revoked"}
 			}
 			return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest session was revoked"}
 		}
 		if requireFresh {
-			if _, exists := n.state.get(sid); exists {
+			if _, exists := n.state.Get(sid); exists {
 				return nil, &rpc.Error{Code: "session_conflict", Message: "session_id already exists in session state"}
 			}
 			if rec.KnownBefore(sid) {
@@ -515,34 +515,39 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 		proofKind, proofRoom, proofTools := rec.Kind(), rec.RoomSession(), rec.Tools()
 		room := func(kind, cwd string) bool { return n.roomFor(kind, cwd, nil) }
 		if !requireFresh {
-			found, valid := n.state.renewGuest(sid, launcher, cwd, proofKind, proofRoom, proofTools, room)
+			var found, valid bool
+			if proofKind == guestVisitor {
+				found, valid = n.state.RenewVisitor(sid, launcher, cwd, proofRoom != guestVisitorAgentRoom)
+			} else {
+				found, valid = n.state.RenewGuest(sid, launcher, cwd, proofKind, proofTools, room)
+			}
 			if !found || !valid || !reg.originEpochMatches(sid, rec.Epoch()) {
 				reg.clearAttestedWorkerPID(h, sid, workerPID)
 				return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest session was revoked or removed"}
 			}
 		} else {
 			if proofKind == guestVisitor {
-				if n.state.attestVisitor(sid, launcher, cwd, proofRoom) {
+				if n.state.AttestVisitor(sid, launcher, cwd, proofRoom != guestVisitorAgentRoom) {
 					reg.clearAttestedWorkerPID(h, sid, workerPID)
 					return nil, nodekit.ErrVisitorMismatch
 				}
 			} else {
-				n.state.startGuest(sid, launcher, cwd, proofKind, proofTools)
+				n.state.StartGuest(sid, launcher, cwd, proofKind, proofTools)
 				if proofRoom != "" {
 					// Keep the deterministic room mapping provisional in memory until sendRuntimeInput verifies
 					// session.start succeeded, so an aborted start never leaves a resurrectable guest_room_id in Postgres
 					// and any abort/revoke path below preserves the room tombstone.
-					n.state.reserveGuestRoom(sid, proofRoom)
+					n.state.ReserveGuestRoom(sid, proofRoom)
 				}
 			}
-			_, revoked := n.state.revokedGuestKind(sid)
-			_, stored := n.state.get(sid)
+			_, revoked := n.state.RevokedGuestKind(sid)
+			_, stored := n.state.Get(sid)
 			if revoked || !stored || !reg.originEpochMatches(sid, rec.Epoch()) {
 				if stored && !revoked && proofKind != guestVisitor {
 					n.state.RevokeGuest(sid, proofKind, "")
 				}
 				if proofKind != guestVisitor {
-					n.state.discardGuestRoom(sid)
+					n.state.DiscardGuestRoom(sid)
 				}
 				reg.clearAttestedWorkerPID(h, sid, workerPID)
 				return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest session was revoked"}

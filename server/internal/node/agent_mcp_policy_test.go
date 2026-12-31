@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 )
 
@@ -91,10 +92,10 @@ func TestAgentMCPolicyPrecedenceAndValidation(t *testing.T) {
 
 func TestAgentMCPolicyForStartKeepsSessionPolicy(t *testing.T) {
 	recorded := recordwire.MCPPolicy{Mode: agentMCPAllowlist, Servers: []string{"recorded"}}
-	n := &Node{state: &stateFile{Sessions: map[string]sessionState{
+	n := &Node{state: recordtest.New(map[string]recordtest.Row{
 		"old": {StartedAt: time.Now()},
 		"new": {StartedAt: time.Now(), MCPPolicy: &recorded},
-	}}}
+	})}
 	if got := n.agentMCPolicyForStart("old", "old", "claude", ""); got != nil {
 		t.Fatalf("old session policy = %+v, want nil (inherit)", got)
 	}
@@ -103,7 +104,7 @@ func TestAgentMCPolicyForStartKeepsSessionPolicy(t *testing.T) {
 		t.Fatalf("new session policy = %+v, want recorded allowlist", got)
 	}
 	got.Servers[0] = "mutated"
-	if recorded.Servers[0] != "recorded" {
+	if recordtest.Of(n.state, "new").MCPPolicy.Servers[0] != "recorded" {
 		t.Fatal("start policy aliases the stored session policy")
 	}
 	if got := n.agentMCPolicyForStart("unknown", "unknown", "claude", ""); got == nil || got.Mode != agentMCPPersonaOnly {
@@ -115,24 +116,24 @@ func TestAgentMCPolicyForStartKeepsSessionPolicy(t *testing.T) {
 
 	// An async start reserves the id and writes StartedAt before startOnce; resume == "" must not call that a legacy
 	// row. An external-session placeholder is likewise not an old Persona launch.
-	reserved := sessionState{Launcher: "claude", Cwd: "/project", StartedAt: time.Now()}
-	n.state.Sessions["reserved"] = reserved
+	reserved := recordtest.Row{Launcher: "claude", Cwd: "/project", StartedAt: time.Now()}
+	recordtest.Set(n.state, "reserved", reserved)
 	if got := n.agentMCPolicyForStart("reserved", "", "claude", "/project"); got == nil || got.Mode != agentMCPPersonaOnly {
 		t.Fatalf("async reserved row policy = %+v, want persona_only", got)
 	}
-	n.state.Sessions["external-placeholder"] = sessionState{Cwd: "/project", ExternalResume: true}
+	recordtest.Set(n.state, "external-placeholder", recordtest.Row{Cwd: "/project", ExternalResume: true})
 	if got := n.agentMCPolicyForStart("external-placeholder", "external-placeholder", "claude", "/project"); got == nil || got.Mode != agentMCPPersonaOnly {
 		t.Fatalf("external placeholder policy = %+v, want configured default", got)
 	}
 
 	// Later metadata writes and the state.load merge keep the launch policy even when their own record omits it.
-	n.state.put("new", sessionState{StartedAt: time.Now(), Launcher: "claude", Cwd: "/project"})
-	if got, _ := n.state.get("new"); got.MCPPolicy == nil || got.MCPPolicy.Mode != agentMCPAllowlist {
+	recordtest.Put(n.state, "new", recordtest.Row{StartedAt: time.Now(), Launcher: "claude", Cwd: "/project"})
+	if got, _ := recordtest.Get(n.state, "new"); got.MCPPolicy == nil || got.MCPPolicy.Mode != agentMCPAllowlist {
 		t.Fatalf("state.put dropped the MCP policy: %+v", got.MCPPolicy)
 	}
-	merged := &stateFile{Sessions: map[string]sessionState{"new": {StartedAt: time.Now(), Launcher: "claude"}}}
-	merged.merge(map[string]sessionState{"new": {StartedAt: time.Now(), Launcher: "claude", MCPPolicy: &recorded}})
-	if got, _ := merged.get("new"); got.MCPPolicy == nil || got.MCPPolicy.Servers[0] != "recorded" {
+	merged := recordtest.New(map[string]recordtest.Row{"new": {StartedAt: time.Now(), Launcher: "claude"}})
+	recordtest.Load(merged, map[string]recordtest.Row{"new": {StartedAt: time.Now(), Launcher: "claude", MCPPolicy: &recorded}})
+	if got, _ := recordtest.Get(merged, "new"); got.MCPPolicy == nil || got.MCPPolicy.Servers[0] != "recorded" {
 		t.Fatalf("state.merge did not keep the loaded MCP policy: %+v", got.MCPPolicy)
 	}
 }
@@ -324,18 +325,18 @@ func TestForkMCPPolicyInheritance(t *testing.T) {
 }
 
 func TestSessionStateMCPPolicyJSONCompatibility(t *testing.T) {
-	var old sessionState
+	var old recordtest.Row
 	if err := json.Unmarshal([]byte(`{"launcher":"claude","cwd":"/tmp"}`), &old); err != nil {
 		t.Fatal(err)
 	}
 	if old.MCPPolicy != nil {
 		t.Fatal("old session unexpectedly gained a policy")
 	}
-	raw, err := json.Marshal(sessionState{Launcher: "claude", Cwd: "/tmp", MCPPolicy: &recordwire.MCPPolicy{Mode: agentMCPAllowlist, Servers: []string{"tools"}}})
+	raw, err := json.Marshal(recordtest.Row{Launcher: "claude", Cwd: "/tmp", MCPPolicy: &recordwire.MCPPolicy{Mode: agentMCPAllowlist, Servers: []string{"tools"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restored sessionState
+	var restored recordtest.Row
 	if err := json.Unmarshal(raw, &restored); err != nil {
 		t.Fatal(err)
 	}

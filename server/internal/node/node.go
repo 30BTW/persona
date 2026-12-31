@@ -80,6 +80,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
@@ -273,7 +274,7 @@ type Node struct {
 	claudeStartDir atomic.Pointer[string]
 
 	mu    sync.Mutex
-	state *stateFile
+	state *record.Store
 	// agyShown: agy pane row -> the conversation it showed when it was last listed (agyaliases.go).
 	agyShown map[string]agyShown
 	// agyStopped: agy conversation -> the pane the user closed or stopped it in, and when (agystopped.go).
@@ -756,7 +757,7 @@ func New(version string, args ...any) (*Node, error) {
 	n.hosts = host.NewRegistry(nodeHosts(proto.EngineHerdr, false, n.logger.Printf)...) // herdr until engine.use, botmux until the hub says
 	n.syncHerdrHostBlocked()
 	n.resetSignals()
-	n.state = newState()
+	n.state = newRecords()
 	go sweepTerminalUploads(dir, time.Now()) // pasted files older than a week (upload_sweep.go)
 	if cacheDir, err := localpath.PrivateCacheDir("transcript-index"); err == nil {
 		diskindex.ConfigureRoot(cacheDir, diskindex.DefaultMaxBytes)
@@ -982,10 +983,10 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 func (n *Node) startState(ctx context.Context, adopted []*nodeassistant.Process) {
 	n.stateReady, n.stateMissed = make(chan struct{}), make(chan struct{})
 	// Before anything lists or takes a hook: nothing is written or cached on a guess about a session not loaded yet.
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	go func() {
 		ok := n.loadState(ctx)
-		n.state.noteVisitorProcesses(n.runtimes.runsIn) // of what the runtimes listed before
+		n.state.NoteVisitorProcesses(n.runtimes.runsIn) // of what the runtimes listed before
 		if ok {
 			close(n.stateReady)
 			go n.recoverTUIInputsAfterConfig(ctx)
@@ -996,7 +997,7 @@ func (n *Node) startState(ctx context.Context, adopted []*nodeassistant.Process)
 		n.resumeAdoptedFailures(ok)
 		if !ok && n.reloadState(ctx) {
 			n.persistAdoptedTasks(adopted)
-			n.state.noteVisitorProcesses(n.runtimes.runsIn)
+			n.state.NoteVisitorProcesses(n.runtimes.runsIn)
 			n.ultracodeStateReloaded() // stored observations read in again; what was seen meanwhile of Persona's sessions written
 			close(n.stateReady)
 			go n.recoverTUIInputsAfterConfig(ctx)
@@ -1027,7 +1028,7 @@ const stateLoadTimeout = 20 * time.Second
 func (n *Node) loadState(ctx context.Context) bool {
 	defer n.ultracodeStateLoaded()
 	n.resident.StateDirty().NextConnEpoch()
-	n.state.connect(n.persistState, func(id string) { n.resident.StateDirty().ClearClean(id, 0) })
+	n.state.Connect(n.persistState, func(id string) { n.resident.StateDirty().ClearClean(id, 0) })
 	n.importLegacyState()
 	return n.fetchState(ctx)
 }
@@ -1045,17 +1046,17 @@ func (n *Node) reloadState(ctx context.Context) bool {
 	}
 }
 
-func (n *Node) notifyStateVer(id string, v sessionState, ver, epoch uint64) error {
+func (n *Node) notifyStateVer(id string, v record.Saved, ver, epoch uint64) error {
 	return n.peer.Notify("state.put", struct {
 		SessionID string       `json:"session_id"`
-		State     sessionState `json:"state"`
+		State     record.Saved `json:"state"`
 		Version   uint64       `json:"version,omitempty"`
 		ConnEpoch uint64       `json:"conn_epoch,omitempty"`
 	}{id, v, ver, epoch})
 }
 
 // persistState records dirty state and pushes state.put through the hub.
-func (n *Node) persistState(id string, v sessionState) {
+func (n *Node) persistState(id string, v record.Saved) {
 	sd := n.resident.StateDirty()
 	ver := resident.RecordState(sd, id, v)
 	if n.peer == nil {
@@ -1064,8 +1065,8 @@ func (n *Node) persistState(id string, v sessionState) {
 	}
 	if err := n.notifyStateVer(id, v, ver, sd.ConnEpoch()); err != nil {
 		devicewire.ShareCreationLog(n.logf, id, "node_notify", "send_error")
-		n.switches().keep(n, id, v)
-	} else if v.CreationID != "" || v.Incarnation != "" {
+		n.switches().keep(n, v)
+	} else if v.NamesCreation() {
 		devicewire.ShareCreationLog(n.logf, id, "node_notify", "sent_unacknowledged")
 	}
 }
@@ -1077,7 +1078,7 @@ func (n *Node) fetchState(ctx context.Context) bool {
 	loadCtx, cancel := context.WithTimeout(ctx, stateLoadTimeout)
 	defer cancel()
 	var res struct {
-		Sessions      map[string]sessionState   `json:"sessions"`
+		Sessions      record.StateBatch         `json:"sessions"`
 		OlderStarts   []string                  `json:"older_persona_starts"`
 		AgyIdleQuotas *devicewire.AgyIdleQuotas `json:"agy_idle_quotas"`
 		StopLoss      *proto.StopLossSnapshot   `json:"stop_loss"`
@@ -1088,22 +1089,22 @@ func (n *Node) fetchState(ctx context.Context) bool {
 		return false
 	}
 	n.agyQuota.Restore(res.AgyIdleQuotas, n.peer, n.logger)
-	n.restoreBackendOrcaStarts(res.Sessions)
-	n.state.reconcileRemote(res.Sessions, n.resident.StateDirty(),
-		func(id string, v sessionState, ver, epoch uint64) {
+	res.Sessions.MarkBackend(n.backendOrcaStart)
+	n.state.Reconcile(res.Sessions, n.resident.StateDirty(), resident.StateMatchesRemote,
+		func(id string, v record.Saved, ver, epoch uint64) {
 			_ = n.notifyStateVer(id, v, ver, epoch)
 		})
-	nodeassistant.ReplayRestarts(n.dir, n.state.replayRestart, n.logf)
-	n.state.rememberOlderStarts(res.OlderStarts)
+	nodeassistant.ReplayRestarts(n.dir, n.state.ReplayRestart, n.logf)
+	n.state.RememberOlderStarts(res.OlderStarts)
 	if applied, _ := n.stopLoss.ApplyStateLoad(res.StopLoss); applied {
 		n.stopLoss.ScheduleInterrupt(ctx, func() { _ = n.interruptStopLossMatches() })
 	}
 	forgetOfflineScan()
 	n.flushSegmentInputs()
 	n.switches().receive(n)
-	n.clearStoppedTasks()
+	n.state.ClearStoppedTasks(n.takeStoppedTasks)
 	go n.recoverAssistantTasksAfterConfig(ctx, func(id, text string) error { return n.recoverAssistantSend(ctx, id, text) })
-	panes := n.state.panes()
+	panes := n.state.Panes()
 	n.panes.RestoreMissing(panes)
 	n.cursor.roots.SetAuthorityReady(true)
 	n.cursor.roots.Restore(n.cursorBridgeHost())
@@ -1163,12 +1164,12 @@ func (n *Node) recoverAssistantSend(ctx context.Context, id, text string) error 
 func (n *Node) recoveryExecution(ctx context.Context, id string) (string, modelExecution, error) {
 	launcher, execution, answered := n.assistantModelDecision(ctx, id)
 	if !answered || !execution.OriginKnown {
-		st, ok := n.state.get(id)
-		if !ok || !st.OriginKnown {
+		st, ok := n.state.Get(id)
+		if !ok || !st.OriginKnown() {
 			return "", modelExecution{}, errors.New("manager origin attestation unavailable; lost tasks kept for retry")
 		}
-		execution.IsMain = n.startsAsMain(id, st.IsMain, execution, answered)
-		execution.Origin, execution.OriginKnown, execution.Visitor = st.Origin, true, st.Visitor
+		execution.IsMain = n.startsAsMain(id, st.IsMain(), execution, answered)
+		execution.Origin, execution.OriginKnown, execution.Visitor = st.Origin(), true, st.Visitor()
 	} else if !execution.IsMain {
 		n.forgetWriteLaunchKept(id) // the manager's word that it is not the main conversation
 	}
@@ -1596,7 +1597,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			At: time.Now(), Policy: p.IdleCompaction, Source: source,
 		}
 		ctx = context.WithValue(ctx, idleCompactionInputKey{}, input)
-		n.state.noteIdleCompactionInput(p.SessionID, input.At, input.Policy, input.Source == nil)
+		n.state.NoteIdleCompactionInput(p.SessionID, input.At, input.Policy, input.Source == nil)
 	}
 	if method == proto.MethodSessionContextDetail {
 		return n.sessionContextDetail(ctx, p.SessionID)
@@ -2052,7 +2053,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		n.useBotmux(true, true)   // and one that lists without saying botmux keeps it, as before (hostbotmux_bridge.go)
 		n.sent.Answering(ctx)     // the manager may take this list as its own: the next push goes whatever it is
 		if n.personaStartedSessionsOnly.Load() {
-			if err := n.state.loaded(ctx); err != nil {
+			if err := n.state.Loaded(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -2122,7 +2123,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if err := n.awaitStateLoaded(ctx); err != nil {
 				return nil, err
 			}
-			existing, _, _ := n.state.byGuestRoom(p.NewSessionID)
+			existing, _ := n.state.ByGuestRoom(p.NewSessionID)
 			known := n.knowsConversation(p.NewSessionID)
 			if p.VisitorBind != "" && (known || existing != "") || p.VisitorRuntime != "" && (existing != "" || known && !n.isVisitorSession(p.NewSessionID)) {
 				return nil, nodekit.ErrVisitorMismatch
@@ -2157,7 +2158,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		_ = json.Unmarshal(params, &opts)
 		sctx = compactbeforeinput.WithExplicit(sctx, opts.CompactIfFull)
 		if p.ModelSource.Role != "" && !n.isAssistantSession(p.SessionID) {
-			n.state.recordSendSource(p.SessionID, p.ModelSource)
+			n.state.RecordSendSource(p.SessionID, p.ModelSource)
 		}
 		if !nodeassistant.IsSyntheticSegmentMsgID(opts.ClientMsgID) {
 			sctx = runtimeextras.WithClientMsgID(sctx, opts.ClientMsgID) // a runtime's message goes under it (assistant_runtime.go)
@@ -2334,7 +2335,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if p.ModelSource.Role != "" {
 			isAssistant, assistantCwd = n.assistantSessionRoute(p.SessionID, nil)
 			if !isAssistant {
-				n.state.recordSendSource(p.SessionID, p.ModelSource)
+				n.state.RecordSendSource(p.SessionID, p.ModelSource)
 			}
 		}
 		if cause := n.stopCause(p.SessionID); strings.HasPrefix(opts.ClientMsgID, "model-retry:") && cause != "" && !cause.AllowsSupervisorResume() {
@@ -2805,7 +2806,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					return proto.UserInputIndex{Inputs: []proto.UserInputPosition{}}, nil
 				}
 				page := map[string]any{"items": []proto.Item{}, "has_more": false}
-				if st, ok := n.state.get(p.SessionID); ok && st.AwaitingFirstMessage && st.Pane == "" {
+				if st, ok := n.state.Get(p.SessionID); ok && st.AwaitingFirstMessage() && st.Pane() == "" {
 					// The reserved headless conversation has an empty history until its first transcript is written.
 					return withSpan(page, transcript.Span{History: "unwritten:" + p.SessionID}, true), nil
 				}
@@ -3307,9 +3308,10 @@ func (n *Node) sessionInfo(ctx context.Context, id string) (map[string]any, erro
 			return nil, err
 		}
 	}
-	st, _ := n.state.get(id)
-	if st.Launcher == "" {
-		st.Launcher = n.inferLauncher(id)
+	st, _ := n.state.Get(id)
+	launcher := st.Launcher()
+	if launcher == "" {
+		launcher = n.inferLauncher(id)
 	}
 	model := n.shownModel(id, m.Model)
 	mode, effort := n.modesOf(id)
@@ -3333,8 +3335,8 @@ func (n *Node) sessionInfo(ctx context.Context, id string) (map[string]any, erro
 	if assistant {
 		cwd = n.assistantCwd(id, path, cwd) // a conversation's own, where it started (#2368)
 	}
-	return nodekit.SessionInfoMap(id, path, cwd, model, st.Launcher, mode, effort, m, assistant,
-		n.effectiveStopCause(id), st.TaskID, st.WorkspaceID, st.WorkspaceLabel), nil
+	return nodekit.SessionInfoMap(id, path, cwd, model, launcher, mode, effort, m, assistant,
+		n.effectiveStopCause(id), st.TaskID(), st.WorkspaceID(), st.WorkspaceLabel()), nil
 }
 
 // assistantCwd is the directory assistant conversation id runs in: its running process's, else where it started as
@@ -3448,7 +3450,7 @@ func (n *Node) sessionBoundaryConstraints(id string) *proto.BoundaryConstraints 
 	if n == nil || n.state == nil {
 		return nil
 	}
-	return n.state.boundaryConstraints(n.canonicalAssistantSession(id))
+	return n.state.BoundaryConstraints(n.canonicalAssistantSession(id))
 }
 func (n *Node) hasSessionBoundaryConstraints(id string) bool {
 	return n.sessionBoundaryConstraints(id).Active()
@@ -3456,7 +3458,7 @@ func (n *Node) hasSessionBoundaryConstraints(id string) bool {
 func (n *Node) applySessionBoundaryConstraints(id string, bc *proto.BoundaryConstraints) {
 	if n != nil && n.state != nil && bc.Active() {
 		if sid := n.canonicalAssistantSession(id); sid != "" {
-			panes.WriteCurrent(sid, n.resolveAlias, func(id string) { n.state.setBoundaryConstraints(id, bc) })
+			panes.WriteCurrent(sid, n.resolveAlias, func(id string) { n.state.SetBoundaryConstraints(id, bc) })
 		}
 	}
 }
@@ -3464,7 +3466,7 @@ func (n *Node) sessionContentTaint(id string) *proto.ContentTaint {
 	if n == nil || n.state == nil {
 		return nil
 	}
-	return n.state.contentTaint(n.canonicalAssistantSession(id))
+	return n.state.ContentTaint(n.canonicalAssistantSession(id))
 }
 func (n *Node) hasSessionContentTaint(id string) bool { return n.sessionContentTaint(id).Active() }
 func (n *Node) taintEnforcesSession(id string) bool {
@@ -3479,9 +3481,9 @@ func (n *Node) applySessionContentTaint(id string, ct *proto.ContentTaint, clear
 		return
 	}
 	if ct.Active() {
-		panes.WriteCurrent(sid, n.resolveAlias, func(id string) { n.state.setContentTaint(id, ct, false) })
+		panes.WriteCurrent(sid, n.resolveAlias, func(id string) { n.state.SetContentTaint(id, ct, false) })
 	} else if clear { // ends only what is under the id it names
-		n.state.setContentTaint(sid, ct, true)
+		n.state.SetContentTaint(sid, ct, true)
 		if ev, ok := n.policy.TaintPivot().ClearSession(sid); ok && n.peer != nil {
 			_ = n.peer.Notify(proto.EventTaintPivot, ev)
 		}
@@ -3498,11 +3500,11 @@ func (n *Node) taintPivotOutcome(ctx context.Context, sid, cwd, command, permMod
 
 func (n *Node) lookupStopLossSession(sid string) (wf, dir, launcher, model string) {
 	if n.state != nil {
-		if st, ok := n.state.get(sid); ok {
-			if st.TaskID != "" {
-				wf = "todo:" + st.TaskID
+		if st, ok := n.state.Get(sid); ok {
+			if st.TaskID() != "" {
+				wf = "todo:" + st.TaskID()
 			}
-			launcher, model = st.Launcher, st.Model
+			launcher, model = st.Launcher(), st.Model()
 		}
 	}
 	return wf, dir, launcher, model
@@ -3858,7 +3860,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 	if c.PersonaStartedSessionsOnly != nil || c.MachineID != "" {
 		on := c.PersonaStartedSessionsOnly != nil && *c.PersonaStartedSessionsOnly
 		if len(c.OlderPersonaStarts) > 0 {
-			n.state.rememberOlderStarts(c.OlderPersonaStarts)
+			n.state.RememberOlderStarts(c.OlderPersonaStarts)
 			forgetOfflineScan()
 		}
 		if before := n.personaStartedSessionsOnly.Swap(on); c.MachineID == "" && before != on {

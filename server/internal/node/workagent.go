@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -376,7 +377,7 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 		// Typed once, then checked in the background until the agent is seen taking it (workagent_first.go, #11345).
 		if err := n.workAgentFirst(ctx, pane, id, herdrName, prompt); err != nil {
 			if _, ok := modelswitch.EngineHistoryOf(ctx); ok && !maybeDelivered(err) {
-				n.state.transferEngineHistory(id, nil)
+				n.state.TransferEngineHistory(id, nil)
 			}
 			return nil, fmt.Errorf("send first message: %w", err)
 		}
@@ -431,7 +432,7 @@ func (n *Node) finishPiStart(ctx context.Context, launch host.Launcher, created 
 		if !live || owner.agent() != piAgent || owner.remoteAgent() || owner.isDaemon() {
 			return nil, nodekit.ErrVisitorMismatch
 		}
-		if err := n.state.claimVisitor(id, before, "", "", "", "", time.Time{}); err != nil {
+		if err := n.claimVisitor(id, before, recordwire.VisitorStart{}); err != nil {
 			return nil, err
 		}
 	}
@@ -461,7 +462,7 @@ func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id
 	if len(startTitle) > 0 {
 		title = startTitle[0]
 	}
-	id = n.state.startWorkAgent(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, mode, title, sourceproxy.SafeIfSet(sourceproxy.SourceFrom(ctx)))
+	id = n.state.StartWorkAgent(id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, mode, title, sourceproxy.SafeIfSet(sourceproxy.SourceFrom(ctx)))
 	n.bindPaneSeen(pane, id, time.Now)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
 	return panes.WriteCurrent(id, n.resolveAlias, func(id string) {
@@ -855,7 +856,7 @@ func (o agyPaneOwner) Interrupt(ctx context.Context, _ agentexec.Binding, _ agen
 }
 
 func (o agyPaneOwner) ApplySwitch(ctx context.Context, id string, opts sendOpts, msg paneMessage) (bool, error) {
-	_ = o.n.state.loaded(ctx)
+	_ = o.n.state.Loaded(ctx)
 	ps := o.n.pendingSwitch(id)
 	if ps == nil || ps.Agent == "" {
 		return false, nil

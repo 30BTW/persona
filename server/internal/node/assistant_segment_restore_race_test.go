@@ -14,6 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -62,19 +64,11 @@ func TestSegmentRestoreActivePassesWhileSendAndLifeHeld(t *testing.T) {
 
 	// Count state persistence calls to ensure active-segment restore is a pure read-only fast path.
 	var persistCalls atomic.Int32
-	origPersist := n.state.persist
-	n.state.persistMu.Lock()
-	n.state.mu.Lock()
-	n.state.persist = func(id string, v sessionState) {
+	recordtest.OnSave(n.state, func(id string, _ recordtest.Row) {
 		if id == sid {
 			persistCalls.Add(1)
 		}
-		if origPersist != nil {
-			origPersist(id, v)
-		}
-	}
-	n.state.mu.Unlock()
-	n.state.persistMu.Unlock()
+	})
 
 	// Multiple concurrent restores on an active non-retired segment must all succeed while typing is held.
 	const restoreConcurrency = 4
@@ -172,7 +166,7 @@ func TestSegmentRestoreRefusedDuringConcurrentRetireProbe(t *testing.T) {
 	<-inProbe
 
 	// Retire is mid-probe and has not yet persisted SegmentRetired=true.
-	if st, _ := n.state.get(testThread); st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, testThread); st.SegmentRetired {
 		t.Fatal("segment already retired before probe completed")
 	}
 
@@ -196,7 +190,7 @@ func TestSegmentRestoreRefusedDuringConcurrentRetireProbe(t *testing.T) {
 	if err := <-retireDone; err != nil {
 		t.Fatalf("retire failed: %v", err)
 	}
-	if st, _ := n.state.get(testThread); !st.SegmentRetired || st.RetiredAtEpoch != 4 {
+	if st, _ := recordtest.Get(n.state, testThread); !st.SegmentRetired || st.RetiredAtEpoch != 4 {
 		t.Fatalf("post-retire state = %+v, want SegmentRetired=true RetiredAtEpoch=4", st)
 	}
 
@@ -207,7 +201,7 @@ func TestSegmentRestoreRefusedDuringConcurrentRetireProbe(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("post-retire rollback restore failed: %v", err)
 	}
-	if st, _ := n.state.get(testThread); st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, testThread); st.SegmentRetired {
 		t.Fatal("SegmentRetired remained true after rollback restore")
 	}
 }
@@ -246,13 +240,13 @@ func TestWithIdleProcessRejectsReplacedGeneration(t *testing.T) {
 
 // sealBeforeRestore is the record store with a seal placed right before a restore's commit.
 type sealBeforeRestore struct {
-	*stateFile
+	*record.Store
 	seal func()
 }
 
 func (s sealBeforeRestore) RestoreSegment(id string, epoch int64) bool {
 	s.seal()
-	return s.stateFile.RestoreSegment(id, epoch)
+	return s.Store.RestoreSegment(id, epoch)
 }
 
 func TestSegmentSealAtomicAgainstConcurrentRetireAndRestore(t *testing.T) {
@@ -290,7 +284,7 @@ func TestSegmentSealAtomicAgainstConcurrentRetireAndRestore(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("seal during retire probe failed: %v", err)
 		}
-		if st, _ := n.state.get(testThread); !st.SegmentRetired || st.MinSegmentEpoch != 5 {
+		if st, _ := recordtest.Get(n.state, testThread); !st.SegmentRetired || st.MinSegmentEpoch != 5 {
 			t.Fatalf("after seal state = %+v, want SegmentRetired=true MinSegmentEpoch=5", st)
 		}
 
@@ -298,7 +292,7 @@ func TestSegmentSealAtomicAgainstConcurrentRetireAndRestore(t *testing.T) {
 		if err := <-retireDone; !retiredErr(err) {
 			t.Fatalf("stale retire after seal = %v, want conversation_retired", err)
 		}
-		if st, _ := n.state.get(testThread); !st.SegmentRetired || st.MinSegmentEpoch != 5 {
+		if st, _ := recordtest.Get(n.state, testThread); !st.SegmentRetired || st.MinSegmentEpoch != 5 {
 			t.Fatalf("final state = %+v, want SegmentRetired=true MinSegmentEpoch=5", st)
 		}
 	})
@@ -329,7 +323,7 @@ func TestSegmentSealAtomicAgainstConcurrentRetireAndRestore(t *testing.T) {
 		if _, err := nodeassistant.W122SegmentRestore(w122SegmentDeps{n}, rows, context.Background(), sid, 4); !retiredErr(err) {
 			t.Fatalf("stale restore = %v, want conversation_retired", err)
 		}
-		if st, _ := n.state.get(sid); !st.SegmentRetired || st.MinSegmentEpoch != 5 || st.RetiredAtEpoch != 4 {
+		if st, _ := recordtest.Get(n.state, sid); !st.SegmentRetired || st.MinSegmentEpoch != 5 || st.RetiredAtEpoch != 4 {
 			t.Fatalf("stale restore clobbered the seal: %+v", st)
 		}
 	})
@@ -389,7 +383,7 @@ func TestSegmentRestoreOnRetiredSegmentStillProtectedBySessionLocks(t *testing.T
 		t.Fatalf("restore of retired segment under typing lock = %v, want code %q", err, assistantwire.CodeConversationBusy)
 	}
 	unlockTyping()
-	if st, _ := n.state.get(sid); !st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, sid); !st.SegmentRetired {
 		t.Fatal("refused restore under typing lock lifted retirement")
 	}
 
@@ -402,7 +396,7 @@ func TestSegmentRestoreOnRetiredSegmentStillProtectedBySessionLocks(t *testing.T
 		t.Fatalf("restore of retired segment under assistantLife lock = %v, want code %q", err, assistantwire.CodeConversationBusy)
 	}
 	unlockLife()
-	if st, _ := n.state.get(sid); !st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, sid); !st.SegmentRetired {
 		t.Fatal("refused restore under assistantLife lock lifted retirement")
 	}
 
@@ -412,7 +406,7 @@ func TestSegmentRestoreOnRetiredSegmentStillProtectedBySessionLocks(t *testing.T
 	}); err != nil {
 		t.Fatalf("restore of retired segment once locks released failed: %v", err)
 	}
-	if st, _ := n.state.get(sid); st.SegmentRetired {
+	if st, _ := recordtest.Get(n.state, sid); st.SegmentRetired {
 		t.Fatal("legitimate restore did not clear SegmentRetired")
 	}
 }

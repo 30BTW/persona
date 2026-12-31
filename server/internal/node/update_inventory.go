@@ -17,7 +17,7 @@ import (
 func processExecPath(pid int) (string, error) { return doctor.ProcessExecPath(pid) }
 
 func (n *Node) observeUpdateRetained(ctx context.Context, target nodeclient.UpdateInventoryTarget) (string, error) {
-	states, loading, err := n.state.retained()
+	states, loading, err := n.state.Retained()
 	if err != nil {
 		return "", err
 	}
@@ -63,7 +63,7 @@ func (n *Node) collectUpdateInventory(ctx context.Context, target nodeclient.Upd
 		target.Machine == "" || machine != target.Machine || n.uid == "" || target.MachineUID != n.uid || !doctor.ValidUpdateRevision(target.AuthorityRevision) {
 		return out, errors.New("explicit update inventory identity conflicts or is unavailable")
 	}
-	if n.sessionScope != nil || n.state == nil || n.stateReady == nil || n.state.isLoading() {
+	if n.sessionScope != nil || n.state == nil || n.stateReady == nil || n.state.IsLoading() {
 		return out, errors.New("complete node scope/state authority unavailable")
 	}
 	select {

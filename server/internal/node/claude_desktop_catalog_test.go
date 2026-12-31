@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -88,7 +89,7 @@ func TestClaudeNativeEnvironmentMembershipUsesProfileAndAccount(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		var rows []proto.Session
 		if live {
-			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: running})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: running})
 			rows = n.claudeSessions([]claudeProc{{SessionID: sidA, Kind: "interactive", Entrypoint: "claude-desktop", Cwd: running, Status: "busy"}}, nil, nil, nil, nil)
 		} else {
 			rows = n.scanOffline()

@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -119,7 +120,7 @@ func TestCodexNativeQueueUsesSourceHomeAndCLIFallback(t *testing.T) {
 				t.Fatalf("non-default home lost its source identity: %s", id)
 			}
 			src, _ := n.codexSource(id)
-			n.state.put(id, sessionState{Launcher: codexAppLauncher})
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: codexAppLauncher})
 			list := `{"id":2,"result":{"data":[]}}`
 			add := `printf '%s\n' '{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"` + clientID + `"}}}'`
 			help := codexThreadQueueHelp

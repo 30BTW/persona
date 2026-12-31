@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,8 +27,8 @@ import (
 func TestInboxClaudeDisablesAutoMemoryAndOrdinaryKeepsIt(t *testing.T) {
 	n := newOneMemoryNode(t)
 	writeNote(t, n.shared, "owner-pref.md", "Owner prefers concise summaries.\n", time.Time{})
-	n.state.put("inbox-claude", sessionState{Launcher: "claude", Cwd: n.cwd, Origin: originInbox, OriginKnown: true})
-	n.state.put("ordinary-claude", sessionState{Launcher: "claude", Cwd: n.cwd, Origin: "user", OriginKnown: true})
+	recordtest.Put(n.state, "inbox-claude", recordtest.Row{Launcher: "claude", Cwd: n.cwd, Origin: originInbox, OriginKnown: true})
+	recordtest.Put(n.state, "ordinary-claude", recordtest.Row{Launcher: "claude", Cwd: n.cwd, Origin: "user", OriginKnown: true})
 
 	if got := n.conversationMemoryDir("inbox-claude", n.cwd); got != "" {
 		t.Fatalf("conversationMemoryDir for OriginInbox = %q, want empty", got)
@@ -69,7 +70,7 @@ func TestInboxClaudeDisablesAutoMemoryAndOrdinaryKeepsIt(t *testing.T) {
 		writer := newOneMemoryNode(t)
 		writer.setPolicy(proto.AssistantLark{}.WithPrimaryMemoryWriter(true), time.Now())
 		checkMemory(t, writer, "ordinary-claude", baseSettings, false)
-		writer.state.put("owner", sessionState{Cwd: writer.cwd, Origin: "user", OriginKnown: true})
+		recordtest.Put(writer.state, "owner", recordtest.Row{Cwd: writer.cwd, Origin: "user", OriginKnown: true})
 		if _, ok := writer.sessionAllowsMemoryTools("owner"); !ok {
 			t.Fatal("primary writer disabled the owner index")
 		}
@@ -392,9 +393,9 @@ func TestInboxRuntimeOmitsMemoryDirInstructionsAndRemoteMemoryTools(t *testing.T
 	}
 
 	// Mark session as OriginInbox: memory tools must vanish from mcp.tools and fail on mcp.call.
-	st, _ := n.state.get("pac-mem-1")
+	st, _ := recordtest.Get(n.state, "pac-mem-1")
 	st.Origin, st.OriginKnown = originInbox, true
-	n.state.put("pac-mem-1", st)
+	recordtest.Put(n.state, "pac-mem-1", st)
 
 	inboxTools := listTools("pac-mem-1")
 	if hasTool(inboxTools, "memory_read") || hasTool(inboxTools, "memory_write") {

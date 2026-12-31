@@ -20,7 +20,7 @@ func TestLauncherCheckModelOverrideReachesClaude(t *testing.T) {
 printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","modelUsage":{"%s":{}}}\n' "$model"
 `)
 	home := os.Getenv("HOME")
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	res, err := nodeCall(t, n, "launchers.check", map[string]any{"name": "claude", "model": "opus"})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ echo "OK"
 			t.Fatal(err)
 		}
 
-		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 
 		t.Cleanup(n.agyRuns().close)
 
@@ -196,7 +196,7 @@ case " $* " in
   *) echo OK ;;
 esac
 `)
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	for _, answering := range []string{"gemini-4-neon-high", "gemini-4-neon-low", ""} {
 		t.Setenv("ANSWERING_MODEL", answering)
 		check := n.launcherCheck(t.Context(), "agy-work", "gemini-4-neon-high")

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -94,7 +95,7 @@ func TestRuntimeRowsSayWhichSessionsPersonaStarted(t *testing.T) {
 	}
 	agy, companion, _ := runtimeCompactFixture(t)
 	const id = "agy-11111111-2222-4333-8444-555555555553"
-	agy.state.put(id, sessionState{Launcher: "agy", Cwd: "/project"})
+	recordtest.Put(agy.state, id, recordtest.Row{Launcher: "agy", Cwd: "/project"})
 	pushAgyRow(t, agy, companion, proto.Session{SessionID: id, Status: proto.StatusDone, Hierarchy: &proto.SessionHierarchy{ScheduledRun: true}})
 	if row := listed(t, agy)[id]; !row.StartedByPersona || row.Hierarchy == nil || !row.Hierarchy.ScheduledRun || row.AgentIntroduced() {
 		t.Fatal("Node must restore launch ownership and preserve scheduler evidence independently of agent origin")
@@ -186,7 +187,7 @@ func TestRuntimeBranchGoesOnWithItsLauncher(t *testing.T) {
 	host.mu.Lock()
 	branch = id
 	host.mu.Unlock()
-	if st, _ := n.state.get(id); st.Launcher != "my-claude" {
+	if st, _ := recordtest.Get(n.state, id); st.Launcher != "my-claude" {
 		t.Fatalf("the branch's launcher: %q", st.Launcher)
 	}
 	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": id, "text": "carry on", "client_msg_id": "m-branch"}); err != nil {

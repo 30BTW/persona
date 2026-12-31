@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -227,7 +228,7 @@ func TestCodexReadOnlyThreadPayloadAndReporting(t *testing.T) {
 				withFakeHub(t, n)
 				cwd := t.TempDir()
 				p, c, f := newFakeCodex(t, n, cwd, func(v *procNow) { v.Origin = originAside })
-				n.state.put(p.ID(), sessionState{Origin: originAside, OriginKnown: true, AppMode: mode, AppModeExplicit: true})
+				recordtest.Put(n.state, p.ID(), recordtest.Row{Origin: originAside, OriginKnown: true, AppMode: mode, AppModeExplicit: true})
 				f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
 				if err := n.openAssistantCodex(context.Background(), c, p.ID(), cwd, false); err != nil {
 					t.Fatal(err)
@@ -241,7 +242,7 @@ func TestCodexReadOnlyThreadPayloadAndReporting(t *testing.T) {
 					t.Fatalf("thread start %+v want %s/%s", start, approval, sandbox)
 				}
 				// The normal startup path persists these settings under the new thread id before its first turn.
-				n.state.put(p.ID(), sessionState{Origin: originAside, OriginKnown: true, AppMode: mode, AppModeExplicit: true})
+				recordtest.Put(n.state, p.ID(), recordtest.Row{Origin: originAside, OriginKnown: true, AppMode: mode, AppModeExplicit: true})
 				if err := askCodex(context.Background(), n, c, "", "side question", nil); err != nil {
 					t.Fatal(err)
 				}
@@ -255,7 +256,7 @@ func TestCodexRemoteReadOnlyTurnAppliesNetworkedReadOnlySandbox(t *testing.T) {
 	for _, mode := range []string{proto.ModePlan, "readonly", "read-only"} {
 		t.Run(mode, func(t *testing.T) {
 			n, _, f, _, id := codexRemoteAskFixture(t)
-			n.state.put(id, sessionState{AppMode: mode})
+			recordtest.Put(n.state, id, recordtest.Row{AppMode: mode})
 			if err := n.sendCodex(t.Context(), id, "inspect the docs", nil); err != nil {
 				t.Fatal(err)
 			}
@@ -275,7 +276,7 @@ func TestCodexRemoteReadOnlyTurnAppliesNetworkedReadOnlySandbox(t *testing.T) {
 
 	t.Run("non-readonly remote session keeps default turn parameters", func(t *testing.T) {
 		n, _, f, _, id := codexRemoteAskFixture(t)
-		n.state.put(id, sessionState{AppMode: proto.ModeDefault})
+		recordtest.Put(n.state, id, recordtest.Row{AppMode: proto.ModeDefault})
 		if err := n.sendCodex(t.Context(), id, "regular turn", nil); err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +294,7 @@ func TestCodexRemoteReadOnlyTurnAppliesNetworkedReadOnlySandbox(t *testing.T) {
 
 	t.Run("plan revision keeps networked readonly sandbox", func(t *testing.T) {
 		n, hub, f, c, id := codexRemoteAskFixture(t)
-		n.state.put(id, sessionState{AppMode: proto.ModePlan, PlanThen: proto.ModeDefault})
+		recordtest.Put(n.state, id, recordtest.Row{AppMode: proto.ModePlan, PlanThen: proto.ModeDefault})
 		no := false
 		answers := make(chan proto.Resolution, 1)
 		t.Cleanup(func() { close(answers) })
@@ -411,7 +412,7 @@ func TestCodexReadOnlyTerminalAndPreparedTurnOneEnableNetwork(t *testing.T) {
 		if _, hasRoots := sb["writableRoots"]; hasRoots {
 			t.Fatalf("turn 1 leaked writableRoots: %v", sb)
 		}
-		if st, _ := n.state.get(s.SessionID); st.AppMode != proto.ModePlan {
+		if st, _ := recordtest.Get(n.state, s.SessionID); st.AppMode != proto.ModePlan {
 			t.Fatalf("persisted AppMode = %q, want %q", st.AppMode, proto.ModePlan)
 		}
 		env, _ := cfg["mcp_servers.persona_reports.env"].(map[string]any)

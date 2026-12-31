@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -91,7 +92,7 @@ type switchOrigin interface {
 	cwd(id string, a host.Agent) string
 	// checkBack and ranWith are what coming back takes: whether its launcher still can, and the mode, effort and model.
 	checkBack(ctx context.Context, id, own string) error
-	ranWith(id string, prev sessionState) (modeNow, backMode, backEffort string, back modelExecution)
+	ranWith(id string, prev record.View) (modeNow, backMode, backEffort string, back modelExecution)
 	// departure is the id of the stretch the session leaves in the conversation's history.
 	departure(c *engineCarry) string
 	comeBack(ctx context.Context, c *engineCarry) error
@@ -116,8 +117,8 @@ type switchTarget interface {
 
 func (plainCLI) verifyOwn(context.Context, string) error         { return nil }
 func (plainCLI) checkBack(context.Context, string, string) error { return nil }
-func (plainCLI) ranWith(_ string, prev sessionState) (modeNow, _, _ string, _ modelExecution) {
-	return prev.AppMode, "", "", modelExecution{}
+func (plainCLI) ranWith(_ string, prev record.View) (modeNow, _, _ string, _ modelExecution) {
+	return prev.AppMode(), "", "", modelExecution{}
 }
 func (plainCLI) departure(c *engineCarry) string                      { return c.id }
 func (plainCLI) left(*engineCarry)                                    {}
@@ -145,8 +146,8 @@ func (n *Node) engineOwnLauncher(id, engine string) (string, bool) {
 
 // recordedLauncher is the launcher session id's record names (Persona started or resumed it), else engine, not known.
 func (n *Node) recordedLauncher(id, engine string) (string, bool) {
-	if st, ok := n.state.get(id); ok && st.Launcher != "" {
-		return st.Launcher, true
+	if st, ok := n.state.Get(id); ok && st.Launcher() != "" {
+		return st.Launcher(), true
 	}
 	return engine, false
 }
@@ -193,8 +194,8 @@ func (n *Node) launcherDefaultModel(launcher string) string {
 
 // codexCwd is the directory Codex session id runs in: its record's, else the one its rollout's session_meta names.
 func (n *Node) codexCwd(id string) string {
-	if st, ok := n.state.get(id); ok && st.Cwd != "" {
-		return st.Cwd
+	if st, ok := n.state.Get(id); ok && st.Cwd() != "" {
+		return st.Cwd()
 	}
 	if src, ok := n.codexSource(id); ok && src.path != "" {
 		return metaOf(src.home, src.path).cwd
@@ -244,8 +245,8 @@ func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.Pending
 	if err := target.checkLauncher(ctx, ps.Launcher, ps.Model); err != nil {
 		return nil, err
 	}
-	if st, ok := n.state.get(id); ok {
-		p.legs = slices.Clone(st.EngineHistory)
+	if st, ok := n.state.Get(id); ok {
+		p.legs = slices.Clone(st.EngineHistory())
 	}
 	fresh, err := target.fresh(ctx, ps)
 	if err != nil {
@@ -328,9 +329,9 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 		n.putPendingSwitch(id, nil)
 		return true, modelswitch.AsSwitchError(err, modelswitch.EngineUnsupported)
 	}
-	prev, had := n.state.get(id)
+	prev, had := n.state.Get(id)
 	modeNow, backMode, backEffort, back := plan.source.ranWith(id, prev)
-	mode := secgate.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
+	mode := secgate.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly())
 	// The last look before the first Ctrl+C: the checks took a while, and a turn may have started, a dialog come up or
 	// someone typed at the computer meanwhile.
 	if why := n.engineBusy(ctx, id, from); why != "" {
@@ -398,7 +399,7 @@ type engineCarry struct {
 	mode, backMode, backEffort string
 	back                       modelExecution
 	backErr                    error
-	prev                       sessionState
+	prev                       record.View
 	had                        bool
 	// legs are the history the new session carries: the plan's, then this session's stretch until the switch began.
 	legs []proto.EngineLeg
@@ -410,7 +411,7 @@ type engineCarry struct {
 // freshStart is what a fresh session of the other engine runs with: the plan's, under the task's own bounds.
 func (c *engineCarry) freshStart() modelExecution {
 	e := c.plan.fresh
-	e.TaskInstructions, e.EnforceReadonly = c.prev.TaskInstructions, c.prev.DispatchReadonly
+	e.TaskInstructions, e.EnforceReadonly = c.prev.TaskInstructions(), c.prev.DispatchReadonly()
 	return e
 }
 
@@ -521,10 +522,10 @@ func (n *Node) resumeParked(ctx context.Context, c *engineCarry, resume func() e
 	if a, live := n.agent(p.parked); live {
 		return fmt.Errorf("session %s runs again (in %s)", p.parked, a.PaneID)
 	}
-	prev, had := n.state.get(p.parked)
+	before, had := n.state.Snapshot(p.parked)
 	err := resume()
 	if err != nil && !maybeDelivered(err) {
-		n.state.undoEngineSwitch(p.parked, switchHandoff{record: prev}, had, nil)
+		n.state.UndoEngineSwitch(before, had, nil)
 	}
 	return err
 }
@@ -602,7 +603,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	// The switch is dropped (applyEngineSwitch), yet a thread may still come: listed as waiting, a row of its own if need be.
 	looked := n.switches().looking(proto.Session{SessionID: c.id, Cwd: p.cwd, Launcher: p.own, Agent: p.from, Status: proto.StatusOffline,
 		StartedByPersona: c.had, UpdatedAt: time.Now().UTC(), WorkspaceID: p.a.WorkspaceID, SessionPending: &proto.SessionPending{PendingSwitch: new(c.ps)}}, c.legs[len(c.legs)-1].SessionID)
-	n.state.leaveSwitchPane(c.id, pane)
+	n.state.LeaveSwitchPane(c.id, pane)
 	n.firstWait.Add(1)
 	go func() {
 		defer n.firstWait.Done()
@@ -676,7 +677,9 @@ func (n *Node) engineSwitched(ctx context.Context, c *engineCarry, newID string)
 // found after the user took that session up again, watchLateCodex).
 func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID string, old bool) {
 	p := c.plan
-	recorded := n.state.settleEngineSwitchTarget(c, newID)
+	carriedModel, carriedEffort := modelswitch.SwitchTargetModel(p.to, c.ps.Model, p.fresh.Effort)
+	recorded := n.state.SettleEngineSwitchTarget(newID, recordwire.SwitchTarget{Legs: c.legs, DispatchReadonly: c.prev.DispatchReadonly(),
+		Boundary: c.prev.BoundaryConstraints(), Model: carriedModel, Effort: carriedEffort})
 	if !recorded {
 		// A session Persona has no record of (a parked Codex thread started elsewhere, a late thread): one now, or the
 		// conversation's chain would end at the session switched away from and both be rows.
@@ -685,11 +688,11 @@ func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID strin
 			cwd = p.parkedCwd
 		}
 		model, effort, mode := p.target.recordedAs(c)
-		n.state.recordSwitchStart(c, newID, cwd, model, effort, mode,
-			proto.MergeBoundaryConstraints(n.sessionBoundaryConstraints(newID), c.prev.BoundaryConstraints), sessionState{}, false)
+		n.state.RecordSwitchStart(newID, recordwire.SwitchStart{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: cwd, Model: model, Effort: effort, Mode: mode,
+			Legs: c.legs, Readonly: c.prev.DispatchReadonly(), Boundary: proto.MergeBoundaryConstraints(n.sessionBoundaryConstraints(newID), c.prev.BoundaryConstraints())})
 	}
 	if newID != c.id && old {
-		n.state.releaseEngineSession(c.id, p.a.PaneID)
+		n.state.ReleaseEngineSession(c.id, p.a.PaneID)
 	}
 	if old {
 		n.switches().setPending(c.id, nil)
@@ -799,9 +802,6 @@ func cdThen(dir, cmd string, shells ...string) string {
 	return "cd " + shellQuote(dir) + sep + cmd
 }
 
-// engineHistoryOf is the name session_state.go, which another batch owns, reads a start's history by.
-var engineHistoryOf = modelswitch.EngineHistoryOf
-
 // stillOpen is engine's own answer to what keeps a conversation open once its agent quit.
 func (n *Node) stillOpen(engine string) func(id string) error {
 	if o, ok := n.cli(engine).(switchOrigin); ok {
@@ -828,18 +828,18 @@ func (c claudeCLI) checkBack(ctx context.Context, id, own string) error {
 	return err
 }
 
-func (c claudeCLI) ranWith(id string, prev sessionState) (modeNow, backMode, backEffort string, back modelExecution) {
+func (c claudeCLI) ranWith(id string, prev record.View) (modeNow, backMode, backEffort string, back modelExecution) {
 	r := c.n.resumeWith(id, sendOpts{})
-	return r.mode, r.mode, r.effort, c.n.ranExecution(id, launchRestoreOf(prev))
+	return r.mode, r.mode, r.effort, c.n.ranExecution(id, prev.LaunchRestore())
 }
 
 // comeBack brings the agent back as a launcher switch does (#5035): the model it last switched to, its modes, and the
 // record put back as it was.
 func (c claudeCLI) comeBack(ctx context.Context, cc *engineCarry) error {
-	p, restore := cc.plan, launchRestoreOf(cc.prev)
-	c.n.state.undoLaunchSwitch(cc.id, restore, cc.had, p.own)
+	p, restore := cc.plan, cc.prev.LaunchRestore()
+	c.n.state.UndoLaunchSwitch(cc.id, restore, cc.had, p.own)
 	_, err := c.n.start(ctx, p.cwd, p.own, "", cc.id, p.a.WorkspaceID, cc.backMode, cc.backEffort, "", "", "claude", cc.back)
-	c.n.state.undoLaunchSwitch(cc.id, restore, cc.had, p.own) // the start wrote a new record, whether it came up or not
+	c.n.state.UndoLaunchSwitch(cc.id, restore, cc.had, p.own) // the start wrote a new record, whether it came up or not
 	return err
 }
 
@@ -889,7 +889,7 @@ func (c claudeCLI) parked(ctx context.Context, p *enginePlan, id string) (cwd, m
 		return cwd, p.fresh.Model, ""
 	}
 	model, ok := n.switchModel(p.launcher, cwd, dir, known)
-	if st, _ := n.state.get(id); !ok && st.Launcher != p.launcher {
+	if st, _ := n.state.Get(id); !ok && st.Launcher() != p.launcher {
 		return "", "", "the model launcher " + p.launcher + " runs by default cannot be seen"
 	}
 	return cwd, model, ""
@@ -905,7 +905,7 @@ func (c claudeCLI) startLeg(ctx context.Context, cc *engineCarry, h *recordwire.
 		id = newUUID()
 		_, err := n.start(ctx, cwd, cc.ps.Launcher, prompt, "", p.a.WorkspaceID, cc.mode, cc.ps.Effort, "", id, "claude", cc.freshStart())
 		if err != nil && !maybeDelivered(err) {
-			n.state.transferEngineHistory(id, nil)
+			n.state.TransferEngineHistory(id, nil)
 		}
 		if err != nil {
 			return id, err
@@ -915,7 +915,7 @@ func (c claudeCLI) startLeg(ctx context.Context, cc *engineCarry, h *recordwire.
 		n.logf("session %s: its first message was held back by a dialog: the handoff waits for the next message", id)
 		held := *h
 		held.At = began.UTC()
-		n.state.holdHandoff(id, held)
+		n.state.HoldHandoff(id, held)
 	}
 	return id, nil
 }
@@ -926,7 +926,7 @@ func (c claudeCLI) resumeLeg(ctx context.Context, cc *engineCarry, cwd, prompt s
 	if err := c.n.openElsewhereRefusal(p.parked); err != nil {
 		return err
 	}
-	resume.EnforceReadonly = cc.prev.DispatchReadonly
+	resume.EnforceReadonly = cc.prev.DispatchReadonly()
 	s, err := c.n.start(ctx, cwd, cc.ps.Launcher, prompt, p.parked, p.a.WorkspaceID, cc.mode, cc.ps.Effort, "", "", "claude", resume)
 	if err == nil && s.PaneID != p.a.PaneID {
 		// it came up somewhere else meanwhile: start found it running and typed nothing
@@ -969,11 +969,11 @@ func (c codexCLI) stillOpen(id string) error {
 // comeBack resumes the thread through its own launcher with its record's model, effort and mode.
 func (c codexCLI) comeBack(ctx context.Context, cc *engineCarry) error {
 	p, prev := cc.plan, cc.prev
-	launch, argv, err := c.n.codexResumeArgv(ctx, p.own, prev.AppMode, p.cwd, modelExecution{Model: prev.Model, Effort: prev.ModelEffort})
+	launch, argv, err := c.n.codexResumeArgv(ctx, p.own, prev.AppMode(), p.cwd, modelExecution{Model: prev.Model(), Effort: prev.ModelEffort()})
 	if err != nil {
 		return err
 	}
-	return c.n.resumeCodex(ctx, launch, cc.id, sessionState{Cwd: p.cwd, Launcher: p.own, AppMode: prev.AppMode},
+	return c.n.resumeCodex(ctx, launch, cc.id, codexResume{cwd: p.cwd, launcher: p.own, mode: prev.AppMode()},
 		codexTaskArgs(argv, codexKeptTaskInstructions(prev)), "", p.a.WorkspaceID, "")
 }
 
@@ -1041,12 +1041,12 @@ func (c codexCLI) resumeLeg(ctx context.Context, cc *engineCarry, prompt string)
 	if err != nil {
 		return err
 	}
-	prev, had := n.state.get(id)
+	prev, had := n.state.Get(id)
 	argv = codexTaskArgs(argv, codexKeptTaskInstructions(prev))
 	if had {
-		n.state.transferEngineHistory(id, cc.legs) // before it shows in the pane: one row for the conversation from then on
+		n.state.TransferEngineHistory(id, cc.legs) // before it shows in the pane: one row for the conversation from then on
 	}
-	err = n.resumeCodex(ctx, launch, id, sessionState{Cwd: p.parkedCwd, Launcher: ps.Launcher, AppMode: cc.mode}, argv, prompt, p.a.WorkspaceID, "")
+	err = n.resumeCodex(ctx, launch, id, codexResume{cwd: p.parkedCwd, launcher: ps.Launcher, mode: cc.mode}, argv, prompt, p.a.WorkspaceID, "")
 	if err != nil {
 		if maybeDelivered(err) {
 			codexResumes.Store(id, time.Now()) // it may still come up in the pane: no second writer of the thread
@@ -1054,7 +1054,9 @@ func (c codexCLI) resumeLeg(ctx context.Context, cc *engineCarry, prompt string)
 		return err
 	}
 	codexResumes.Delete(id)
-	n.state.recordSwitchStart(cc, id, p.parkedCwd, p.resume.Model, p.resume.Effort, cc.mode, nil, prev, had)
+	n.state.RecordSwitchStart(id, recordwire.SwitchStart{Pane: p.a.PaneID, Launcher: ps.Launcher, Cwd: p.parkedCwd, Model: p.resume.Model, Effort: p.resume.Effort,
+		Mode: cc.mode, Legs: cc.legs, Readonly: cc.prev.DispatchReadonly() || prev.DispatchReadonly(), StartedAt: prev.StartedAt(),
+		Instructions: prev.TaskInstructions(), InstructionChannel: prev.TaskInstructionChannel()})
 	return nil
 }
 
@@ -1071,8 +1073,8 @@ func (agyCLI) rowsNamedByPane() {}
 func (c agyCLI) original(id string) (string, bool) { return c.n.recordedLauncher(id, agyAgent) }
 
 func (c agyCLI) cwd(id string, a host.Agent) string {
-	st, _ := c.n.state.get(id)
-	return firstNonEmpty(st.Cwd, a.Cwd)
+	st, _ := c.n.state.Get(id)
+	return firstNonEmpty(st.Cwd(), a.Cwd)
 }
 
 func (c agyCLI) runsInTerminal(ctx context.Context, launcher string) bool {
@@ -1114,15 +1116,17 @@ func (c agyCLI) comeBack(ctx context.Context, cc *engineCarry) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.n.startWorkAgentWithResume(ctx, launch, p.cwd, p.own, agyAgent, prev.Model, prev.ModelEffort, prev.AppMode, "", p.a.WorkspaceID, "", cc.agyConv)
-	c.n.state.undoLaunchSwitch(cc.id, launchRestoreOf(prev), cc.had, p.own)
+	_, err = c.n.startWorkAgentWithResume(ctx, launch, p.cwd, p.own, agyAgent, prev.Model(), prev.ModelEffort(), prev.AppMode(), "", p.a.WorkspaceID, "", cc.agyConv)
+	c.n.state.UndoLaunchSwitch(cc.id, prev.LaunchRestore(), cc.had, p.own)
 	return err
 }
 
 func (c agyCLI) left(cc *engineCarry) {
 	legID := agyAgent + "-" + cc.agyConv
-	if _, exists := c.n.state.get(legID); cc.agyConv != "" && !exists {
-		c.n.state.rememberAgySwitchLeg(cc, legID)
+	if _, exists := c.n.state.Get(legID); cc.agyConv != "" && !exists {
+		p, prev := cc.plan, cc.prev
+		c.n.state.RememberAgySwitchLeg(legID, recordwire.SwitchLeg{Launcher: p.own, Cwd: p.cwd, Model: prev.Model(), Effort: prev.ModelEffort(), Mode: prev.AppMode(),
+			Readonly: prev.DispatchReadonly(), Boundary: prev.BoundaryConstraints(), StartedAt: prev.StartedAt()})
 	}
 }
 
@@ -1166,8 +1170,8 @@ func (c agyCLI) parked(_ context.Context, p *enginePlan, id string) (cwd, model,
 	if c.n.panes.View().AgyClaimedElsewhere("", conv) || agyPresenceHeld(dir, conv) {
 		return "", p.fresh.Model, "an Antigravity process has it open"
 	}
-	st, _ := c.n.state.get(id)
-	cwd, why = modelswitch.ParkedFolder(st.Cwd, p.cwd)
+	st, _ := c.n.state.Get(id)
+	cwd, why = modelswitch.ParkedFolder(st.Cwd(), p.cwd)
 	return cwd, p.fresh.Model, why
 }
 

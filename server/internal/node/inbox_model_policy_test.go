@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -91,7 +92,7 @@ func TestInboxClaudeUsesDefaultAndPersistsOrigin(t *testing.T) {
 	if !strings.Contains(argv, assistantAllowedTools) {
 		t.Fatalf("Persona's own MCP tools lost their permission allowlist: %s", argv)
 	}
-	st, ok := f.n.state.get(id)
+	st, ok := recordtest.Get(f.n.state, id)
 	if !ok || st.Origin != originInbox || !st.OriginKnown || st.AppMode != "default" {
 		t.Fatalf("persisted session state=%+v present=%v", st, ok)
 	}
@@ -135,7 +136,7 @@ func TestInboxClaudeReadOnlyLocalResourceRules(t *testing.T) {
 		*dir = physical
 	}
 	const id = "inbox-read-only-resources"
-	n.state.put(id, sessionState{Origin: originInbox})
+	recordtest.Put(n.state, id, recordtest.Row{Origin: originInbox})
 	flags := n.claudeAssistantMCPAndTools(id, cwd)
 	allowed := strings.Split(mcpFlag(t, flags, "--allowedTools"), ",")
 	if !slices.Contains(allowed, "Read") {
@@ -300,7 +301,7 @@ func TestInboxStartUsesAttestedOwnPermissionMode(t *testing.T) {
 		t.Fatalf("start result=%s err=%v", raw, err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != proto.ModeBypass || st.Origin != originInbox || !st.OriginKnown {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != proto.ModeBypass || st.Origin != originInbox || !st.OriginKnown {
 		t.Fatalf("started mode=%q origin=%q known=%t, want attested Inbox bypass", st.AppMode, st.Origin, st.OriginKnown)
 	}
 	if argv := f.file("cli-argv"); !strings.Contains(argv, "--permission-mode "+proto.ModeBypass) {
@@ -330,7 +331,7 @@ func TestInboxStartUsesAttestedOwnPermissionMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != proto.ModeDefault {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != proto.ModeDefault {
 		t.Fatalf("stopped process resumed in %q, want the newly saved default", st.AppMode)
 	}
 }
@@ -460,7 +461,7 @@ func TestInboxSessionSendUsesOnlyAttestedOwnPermissionMode(t *testing.T) {
 			if err := os.MkdirAll(cwd, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			f.n.state.put(tc.id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: proto.ModeDefault})
+			recordtest.Put(f.n.state, tc.id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: proto.ModeDefault})
 			inboxResumeTranscript(t, f.n, tc.id)
 			if _, err := nodeCall(t, f.n, "session.send", map[string]any{
 				"session_id": tc.id, "text": "Continue", "origin": originInbox, "origin_known": true,
@@ -469,7 +470,7 @@ func TestInboxSessionSendUsesOnlyAttestedOwnPermissionMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.idle(t, tc.id)
-			st, _ := f.n.state.get(tc.id)
+			st, _ := recordtest.Get(f.n.state, tc.id)
 			argv := f.file("cli-argv")
 			if st.AppMode != tc.want {
 				t.Fatalf("resumed mode=%q, want %q; argv=%s", st.AppMode, tc.want, argv)
@@ -488,7 +489,7 @@ func TestInboxSessionSendRestoresDefaultAndRestrictedTools(t *testing.T) {
 	replaceFakeClaude(t, inboxPermissionCLI)
 	const id = "11111111-1111-4111-8111-111111111111"
 	cwd := ownAssistantDir(t, f.n)
-	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "plan"})
+	recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "plan"})
 	inboxResumeTranscript(t, f.n, id)
 	if _, err := nodeCall(t, f.n, "session.send", map[string]any{"session_id": id, "text": "Continue", "origin": originInbox, "origin_known": true}); err != nil {
 		t.Fatal(err)
@@ -517,13 +518,13 @@ func TestSessionSendWithoutNewAttestationRetainsPersistedInbox(t *testing.T) {
 	replaceFakeClaude(t, inboxPermissionCLI)
 	const id = "11111111-1111-4111-8111-111111111116"
 	cwd := ownAssistantDir(t, f.n)
-	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "plan", Origin: originInbox, OriginKnown: true})
+	recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "plan", Origin: originInbox, OriginKnown: true})
 	inboxResumeTranscript(t, f.n, id)
 	if _, err := nodeCallWithoutAttestation(t, f.n, "session.send", map[string]any{"session_id": id, "text": "Continue"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	st, _ := f.n.state.get(id)
+	st, _ := recordtest.Get(f.n.state, id)
 	argv := f.file("cli-argv")
 	if st.Origin != originInbox || !st.OriginKnown || !strings.Contains(argv, "--tools "+wantInboxClaudeBuiltins) || strings.Contains(argv, "SendMessage") {
 		t.Fatalf("missing fresh attestation downgraded persisted Inbox: state=%+v argv=%s", st, argv)
@@ -537,7 +538,7 @@ func TestUnattestedOriginCannotOverridePersistedInbox(t *testing.T) {
 	f := cliTest(t)
 	const id = "11111111-1111-4111-8111-111111111118"
 	cwd := ownAssistantDir(t, f.n)
-	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: originInbox, OriginKnown: true})
+	recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: originInbox, OriginKnown: true})
 	inboxResumeTranscript(t, f.n, id)
 	// An older manager can supply a non-empty origin string, but without origin_known it is not a new decision and
 	// cannot replace the node's persisted Inbox policy with ordinary tools.
@@ -545,7 +546,7 @@ func TestUnattestedOriginCannotOverridePersistedInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	st, _ := f.n.state.get(id)
+	st, _ := recordtest.Get(f.n.state, id)
 	argv := f.file("cli-argv")
 	if st.Origin != originInbox || !st.OriginKnown || !strings.Contains(argv, "--tools "+wantInboxClaudeBuiltins) || strings.Contains(argv, "SendMessage") {
 		t.Fatalf("unattested caller origin replaced persisted Inbox: state=%+v argv=%s", st, argv)
@@ -595,10 +596,10 @@ func TestInboxNodeRecoveryKeepsPersistedOrigin(t *testing.T) {
 			}
 			// The CLI can publish its result before the recovery caller clears the delivered lost-task record.
 			cliWait(t, "cleared lost tasks and retained Inbox origin", func() bool {
-				st, ok := f.n.state.get(id)
+				st, ok := recordtest.Get(f.n.state, id)
 				return ok && len(st.Tasks) == 0 && st.Origin == originInbox && st.OriginKnown
 			})
-			if st, _ := f.n.state.get(id); len(st.Tasks) != 0 || st.Origin != originInbox || !st.OriginKnown {
+			if st, _ := recordtest.Get(f.n.state, id); len(st.Tasks) != 0 || st.Origin != originInbox || !st.OriginKnown {
 				t.Fatalf("recovered session state=%+v, want cleared tasks and retained origin decision", st)
 			}
 		})
@@ -625,13 +626,13 @@ func TestRecoveryWithoutModelAnswerRequiresKnownOrigin(t *testing.T) {
 			const id = "11111111-1111-4111-8111-111111111113"
 			cwd := ownAssistantDir(t, f.n)
 			inboxResumeTranscript(t, f.n, id)
-			f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", OriginKnown: tc.originKnown,
+			recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default", OriginKnown: tc.originKnown,
 				Tasks: []string{"watch a background task"}})
 			f.fh.mu.Lock()
 			f.fh.model = tc.model
 			f.fh.mu.Unlock()
 			f.n.recoverAssistantTasks(func(id, text string) error { return f.n.recoverAssistantSend(t.Context(), id, text) })
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			if tc.wantRecovered {
 				f.idle(t, id)
 				if len(st.Tasks) != 0 || st.Origin != "" || !st.OriginKnown {
@@ -659,12 +660,12 @@ func TestRecoveryWithoutModelAnswerPreservesStoredCwd(t *testing.T) {
 			const id = "11111111-1111-4111-8111-11111111111a"
 			// The fake CLI writes the shell's $PWD, the physical path: ownAssistantDir resolves the temporary directory's link.
 			cwd := ownAssistantDir(t, f.n)
-			f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: origin, OriginKnown: true,
+			recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: origin, OriginKnown: true,
 				Tasks: []string{"watch a background task"}})
 			inboxResumeTranscript(t, f.n, id)
 			f.n.recoverAssistantTasks(func(id, text string) error { return f.n.recoverAssistantSend(t.Context(), id, text) })
 			f.idle(t, id)
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			p := f.proc(id)
 			if p == nil {
 				t.Fatal("known-origin recovery did not start a process")
@@ -694,7 +695,7 @@ func TestLegacyManagerSendRequiresExplicitOriginDecision(t *testing.T) {
 				f := cliTest(t)
 				const id = "11111111-1111-4111-8111-111111111114"
 				cwd := ownAssistantDir(t, f.n)
-				f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default"})
+				recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default"})
 				inboxResumeTranscript(t, f.n, id)
 				params := map[string]any{"session_id": id, "text": "Continue"}
 				maps.Copy(params, tc.params)
@@ -704,7 +705,7 @@ func TestLegacyManagerSendRequiresExplicitOriginDecision(t *testing.T) {
 						refusalData(t, err) != `{"delivered":"none","reason":"origin_attestation_unavailable"}` {
 						t.Fatalf("legacy send did not return the origin refusal: %+v", err)
 					}
-					st, _ := f.n.state.get(id)
+					st, _ := recordtest.Get(f.n.state, id)
 					if st.OriginKnown || f.proc(id) != nil || f.file("cli-argv") != "" {
 						t.Fatalf("unattested manager send started ordinary tools: state=%+v argv=%q", st, f.file("cli-argv"))
 					}
@@ -714,7 +715,7 @@ func TestLegacyManagerSendRequiresExplicitOriginDecision(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.idle(t, id)
-				st, _ := f.n.state.get(id)
+				st, _ := recordtest.Get(f.n.state, id)
 				if !st.OriginKnown || st.Origin != "" {
 					t.Fatalf("explicit ordinary decision was not persisted: %+v", st)
 				}
@@ -749,13 +750,13 @@ func TestColdCompactionRequiresAndCarriesExplicitOriginDecision(t *testing.T) {
 			if err := os.MkdirAll(cwd, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", OriginKnown: tc.originKnown})
+			recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default", OriginKnown: tc.originKnown})
 			inboxResumeTranscript(t, f.n, id)
 			f.fh.mu.Lock()
 			f.fh.model = tc.model
 			f.fh.mu.Unlock()
 			err := f.n.assistantCompact(context.Background(), id, false)
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			if !tc.wantStart {
 				if !errors.Is(err, errAssistantOriginUnknown) || f.proc(id) != nil || f.file("cli-argv") != "" || st.OriginKnown || st.Compaction != nil {
 					t.Fatalf("unattested cold compaction started: err=%v state=%+v argv=%q", err, st, f.file("cli-argv"))
@@ -793,7 +794,7 @@ func TestAutonomousRetriesRequireKnownOrigin(t *testing.T) {
 			if err := os.MkdirAll(cwd, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default"})
+			recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default"})
 			inboxResumeTranscript(t, f.n, id)
 			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Cwd: cwd, Stdin: &reapHookStdin{}, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{}, modelExecution{}, alreadyEnded)
 			f.n.processes.Register(id, "", p)
@@ -848,7 +849,7 @@ func TestOriginReattestationRestartsClaudeToolPolicy(t *testing.T) {
 			if tc.targetOrigin == "" && !strings.Contains(argv, "SendMessage") {
 				t.Fatalf("ordinary re-attestation did not restore SendMessage: %s", argv)
 			}
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			if st.Origin != tc.targetOrigin || !st.OriginKnown {
 				t.Fatalf("re-attested state origin=%q known=%v, want %q/true", st.Origin, st.OriginKnown, tc.targetOrigin)
 			}
@@ -908,7 +909,7 @@ func TestInboxReattestationOverridesActiveFallbackHold(t *testing.T) {
 			if !strings.Contains(latest, "--tools "+wantInboxClaudeBuiltins) || strings.Contains(latest, "SendMessage") {
 				t.Fatalf("fallback-held Inbox process has the wrong built-in tools: %s", latest)
 			}
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			if st.Origin != originInbox || !st.OriginKnown {
 				t.Fatalf("fallback-held Inbox state origin=%q known=%v", st.Origin, st.OriginKnown)
 			}
@@ -940,7 +941,7 @@ func TestOrdinaryOriginAliasesKeepClaudeProcess(t *testing.T) {
 			if f.proc(id) != first || f.file("cli-argv") != argvBefore {
 				t.Fatal("ordinary user to empty origin restarted an identical tool policy")
 			}
-			st, _ := f.n.state.get(id)
+			st, _ := recordtest.Get(f.n.state, id)
 			if st.Origin != "" || !st.OriginKnown {
 				t.Fatalf("ordinary re-attestation was not persisted: %+v", st)
 			}
@@ -988,13 +989,13 @@ func TestExplicitOrdinaryDecisionClearsPersistedInboxBeforeSpawn(t *testing.T) {
 	f := cliTest(t)
 	const id = "11111111-1111-4111-8111-111111111119"
 	cwd := t.TempDir()
-	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: originInbox, OriginKnown: true})
+	recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: originInbox, OriginKnown: true})
 	inboxResumeTranscript(t, f.n, id)
 	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "Continue", mode: "default"}, modelExecution{OriginKnown: true, OriginDecisionRequired: true}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	st, _ := f.n.state.get(id)
+	st, _ := recordtest.Get(f.n.state, id)
 	argv := f.file("cli-argv")
 	if st.Origin != "" || !st.OriginKnown || !strings.Contains(argv, "--tools "+claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools)) || !strings.Contains(argv, "SendMessage") {
 		t.Fatalf("stale Inbox state restricted explicitly ordinary spawn: state=%+v argv=%s", st, argv)

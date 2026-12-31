@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -82,7 +83,7 @@ func TestAnotherPersonasAssistantConversationsAreNotListed(t *testing.T) {
 func TestForeignAssistantRow(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _ := claudeHome(t)
-	n.state = newState()
+	n.state = newRecords()
 	own := n.lazyOwnPersona()
 	other := filepath.Join(t.TempDir(), "dev-home", ".persona")
 	for name, c := range map[string]struct {
@@ -103,7 +104,7 @@ func TestForeignAssistantRow(t *testing.T) {
 			t.Errorf("%s: foreignAssistantRow = %v, want %v", name, got, c.want)
 		}
 	}
-	n.state.updateOrCreate("s8", sessionState{Cwd: filepath.Join(other, "assistant")}, func(*sessionState) bool { return true })
+	recordtest.Put(n.state, "s8", recordtest.Row{Cwd: filepath.Join(other, "assistant")})
 	if n.foreignAssistantRow("s8", "", filepath.Join(other, "assistant"), own) {
 		t.Error("a conversation this node keeps a record of is taken for another Persona's")
 	}

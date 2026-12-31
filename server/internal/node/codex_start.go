@@ -32,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -424,12 +425,12 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	} else {
 		defer n.panes.Unclaim(id)
 	}
-	if execution.Visitor && !n.state.claimVisitorThread(id, cwd, launcher) {
+	if execution.Visitor && !n.state.ReserveVisitor(id, recordwire.VisitorStart{Launcher: launcher, Cwd: cwd}) {
 		return nil, n.startTabFailed(ctx, launch, created, ws, "", nodekit.ErrVisitorMismatch)
 	}
 	n.bindPaneSeen(pane, id, time.Now)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the thread was known (personatab.go)
-	n.state.startCodex(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, mode, execution, began, dedicatedInstructions)
+	n.state.StartCodex(id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, execution.terminal(), execution.Source, codexStartFacts(mode, execution, began, dedicatedInstructions))
 	n.panes.BindGrant(n.paneGrants(), reportToken, pane, id, 0)
 	reportKeep = reportToken != "" && prepared == nil
 	_ = n.refreshHosts(ctx)

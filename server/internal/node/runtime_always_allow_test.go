@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -291,7 +292,7 @@ func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
 		}
 		host := dialRuntime(t, n, agyKeepAlwaysHello())
 		const spaceSid = "antigravity-health-1"
-		n.state.put(spaceSid, sessionState{Launcher: "antigravity", Cwd: healthDir})
+		recordtest.Put(n.state, spaceSid, recordtest.Row{Launcher: "antigravity", Cwd: healthDir})
 		if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{
 			{SessionID: spaceSid, Title: "Health", Cwd: healthDir, Space: "health", Status: proto.StatusIdle},
 		}}); err != nil {
@@ -341,7 +342,7 @@ func TestRuntimeAssistantAlwaysKeysSecurityBoundaries(t *testing.T) {
 
 		host := dialRuntime(t, n, agyKeepAlwaysHello())
 		const inboxSid = "antigravity-inbox-1"
-		n.state.put(inboxSid, sessionState{Launcher: "antigravity", Cwd: cwd, Origin: originInbox, OriginKnown: true})
+		recordtest.Put(n.state, inboxSid, recordtest.Row{Launcher: "antigravity", Cwd: cwd, Origin: originInbox, OriginKnown: true})
 		if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{
 			{SessionID: inboxSid, Title: "Inbox", Cwd: cwd, Status: proto.StatusIdle},
 		}}); err != nil {
@@ -588,7 +589,7 @@ func TestRuntimeRemoteAgentNeverGetsAlwaysKeys(t *testing.T) {
 		cwd := prepareRuntimeAssistantEnvironment(t, n, true)
 		host := dialRuntime(t, n, agyKeepAlwaysHello())
 		const sid = "antigravity-latched-remote"
-		n.state.put(sid, sessionState{Launcher: "antigravity", Cwd: cwd, RemoteAgent: true})
+		recordtest.Put(n.state, sid, recordtest.Row{Launcher: "antigravity", Cwd: cwd, RemoteAgent: true})
 		if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{
 			{SessionID: sid, Title: "Latched Remote", Cwd: cwd, Status: proto.StatusIdle},
 		}}); err != nil {

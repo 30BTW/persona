@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -108,8 +109,8 @@ func (n *Node) reportTodo(session string) string {
 	if n.state == nil {
 		return ""
 	}
-	st, _ := n.state.get(session)
-	return cmp.Or(st.TodoCreationID, legacyTodoCreationID(st.CreationID))
+	st, _ := n.state.Get(session)
+	return cmp.Or(st.TodoCreationID(), record.LegacyTodoCreationID(st.CreationID()))
 }
 
 // Legacy clients can also write the outbox. A node-owned record must prove

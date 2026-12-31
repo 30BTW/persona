@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
@@ -83,9 +84,9 @@ func TestMainWriteBoundaryClaudeHooks(t *testing.T) {
 		t.Fatalf("rollback changed legacy response: %s / %s", out, ps)
 	}
 	setWriteBoundary(n, proto.AssistantWriteEnforce, false)
-	st, _ := n.state.get(testThread)
+	st, _ := recordtest.Get(n.state, testThread)
 	st.IsMain = false
-	n.state.put(testThread, st)
+	recordtest.Put(n.state, testThread, st)
 	if out := handle("Edit", repo, map[string]string{"file_path": "code.go"}); out != "null" {
 		t.Fatalf("ordinary Agent write was intercepted: %s", out)
 	}
@@ -154,7 +155,7 @@ func TestMainWriteBoundaryAntigravityRuntime(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(thread, sessionState{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass, IsMain: true, RuntimeAssistant: true})
+	recordtest.Put(n.state, thread, recordtest.Row{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass, IsMain: true, RuntimeAssistant: true})
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: thread, Agent: agyAgent, Cwd: cwd, Status: proto.StatusWorking, PermissionMode: proto.ModeBypass}})
 	n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.Mode = proto.AssistantWriteEnforce })
 	n.setPolicy(n.policyConfig(), time.Now())
@@ -319,7 +320,7 @@ func TestMainWriteBoundaryAntigravityRefreshesQueuedProfiles(t *testing.T) {
 	const mainID, ordinaryID = "agy-main-write-refresh", "agy-ordinary-write-refresh"
 	cwd := filepath.Join(n.dir, "assistant")
 	for _, id := range []string{mainID, ordinaryID} {
-		n.state.put(id, sessionState{Launcher: agyAgent, Cwd: cwd, IsMain: id == mainID, RuntimeAssistant: true})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: agyAgent, Cwd: cwd, IsMain: id == mainID, RuntimeAssistant: true})
 	}
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: mainID, Agent: agyAgent, Cwd: cwd, Status: proto.StatusWorking}, {SessionID: ordinaryID, Agent: agyAgent, Cwd: cwd, Status: proto.StatusWorking}})
 	refresh := func(index int, mode proto.AssistantWriteMode, active bool) float64 {

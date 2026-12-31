@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -251,10 +252,10 @@ type sendOpts struct {
 // started outside Persona); else the one launcher whose config directory is the profile its transcript lives in
 // (profileLauncher); else the hub's pick, with its model; plain claude only when there is none of them, marked as a
 // guess (launcherGuessed). The first three keep the model it ran with.
-func (n *Node) resumeLauncher(st sessionState, id string, opts sendOpts) (string, modelExecution) {
-	ran := modelExecution{Model: st.Model, Fingerprint: st.ModelFingerprint}
-	if st.Launcher != "" {
-		return st.Launcher, ran
+func (n *Node) resumeLauncher(st record.View, id string, opts sendOpts) (string, modelExecution) {
+	ran := modelExecution{Model: st.Model(), Fingerprint: st.ModelFingerprint()}
+	if st.Launcher() != "" {
+		return st.Launcher(), ran
 	}
 	if l := n.inferLauncher(id); l != "" {
 		return l, ran

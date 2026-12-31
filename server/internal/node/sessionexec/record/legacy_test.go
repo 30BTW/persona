@@ -13,7 +13,7 @@ func TestReadLegacySessionsQuarantinesCorruptFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs []string
-	rows := ReadLegacySessions[struct {
+	rows := readLegacySessions[struct {
 		Launcher string `json:"launcher"`
 		Model    string `json:"model"`
 	}](path, func(format string, args ...any) {
@@ -41,7 +41,7 @@ func TestImportLegacySessionsArchivesOnlyAfterAllSends(t *testing.T) {
 	}
 	var merged []string
 	sent := map[string]bool{}
-	rows, ok := ImportLegacySessions(path, func(id string, row struct {
+	rows, ok := importLegacySessions(path, func(id string, row struct {
 		Launcher string `json:"launcher"`
 		Model    string `json:"model"`
 	}) error {
@@ -66,7 +66,7 @@ func TestImportLegacySessionsArchivesOnlyAfterAllSends(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"sessions":{"s2":{"launcher":"claude"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, ok = ImportLegacySessions(path, func(string, struct {
+	_, ok = importLegacySessions(path, func(string, struct {
 		Launcher string `json:"launcher"`
 	}) error {
 		return os.ErrInvalid

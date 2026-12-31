@@ -5,24 +5,23 @@ import (
 	"time"
 )
 
-func TestFillAttestedStartOnlyWhenEmpty(t *testing.T) {
+func TestFillStartOnlyWhenEmpty(t *testing.T) {
 	now := time.Date(2026, 12, 29, 1, 2, 3, 0, time.UTC)
-	var launcher, cwd string
-	var started time.Time
+	var f launchFields
 	// A zero start time is filled even when the token carries no launcher/cwd facts.
-	if !FillAttestedStart(&launcher, &cwd, &started, "", "", now) {
+	if !f.fillStart("", "", now) {
 		t.Fatal("zero start time was not filled")
 	}
-	if launcher != "" || cwd != "" || !started.Equal(now) {
-		t.Fatalf("empty facts changed launcher/cwd: %q %q %v", launcher, cwd, started)
+	if f != launchedAt("", "", now) {
+		t.Fatalf("empty facts changed launcher/cwd: %+v", f)
 	}
-	if !FillAttestedStart(&launcher, &cwd, &started, "agy", "/tmp/assistant", now) {
+	if !f.fillStart("agy", "/tmp/assistant", now) {
 		t.Fatal("missing facts were not filled")
 	}
-	if launcher != "agy" || cwd != "/tmp/assistant" || !started.Equal(now) {
-		t.Fatalf("filled = %q %q %v", launcher, cwd, started)
+	if f != launchedAt("agy", "/tmp/assistant", now) {
+		t.Fatalf("filled = %+v", f)
 	}
-	if FillAttestedStart(&launcher, &cwd, &started, "other", "/other", now.Add(time.Hour)) {
+	if f.fillStart("other", "/other", now.Add(time.Hour)) {
 		t.Fatal("filled start time changed again")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -23,7 +24,7 @@ func TestCCPluginDesktopExitPlanMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, _ := testNode(t)
-			n.state.put(sidA, sessionState{PlanThen: tc.then})
+			recordtest.Put(n.state, sidA, recordtest.Row{PlanThen: tc.then})
 			h := withFakeHub(t, n)
 			h.mu.Lock()
 			h.answer = func(ix proto.Interaction) proto.Resolution {

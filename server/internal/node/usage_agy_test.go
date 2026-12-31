@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
@@ -287,7 +288,7 @@ func TestUsageMeterAgySubagentAndSwarmInheritance(t *testing.T) {
 	)
 
 	// Simulate a Herdr-managed parent session: no .persona-session.json, only n.state tracks cwd & launcher.
-	n.state.merge(map[string]sessionState{
+	recordtest.Load(n.state, map[string]recordtest.Row{
 		agyAgent + "-" + coordID: {Cwd: projectDir, Launcher: "custom-agy"},
 	})
 
@@ -323,7 +324,7 @@ func TestUsageMeterAgySubagentAndSwarmInheritance(t *testing.T) {
 	m := usageledger.NewLiveMeter()
 	m.Sessions = true
 	m.LauncherOf = func(session string) string {
-		st, _ := n.state.get(session)
+		st, _ := recordtest.Get(n.state, session)
 		return st.Launcher
 	}
 	m.FileDir = n.usageFileDirs(true)
@@ -371,14 +372,14 @@ func TestUsageMeterAgyZeroByteInitialScanDefersAttribution(t *testing.T) {
 		parentID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 		subID    = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	)
-	n.state.merge(map[string]sessionState{
+	recordtest.Load(n.state, map[string]recordtest.Row{
 		agyAgent + "-" + parentID: {Cwd: projectDir, Launcher: "custom-agy"},
 	})
 	subPath := writeAgyTranscript(t, root, subID, agyTranscriptPath, "")
 
 	m := usageledger.NewLiveMeter()
 	m.LauncherOf = func(session string) string {
-		st, _ := n.state.get(session)
+		st, _ := recordtest.Get(n.state, session)
 		return st.Launcher
 	}
 	m.FileDir = n.usageFileDirs(true)

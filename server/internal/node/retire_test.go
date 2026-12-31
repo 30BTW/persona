@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -39,7 +40,7 @@ func TestHerdrRetire(t *testing.T) {
 			`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]},"uuid":"a1","parentUuid":"u1"}`,
 			`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","durationMs":1000}`)
 	}
-	n.state.put(sidA, sessionState{Launcher: "cc", Cwd: cwd, Model: "opus"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Cwd: cwd, Model: "opus"})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""),
 		claudeAgent(sidB, proto.StatusWorking, "w1:p2", "w1:t2", "w1", cwd, ""),
@@ -67,7 +68,7 @@ func TestHerdrRetire(t *testing.T) {
 	if err != nil || res["closed"] != true {
 		t.Fatalf("retire = %v, %v", res, err)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "cc" || st.Cwd != cwd || st.Model != "opus" {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "cc" || st.Cwd != cwd || st.Model != "opus" {
 		t.Errorf("state after retire = %+v", st)
 	}
 	assertTrace(t, withoutAgentReports(f.trace("pane.send_keys", "tab.close", "pane.close")), []string{
@@ -151,7 +152,7 @@ func TestHerdrResumeBringsBackAStoppedCodex(t *testing.T) {
 		t.Fatalf("a message to a stopped Codex: %v", err)
 	}
 
-	n.state.put(startThread, sessionState{Launcher: "cx", Cwd: cwd, Model: "gpt-7"})
+	recordtest.Put(n.state, startThread, recordtest.Row{Launcher: "cx", Cwd: cwd, Model: "gpt-7"})
 	f.reset()
 	f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "proj"}}})
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
@@ -179,7 +180,7 @@ func TestHerdrResumeBringsBackAStoppedCodex(t *testing.T) {
 		file.Prompt != "go on" || file.Agent != "codex" {
 		t.Errorf("ran %q with %q (HERDR_AGENT %q)", file.Argv, file.Prompt, file.Agent)
 	}
-	if st, _ := n.state.get(startThread); st.Pane != "w1:p2" || st.Launcher != "cx" || st.Model != "gpt-7" {
+	if st, _ := recordtest.Get(n.state, startThread); st.Pane != "w1:p2" || st.Launcher != "cx" || st.Model != "gpt-7" {
 		t.Errorf("state = %+v", st)
 	}
 	if a, ok := n.agent(startThread); !ok || a.PaneID != "w1:p2" {
@@ -234,11 +235,11 @@ func TestRetireUsesSessionHostWithRuntimeDefault(t *testing.T) {
 					cwd := mkdir(t, filepath.Join(home, "proj"))
 					writeTranscript(t, home, cwd, sidA, time.Now(), `{"type":"assistant","message":{"role":"assistant","content":"done"},"uuid":"a1"}`)
 					seedLiveAgent(n, sidA, host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: proto.StatusDone})
-					n.state.put(sidA, sessionState{Pane: "w1:p1", Launcher: "cc", Cwd: cwd})
+					recordtest.Put(n.state, sidA, recordtest.Row{Pane: "w1:p1", Launcher: "cc", Cwd: cwd})
 					n.runtimes = newRuntimeRegistry()
 					n.runtimes.known[sidB] = knownSession{runtime: proto.EnginePaseo, label: "Paseo", at: time.Now()}
 					seedLiveAgent(n, sidB, host.Agent{Agent: "claude", PaneID: "w1:p9", AgentStatus: proto.StatusDone})
-					n.state.put(sidB, sessionState{Pane: "w1:p9"}) // stale terminal state cannot override runtime ownership
+					recordtest.Put(n.state, sidB, recordtest.Row{Pane: "w1:p9"}) // stale terminal state cannot override runtime ownership
 					if !closeTerminal {
 						quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
 					}
@@ -321,7 +322,7 @@ func TestHerdrRetireGuardedActivityVersion(t *testing.T) {
 		`{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"hi"},"uuid":"u1"}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]},"uuid":"a1","parentUuid":"u1"}`,
 		`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","durationMs":1000}`)
-	n.state.put(sidA, sessionState{Launcher: "cc", Cwd: cwd, Model: "opus"})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Cwd: cwd, Model: "opus"})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, ""),
 	}, nil))
@@ -451,7 +452,7 @@ func TestHerdrRetireGuardedNamedSessionRefusesCachedFallback(t *testing.T) {
 		`{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"hi"},"uuid":"u1"}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]},"uuid":"a1","parentUuid":"u1"}`,
 		`{"type":"system","subtype":"turn_duration","uuid":"d1","parentUuid":"a1","durationMs":1000}`)
-	n.state.put(sidB, sessionState{Launcher: "cc", Cwd: cwd, Model: "opus"})
+	recordtest.Put(n.state, sidB, recordtest.Row{Launcher: "cc", Cwd: cwd, Model: "opus"})
 
 	namedSnap := func(status string) map[string]any {
 		return snapshot(

@@ -1,7 +1,0 @@
-# Who touches the fields of the session record store (stateFile) in the node root outside session_state.go
-# (TestSessionRecordAccess): each function, with the fields, its locks among them. The list only gets shorter. To read
-# records add a query to session_state.go that returns copies; to change one add an operation there.
-#
-# persistMu alone orders a change with something else that must not move between it and what the hub is sent: a Codex
-# thread or a pane changing hands, a segment's retirement, a visitor's id, the hub's copy merged
-# with what it never confirmed. loadState installs the callbacks.

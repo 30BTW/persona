@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/node/engineport"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -447,7 +448,7 @@ func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
 	cwd := t.TempDir()
 	sessions := []struct{ id, kind, pane string }{{sidA, host.Tern, "tern:11"}, {sidB, host.Rex, "rex:block:old"}}
 	for _, s := range sessions {
-		n.state.put(s.id, sessionState{Pane: s.pane, Cwd: cwd, Launcher: "claude"})
+		recordtest.Put(n.state, s.id, recordtest.Row{Pane: s.pane, Cwd: cwd, Launcher: "claude"})
 		// Even before the saved engine choice arrives, its missing driver must not redirect a resume.
 		_, err := request(t, n, "session.start", map[string]any{"resume_session_id": s.id})
 		code, data := refusalOf(t, err)
@@ -486,7 +487,7 @@ func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
 				t.Fatalf("%v on %s: %v, %v", args, s.kind, err, data)
 			}
 		}
-		if got, _ := n.state.get(s.id); !reflect.DeepEqual(got, sessionState{Pane: s.pane, Cwd: cwd, Launcher: "claude"}) {
+		if got, _ := recordtest.Get(n.state, s.id); !reflect.DeepEqual(got, recordtest.Row{Pane: s.pane, Cwd: cwd, Launcher: "claude"}) {
 			t.Fatalf("resume changed the saved %s session: %+v", s.kind, got)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -31,7 +32,7 @@ func TestSessionInfoReturnsStructuredNotFoundReasons(t *testing.T) {
 	}
 
 	// Known session without transcript: no_transcript (never unknown_session).
-	n.state.put(knownID, sessionState{Launcher: "claude", Cwd: home, StartedAt: time.Now().Add(-time.Hour).UTC()})
+	recordtest.Put(n.state, knownID, recordtest.Row{Launcher: "claude", Cwd: home, StartedAt: time.Now().Add(-time.Hour).UTC()})
 	_, err = n.handle(context.Background(), "session.info", json.RawMessage(`{"session_id":"`+knownID+`"}`))
 	if rpcCode(err) != codeNotFound || notFoundReason(err) != proto.NotFoundNoTranscript {
 		t.Fatalf("known session.info = code %q reason %q (%v), want not_found/no_transcript", rpcCode(err), notFoundReason(err), err)
@@ -45,9 +46,9 @@ func TestSessionInfoReturnsStructuredNotFoundReasons(t *testing.T) {
 	}
 
 	// While records are still loading from the hub, unknown IDs omit reason.
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	_, err = n.handle(context.Background(), "session.info", json.RawMessage(`{"session_id":"`+unknownID+`"}`))
-	n.state.endLoad()
+	n.state.EndLoad()
 	if rpcCode(err) != codeNotFound || notFoundReason(err) != "" {
 		t.Fatalf("loading session.info = code %q reason %q (%v), want not_found without reason", rpcCode(err), notFoundReason(err), err)
 	}

@@ -57,7 +57,7 @@ type execution struct {
 	// the authoritative gate for the lead's idle/unattended-delivery compaction state; unlike a
 	// carried policy it cannot be set by a caller. It is role metadata, not a process launch
 	// setting, so it never enters the fingerprint (a lead's window already keys the process) and
-	// a role change does not restart it; the persisted sessionState.IsLeader survives restarts.
+	// a role change does not restart it; the persisted record.View.IsLeader survives restarts.
 	IsLeader bool `json:"-"`
 	// FollowsSetting: a leader/background supervisor conversation the manager sends with the main chat's model
 	// setting (#7824). With IsMain it identifies conversations that must keep their configured model;
@@ -140,7 +140,7 @@ type execution struct {
 	// NewModelChoice classifies this request against the previous recovery chain. It is per-turn provenance, never
 	// persisted or included in the execution fingerprint, and is committed only when the input is delivered.
 	NewModelChoice bool `json:"-"`
-	// PersistedModel marks a model restored from sessionState.Model when the caller supplied no model choice on this
+	// PersistedModel marks a model restored from record.View.Model when the caller supplied no model choice on this
 	// turn (for example after cross-engine launcher fallback cleared options). Per-turn provenance only: never
 	// persisted or included in the execution fingerprint.
 	PersistedModel bool `json:"-"`

@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,16 +20,16 @@ func (n *Node) markInterruptedIn(rows []proto.Session, live map[string]bool, pas
 		if s.Status != proto.StatusOffline || live[s.SessionID] {
 			continue
 		}
-		st, ok := n.state.get(s.SessionID)
-		if !ok || st.Pane == "" || st.StartedAt.IsZero() {
+		st, ok := n.state.Get(s.SessionID)
+		if !ok || st.Pane() == "" || st.StartedAt().IsZero() {
 			continue
 		}
-		hostStart := n.paneHostStartTime(st.Pane)
-		interrupted, recordRestart, boundary := nodekit.ClassifyRestartInterruption(st.StartedAt, st.RanAt, st.StopCause, st.StopCauseAt, n.boot.node, n.boot.host, hostStart, restartWindow)
+		hostStart := n.paneHostStartTime(st.Pane())
+		interrupted, recordRestart, boundary := record.ClassifyRestartInterruption(st.StartedAt(), st.RanAt(), st.StopCause(), st.StopCauseAt(), n.boot.node, n.boot.host, hostStart, restartWindow)
 		if !interrupted {
 			continue
 		}
-		if !n.paneHostAnswered(st.Pane) {
+		if !n.paneHostAnswered(st.Pane()) {
 			continue
 		}
 		if open == nil {
@@ -43,9 +43,9 @@ func (n *Node) markInterruptedIn(rows []proto.Session, live map[string]bool, pas
 			s.SetRestartGone(true)
 		}
 		if recordRestart {
-			n.state.stopped(s.SessionID, proto.StopRestart)
+			n.state.Stopped(s.SessionID, proto.StopRestart)
 			n.logf("session %s: stopped by the restart (last seen running %s before it)", short(s.SessionID),
-				boundary.Sub(time.Unix(st.RanAt, 0)).Round(time.Second))
+				boundary.Sub(time.Unix(st.RanAt(), 0)).Round(time.Second))
 		}
 	}
 }
@@ -62,7 +62,7 @@ func (n *Node) paneHostStartTime(pane string) time.Time {
 }
 
 func (n *Node) restartBoundaryForPane(pane string) time.Time {
-	return nodekit.RestartBoundary(n.boot.node, n.boot.host, n.paneHostStartTime(pane))
+	return record.RestartBoundary(n.boot.node, n.boot.host, n.paneHostStartTime(pane))
 }
 
 func (n *Node) paneHostAnswered(pane string) bool {

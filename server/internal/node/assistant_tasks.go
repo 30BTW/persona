@@ -10,10 +10,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func init() {
@@ -41,15 +43,29 @@ func (n *Node) clearTasks(id string) {
 	n.mu.Lock()
 	process := n.processes.Session(id)
 	n.mu.Unlock()
-	n.state.setAssistantTasks(launchOf(process, id), nil)
+	n.state.SetAssistantTasks(launchOf(process, id), nil)
 }
 
 // launchOf is what conversation id's process p was started with; a nil p names nothing.
-func launchOf(p *nodeassistant.Process, id string) assistantLaunch {
+func launchOf(p *nodeassistant.Process, id string) recordwire.AssistantLaunch {
 	if p == nil {
-		return assistantLaunch{id: id}
+		return recordwire.AssistantLaunch{ID: wireids.SessionID(id)}
 	}
-	return assistantLaunch{id: id, cwd: p.StartedWith().Cwd, launcher: p.StartedWith().Launcher}
+	return recordwire.AssistantLaunch{ID: wireids.SessionID(id), Cwd: p.StartedWith().Cwd, Launcher: p.StartedWith().Launcher}
+}
+
+// commitAssistantTasks is the only way a process's list reaches its record: change applies once, on the connection p is
+// on (n while none is bound), under the lock that orders what that connection sends the hub.
+func (n *Node) commitAssistantTasks(p *nodeassistant.Process, change nodeassistant.TaskChange) {
+	for here := false; !here; {
+		o := ownerOf(p, n)
+		here = o.state.CommitProcessTasks(p.ID(), func(recorded bool) (launch recordwire.AssistantLaunch, tasks []string, save, applied bool) {
+			o.mu.Lock()
+			tasks, save, applied = o.seat().ChangeTasks(p, change, recorded, o.assistantState.recoveryClosed)
+			o.mu.Unlock()
+			return launchOf(p, p.ID()), tasks, save, applied
+		})
+	}
 }
 
 // requestTaskSync schedules one reader and coalesces triggers into a trailing

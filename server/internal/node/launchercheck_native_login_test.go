@@ -21,7 +21,7 @@ func TestNativeLoginPrecheckClaudeSkipsModelRequestWhenSignedOut(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "claude-model-called")
 	fakeClaudeHome(t, "\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.50 (Claude Code)\"; exit 0; fi\nfor arg in \"$@\"; do [ \"$arg\" = \"auth\" ] && { printf '{\"loggedIn\":false,\"authMethod\":\"none\"}\\n'; exit 1; }; done\ntouch \""+marker+"\"\nprintf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}\\n'\n")
 	home := os.Getenv("HOME")
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	if res := n.launcherCheck(context.Background(), "claude"); res.OK || !res.NotLoggedIn || res.Agent != "claude" {
 		t.Fatalf("expected NotLoggedIn=true for signed-out native claude, got %+v", res)
 	}
@@ -49,7 +49,7 @@ func TestNativeLoginPrecheckCodex(t *testing.T) {
 			if os.MkdirAll(filepath.Dir(config), 0o700) != nil || os.WriteFile(config, []byte(c.config), 0o600) != nil {
 				t.Fatal("writing config.toml")
 			}
-			n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+			n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 			res := n.launcherCheck(context.Background(), "codex")
 			if _, err := os.Stat(marker); res.Agent != "codex" || res.NotLoggedIn != c.signedOut || res.OK == c.signedOut || os.IsNotExist(err) != c.signedOut {
 				t.Fatalf("got %+v (model asked: %v), want signed out: %v", res, err == nil, c.signedOut)
@@ -65,7 +65,7 @@ func TestNativeLoginPrecheckAgyTokenFileAndKeychain(t *testing.T) {
 	_ = os.Unsetenv(agy.FileSignInEnv)
 	marker := filepath.Join(t.TempDir(), "agy-model-called")
 	home := fakeModelRunCLIHome(t, "agy", "agy", "touch \""+marker+"\"\necho OK\n")
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	prevNodeOS, prevAgyOS, prevProg, prevKC := agyRuntimeGOOS, agy.RuntimeGOOS, agy.KeychainProgram, agy.KeychainStampFn
 	t.Cleanup(func() {
 		agyRuntimeGOOS, agy.RuntimeGOOS, agy.KeychainProgram, agy.KeychainStampFn = prevNodeOS, prevAgyOS, prevProg, prevKC
@@ -151,7 +151,7 @@ func TestNativeLoginPrecheckAgyTokenFileAndKeychain(t *testing.T) {
 
 func TestManagedLauncherNeverHitsNativeLoginPrecheck(t *testing.T) {
 	home := t.TempDir()
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	n.setManaged([]proto.ManagedLauncher{{Name: "claude", BaseURL: "https://gw.example", APIKey: "k"}})
 	if _, done := n.nativeLoginPrecheck(context.Background(), "claude", launcherCheckOpts{}); done {
 		t.Fatal("managed launcher overriding name 'claude' must never short-circuit native login precheck")
@@ -171,7 +171,7 @@ func TestNativeLoginPrecheckCustomProviderNeverRunsCodex(t *testing.T) {
 	if err := os.WriteFile(config, []byte("model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"Custom\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	if pre, done := n.nativeLoginPrecheck(context.Background(), "codex", launcherCheckOpts{}); done {
 		t.Fatalf("custom provider must fail open: %+v", pre)
 	}

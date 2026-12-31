@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,7 +52,7 @@ func TestCompactDoneSnapshotYieldsToRealOfflineTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	finished := time.Now().UTC()
-	n.state.put(id, sessionState{
+	recordtest.Put(n.state, id, recordtest.Row{
 		Launcher:    "claude",
 		Cwd:         cwd,
 		OriginKnown: true,

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/mcpserver"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -124,7 +125,7 @@ func TestReadOnlyCodexTerminalStart(t *testing.T) {
 			if tc.mode == "plan" {
 				wantMode = "plan"
 			}
-			if st, _ := n.state.get(startThread); st.AppMode != wantMode {
+			if st, _ := recordtest.Get(n.state, startThread); st.AppMode != wantMode {
 				t.Fatalf("saved mode = %q, want %q", st.AppMode, wantMode)
 			}
 		})
@@ -517,7 +518,7 @@ func TestReadOnlyCodexResume(t *testing.T) {
 			n, host, cwd := codexHistoryNode(t)
 			listSessions(t, n)
 			if tc.savedMode != "" {
-				n.state.put(startThread, sessionState{Launcher: "code-alias", Cwd: cwd, AppMode: tc.savedMode})
+				recordtest.Put(n.state, startThread, recordtest.Row{Launcher: "code-alias", Cwd: cwd, AppMode: tc.savedMode})
 			}
 			host.reset()
 			got := resumeFile(host, cwd)
@@ -555,7 +556,7 @@ func TestReadOnlyCodexResume(t *testing.T) {
 				t.Fatalf("resumed with %q and %q, want %q", file.Argv, file.Prompt, want)
 			}
 			requireReadonlyReportGrant(t, n, file.ReadonlyReportToken, startThread, wantMode)
-			if st, _ := n.state.get(startThread); st.AppMode != wantMode {
+			if st, _ := recordtest.Get(n.state, startThread); st.AppMode != wantMode {
 				t.Fatalf("resumed mode = %q, want %q", st.AppMode, wantMode)
 			}
 		})

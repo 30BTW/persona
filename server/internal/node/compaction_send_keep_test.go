@@ -34,7 +34,7 @@ func TestAssistantSendKeepsCompactingProcessForRestart(t *testing.T) {
 	// Simulate an in-place main-chat compaction on the live process and its session record.
 	startedAt := time.Now().UTC().Add(-time.Second)
 	p.CompactionAsked("", startedAt)
-	f.n.state.startCompaction(id, "", startedAt)
+	f.n.state.StartCompaction(id, "", startedAt)
 	f.n.notifySessions()
 
 	// A start-only permission mode change would force a fresh process on the next idle send.

@@ -151,7 +151,7 @@ func TestWorkspaceResolveTerminalSpelling(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(real, "src", "app"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{home: home, state: newState()}
+	n := &Node{home: home, state: newRecords()}
 	for _, asked := range []string{"~/src/app", filepath.Join(real, "src", "app")} {
 		w, err := n.localWorkspace().ResolveWorkspace(localWorkspaceHost{n}, asked, true)
 		if err != nil || w.Cwd != filepath.Join(home, "src", "app") || w.ID != filepath.Join(real, "src", "app") {

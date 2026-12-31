@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -56,7 +57,7 @@ func TestMissingDirectoryStartLeavesNoSession(t *testing.T) {
 			if !errors.As(err, &re) || re.Code != "directory_missing" || json.Unmarshal(re.Data, &data) != nil || data["delivered"] != "none" || data["directory"] != missing {
 				t.Fatalf("missing typed directory refusal: %v", err)
 			}
-			if _, recorded := n.state.get(startID); recorded || n.starts.get(startID) != nil {
+			if _, recorded := recordtest.Get(n.state, startID); recorded || n.starts.get(startID) != nil {
 				t.Fatal("refused session recorded as started")
 			}
 			if len(host.trace("tab.create", "workspace.create")) != 0 {

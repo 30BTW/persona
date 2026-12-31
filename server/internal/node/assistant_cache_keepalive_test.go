@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -819,18 +820,18 @@ func TestCacheWarmSweepForgetsWhatItMayNotKeep(t *testing.T) {
 	policy := map[string]any{"enabled": true, "interval_minutes": 55, "max_requests": 24}
 	for name, tc := range map[string]struct {
 		model  map[string]any
-		record sessionState
+		record recordtest.Row
 	}{
 		"unknown":  {},
-		"visitor":  {model: map[string]any{"launcher": "gw", "cache_keepalive": policy}, record: sessionState{Visitor: true}},
-		"a router": {model: map[string]any{"launcher": "gw", "cache_keepalive": policy}, record: sessionState{SessionProfile: string(assistantwire.SessionProfileRouter)}},
+		"visitor":  {model: map[string]any{"launcher": "gw", "cache_keepalive": policy}, record: recordtest.Row{Visitor: true}},
+		"a router": {model: map[string]any{"launcher": "gw", "cache_keepalive": policy}, record: recordtest.Row{SessionProfile: string(assistantwire.SessionProfileRouter)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.fh.mu.Lock()
 			f.fh.model = tc.model
 			f.fh.mu.Unlock()
 			id := newUUID()
-			f.n.state.put(id, tc.record)
+			recordtest.Put(f.n.state, id, tc.record)
 			launcher, current, _ := f.n.assistantModelDecision(t.Context(), id)
 			proxy := &warmFake{}
 			f.n.cacheWarmPool().Put(id, proxy, launcher, current.Execution, f.n.executionFingerprint(launcher, modelExecution{}))
@@ -900,7 +901,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			if stage == "during compaction" {
 				done = make(chan error, 1)
 				first.CompactedTo(idleCompactPolicy.ContextTokens)
-				f.n.state.update(id, func(st *sessionState) bool {
+				recordtest.Edit(f.n.state, id, func(st *recordtest.Row) bool {
 					st.IdleCompaction = &recordwire.IdleCompactionState{Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens}
 					return true
 				})

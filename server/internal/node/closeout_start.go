@@ -57,9 +57,9 @@ func (n *Node) closeoutStart(parent context.Context, req sockRequest, in hookInp
 		return nil
 	}
 	// Persistent instructions survive every restart. Fallback instructions arrive in the first message on startup.
-	if st, ok := n.state.get(string(in.SessionID)); ok &&
-		(st.TaskInstructionChannel == "claude" || (st.TaskInstructionChannel == "" && in.Source == "startup")) &&
-		(strings.Contains(st.TaskInstructions, "<closeout") || closeout.HasMarkdownInstructions(st.TaskInstructions)) {
+	if st, ok := n.state.Get(string(in.SessionID)); ok &&
+		(st.TaskInstructionChannel() == "claude" || (st.TaskInstructionChannel() == "" && in.Source == "startup")) &&
+		(strings.Contains(st.TaskInstructions(), "<closeout") || closeout.HasMarkdownInstructions(st.TaskInstructions())) {
 		return nil
 	}
 	text, ok := n.closeoutBriefs.get(string(in.SessionID))

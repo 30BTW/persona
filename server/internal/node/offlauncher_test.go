@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,9 +32,9 @@ func scannedClaude(t *testing.T, n *Node, home string, pid int, id string, e cla
 // Started again by Persona's command, it is on its launcher.
 func TestPersonaAgentResumedBareRunsOffItsLauncher(t *testing.T) {
 	n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	st, _ := n.state.get(sidA)
+	st, _ := recordtest.Get(n.state, sidA)
 	st.Launcher, st.Model = "work", "model-w" // started on the gateway launcher, with one of its models
-	n.state.put(sidA, st)
+	recordtest.Put(n.state, sidA, st)
 	pid, exit := idleTerminalTestProcess(t)
 	scannedClaude(t, n, home, pid, sidA, claude.ProcEnv{Cmd: true}) // herdr's bare `claude --resume <id>`
 	if row := rowOf(t, n, sidA); row.Launcher != "work" || !row.OffLauncher {
@@ -56,7 +57,7 @@ func TestPersonaAgentResumedBareRunsOffItsLauncher(t *testing.T) {
 		!strings.Contains(starts[0], "--model model-w") {
 		t.Fatalf("typed %q", starts)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" || st.PendingSwitch != nil {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" || st.PendingSwitch != nil {
 		t.Errorf("record after the switch = %+v", st)
 	}
 
@@ -73,9 +74,9 @@ func TestPersonaAgentResumedBareRunsOffItsLauncher(t *testing.T) {
 // no other switch waiting, the same pick is the switch back.
 func TestOwnLauncherPickCancelsAnotherSwitchOffTheLauncher(t *testing.T) {
 	n, _, home, _, _ := switchNode(t, proto.StatusIdle, nil)
-	st, _ := n.state.get(sidA)
+	st, _ := recordtest.Get(n.state, sidA)
 	st.Launcher = "work"
-	n.state.put(sidA, st)
+	recordtest.Put(n.state, sidA, st)
 	scannedClaude(t, n, home, 4242, sidA, claude.ProcEnv{Cmd: true})
 	if err := pick(t, n, map[string]any{"launcher": "claude", "from": "work"}); err != nil {
 		t.Fatalf("a switch to another launcher: %v", err)
@@ -102,7 +103,7 @@ func TestOwnLauncherPickCancelsAnotherSwitchOffTheLauncher(t *testing.T) {
 // scan does not keep (Windows), not an assistant conversation (its own MCP config).
 func TestOffLauncherNeedsALiveClaudeWithoutPersonasCommand(t *testing.T) {
 	n, _, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.put(sidA, sessionState{Launcher: "work", Cwd: cwd})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "work", Cwd: cwd})
 	for _, tc := range []struct {
 		name string
 		id   string

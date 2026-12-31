@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 // MaxGuestTools is the hub's bound for ordinary extension/group/handoff
@@ -40,7 +41,7 @@ const (
 // for non-room guests; GuestVisitor marks a private-DM visitor full session
 // isolated on a guest_isolation-capable runtime.
 const (
-	GuestMeeting  = "meeting"
+	GuestMeeting  = record.GuestMeeting
 	GuestBotGroup = "bot_group"
 	GuestDefault  = "guest"
 	GuestVisitor  = "visitor"

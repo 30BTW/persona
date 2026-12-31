@@ -99,8 +99,8 @@ func (n *Node) isOtherShellLauncherProfile(ctx context.Context, id, launcher, se
 	profile := n.assistantConfigPath(selected)
 	recordedLauncher := ""
 	if n.state != nil && id != "" {
-		if st, ok := n.state.get(id); ok {
-			recordedLauncher = st.Launcher
+		if st, ok := n.state.Get(id); ok {
+			recordedLauncher = st.Launcher()
 		}
 	}
 	return nodekit.IsOtherShellLauncherProfile(

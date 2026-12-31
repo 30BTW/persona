@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // writeRecords appends at least n bytes of the lines Claude Code 2.1.32x writes after a run's last message, none of which
@@ -62,7 +63,7 @@ func TestOfflineListLeavesOneShotRunsOut(t *testing.T) {
 	)
 	n.listPolicy.ReplaceKeep(map[string]bool{kept: true})
 	n.forked = map[string]bool{fork: true}
-	n.state.Sessions[driven] = sessionState{Cwd: "/src/app"}
+	recordtest.Set(n.state, driven, recordtest.Row{Cwd: "/src/app"})
 	projects := filepath.Join(home, ".claude", "projects")
 	dir := filepath.Join(projects, "-src-app")
 	under := func(root, sub string) string {
@@ -146,7 +147,7 @@ func TestOneShotRunsListedWhileStateLoads(t *testing.T) {
 	n.transcriptMetaCache.ClearMetaAndScans()
 	const id = "5d500000-0000-4000-8000-0000000000f1"
 	writeClaudeRun(t, filepath.Join(home, ".claude", "projects", "-src-app"), id, time.Minute, "sdk-cli")
-	n.state.beginLoad()
+	n.state.BeginLoad()
 	if !listedIDs(n)[id] {
 		t.Fatal("left out while the state loads")
 	}

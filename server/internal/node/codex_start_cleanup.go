@@ -191,7 +191,7 @@ func (f failedCodexStart) Drop() {
 	f.n.panes.RemoveAgentIfPane(f.session, f.created.Pane.String())
 }
 
-func (f failedCodexStart) Stopped() { f.n.state.stopped(f.session, proto.StopExit) }
+func (f failedCodexStart) Stopped() { f.n.state.Stopped(f.session, proto.StopExit) }
 
 func (f failedCodexStart) Archive(ctx context.Context) (bool, error) {
 	_, err := f.n.nativeArchive(ctx, f.session, true)

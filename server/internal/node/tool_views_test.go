@@ -238,7 +238,7 @@ func TestToolViewsAttachCorrelateAcrossTranscriptPagesFoldsAndWatches(t *testing
 
 	const sid = "s-tv"
 	n := &Node{home: dir,
-		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: &stateFile{Sessions: map[string]sessionState{}}}
+		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: newRecords()}
 	n.localTranscripts.Files().Put(sid, transcript.NewFile(path))
 
 	// Queue two views (route + cli), then verify BeforeSeq > 0 (allowBind=false) never steals them onto old history!

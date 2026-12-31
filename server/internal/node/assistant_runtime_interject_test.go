@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,7 +23,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 		status        string
 		interject     bool
 		public        bool
-		state         func(cwd string) sessionState
+		state         func(cwd string) recordtest.Row
 		origin        string
 		originKnown   bool
 		commandText   string
@@ -37,8 +38,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   true,
 			public:      true,
 			commandText: "what is taking so long?",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     true,
 			wantInterject: true,
@@ -50,8 +51,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   true,
 			public:      false,
 			commandText: "give me a quick update",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     true,
 			wantInterject: true,
@@ -63,8 +64,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   false,
 			public:      false,
 			commandText: "queue behind current turn",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     false,
 			wantInterject: false,
@@ -76,8 +77,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   true,
 			public:      false,
 			commandText: "normal turn on idle session",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     true,
 			wantInterject: false,
@@ -89,8 +90,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   true,
 			public:      true,
 			commandText: "guest message",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Guest: []string{"read_only"}, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Guest: []string{"read_only"}, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     false,
 			wantInterject: false,
@@ -104,8 +105,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			commandText: "inbox message",
 			origin:      originInbox,
 			originKnown: true,
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     false,
 			wantInterject: false,
@@ -117,8 +118,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   true,
 			public:      false,
 			commandText: "persisted inbox message",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantErr: nodeassistant.ErrOriginBusy,
 		},
@@ -128,8 +129,8 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			interject:   true,
 			public:      false,
 			commandText: "/compact",
-			state: func(cwd string) sessionState {
-				return sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
+			state: func(cwd string) recordtest.Row {
+				return recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault}
 			},
 			wantSteer:     false,
 			wantInterject: false,
@@ -147,7 +148,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 				cwd = filepath.Join(n.home, ".persona", "guest")
 				st.Cwd = cwd
 			}
-			n.state.put(id, st)
+			recordtest.Put(n.state, id, st)
 			n.runtimes.setSessions(conn, []proto.Session{{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: tc.status}})
 			host.mu.Lock()
 			host.answer = func(method string, _ json.RawMessage) (any, error) {
@@ -210,7 +211,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 		host, conn := dialBuiltinAgyForInbox(t, n, "agy-interject-e2e", map[string]any{"guest_isolation": true})
 		const id = "agy-interject-e2e-1"
 		cwd := identity.AssistantDir(n.home)
-		n.state.put(id, sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault})
+		recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault})
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusWorking}})
 		host.mu.Lock()
 		host.answer = func(method string, _ json.RawMessage) (any, error) {
@@ -243,7 +244,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 		host, conn := dialBuiltinAgyForInbox(t, n, "agy-follow-up", map[string]any{"guest_isolation": true})
 		const id = "agy-follow-up-1"
 		cwd := identity.AssistantDir(n.home)
-		n.state.put(id, sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault})
+		recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AppMode: proto.ModeDefault})
 		row := proto.Session{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusWorking}
 		n.runtimes.setSessions(conn, []proto.Session{row})
 		host.mu.Lock()

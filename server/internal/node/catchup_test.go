@@ -147,7 +147,7 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 	_ = t.TempDir()
 	home := shortTempDir(t)
 	n := (&Node{home: home, allowTempCodexHomes: true, dir: filepath.Join(home, ".persona"),
-		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: &stateFile{Sessions: map[string]sessionState{}},
+		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: newRecords(),
 		// The scripted shell is ready as soon as the fake creates it. Tests of shell readiness opt back into
 		// observation with watchShell (shellsettle_test.go).
 		shellSettled: true, readyPoll: 20 * time.Millisecond,

@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -531,7 +532,7 @@ func clearAgyNode(t *testing.T) (*Node, *fakeHerdr, string, string) {
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
 	withAgyLauncher(t)
 	id := otherSession(host.Agent{Agent: agyAgent, PaneID: clearPaneID})
-	n.state.put(id, sessionState{Pane: clearPaneID, Launcher: agyAgent, Cwd: cwd, Model: "gemini-4-neon-high", ModelEffort: "high", AppMode: proto.ModePlan})
+	recordtest.Put(n.state, id, recordtest.Row{Pane: clearPaneID, Launcher: agyAgent, Cwd: cwd, Model: "gemini-4-neon-high", ModelEffort: "high", AppMode: proto.ModePlan})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{agyAgentRow(proto.StatusIdle, clearPaneID, "w1:t1", "w1", cwd, agySwitchConv)}, nil))
 	f.setScreens(clearPaneID, "? for shortcuts\n", "? for shortcuts\n")
 	listSessions(t, n)

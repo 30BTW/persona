@@ -78,7 +78,7 @@ func TestReconcileRemoteTwoGenerationReconnect(t *testing.T) {
 	pushed := map[string]row{}
 	var order []string
 	cleared := map[string]uint64{}
-	ReconcileRemote(remote, NewRemoteReconcileDeps(
+	reconcileRemote(remote, remoteReconcileDeps[row]{
 		pending, 2,
 		merge(st),
 		func(id string) (row, bool, bool) {
@@ -95,7 +95,7 @@ func TestReconcileRemoteTwoGenerationReconnect(t *testing.T) {
 			order = append(order, id)
 			pushed[id] = v
 		},
-	))
+	})
 
 	wantOrder := []string{"s-new-dropped", "s-updated-merged", "g-local-revoked"}
 	if !slices.Equal(order, wantOrder) {
@@ -126,7 +126,7 @@ func TestReconcileRemoteReadonlyLostWriteAndProperty(t *testing.T) {
 		Sandbox  bool   `json:"enforce_readonly_os_sandbox,omitempty"`
 	}
 	runPass := func(pending []recordwire.PendingWrite, remote roRow) (cur roRow, sent []roRow, cleared bool) {
-		ReconcileRemote(map[string]roRow{"s": remote}, NewRemoteReconcileDeps(
+		reconcileRemote(map[string]roRow{"s": remote}, remoteReconcileDeps[roRow]{
 			pending, 1,
 			func(rows map[string]roRow) {
 				if cur == (roRow{}) {
@@ -138,7 +138,7 @@ func TestReconcileRemoteReadonlyLostWriteAndProperty(t *testing.T) {
 			func(a, b roRow) bool { return a == b },
 			func(string, uint64) { cleared = true },
 			func(_ string, v roRow, _, _ uint64) { sent = append(sent, v) },
-		))
+		})
 		return cur, sent, cleared
 	}
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -138,7 +139,7 @@ func TestRunCodexInAShellPane(t *testing.T) {
 	if th := decodeSessions(t, []any{got["session"]})[0]; th.SessionID != startThread || th.PaneID != "w1:p2" {
 		t.Fatalf("the first message answered %+v", th)
 	}
-	if st, ok := n.state.get(startThread); !ok || st.Pane != "w1:p2" || st.Cwd != cwd {
+	if st, ok := recordtest.Get(n.state, startThread); !ok || st.Pane != "w1:p2" || st.Cwd != cwd {
 		t.Errorf("thread's record %+v", st)
 	}
 	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {

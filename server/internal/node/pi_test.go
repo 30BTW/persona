@@ -19,6 +19,7 @@ import (
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -524,7 +525,7 @@ func TestResumeInTerminalPreLaunchFailureClosesTabAndLeavesNoBinding(t *testing.
 			if bound := boundTo(n, "w1:p2"); bound != "" {
 				t.Fatalf("pane w1:p2 is bound to %q, want none after a failed resume", bound)
 			}
-			if stored := n.state.panes()["w1:p2"]; stored != "" {
+			if stored := n.state.Panes()["w1:p2"]; stored != "" {
 				t.Fatalf("state.panes()[w1:p2] = %q, want empty after failed resume", stored)
 			}
 		})
@@ -540,11 +541,11 @@ func TestPiVisitorRuntimeStartCollision(t *testing.T) {
 			return nil, nil
 		}
 		// The owner acquired the ID after sessionsBefore, while the RPC was in flight.
-		n.state.put(piSID, sessionState{Launcher: "pi-web", Cwd: "owner"})
+		recordtest.Put(n.state, piSID, recordtest.Row{Launcher: "pi-web", Cwd: "owner"})
 		return map[string]any{"session": proto.Session{SessionID: piSID, Cwd: cwd, Status: proto.StatusIdle}}, nil
 	})
 	_, _, err, handled := n.runtimeStart(t.Context(), runtimeStartParams{Launcher: "pi-web", Cwd: cwd, Visitor: true})
-	st, ok := n.state.get(piSID)
+	st, ok := recordtest.Get(n.state, piSID)
 	if !handled || refusalCode(err) != "visitor_session_mismatch" || !ok || st.Visitor || st.Cwd != "owner" || len(rt.got("session.close")) > 0 {
 		t.Fatalf("owner collision: handled=%v err=%v exists=%v visitor=%v cwd=%q", handled, err, ok, st.Visitor, st.Cwd)
 	}

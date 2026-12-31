@@ -275,7 +275,7 @@ func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
 		return realPath(proto.ExpandHome(raw, n.home)) == defaultUserDir
 	}
 	if n.state != nil {
-		for _, dir := range n.state.configDirs() {
+		for _, dir := range n.state.ConfigDirs() {
 			if matchesDefault(dir) {
 				return true
 			}

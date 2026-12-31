@@ -29,10 +29,10 @@ func (n *Node) sendThroughDesktopApp(ctx context.Context, id, text string, image
 		if n.state == nil {
 			return false, nil
 		}
-		if err := n.state.loaded(ctx); err != nil {
+		if err := n.state.Loaded(ctx); err != nil {
 			return true, err
 		}
-		if st, _ := n.state.get(id); st.Launcher != claudeDesktopLauncher {
+		if st, _ := n.state.Get(id); st.Launcher() != claudeDesktopLauncher {
 			return false, nil
 		}
 	}

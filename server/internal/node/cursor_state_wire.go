@@ -48,8 +48,8 @@ func (cursorRuntime) compose(n *Node, h *runtimeConn, session, _ string, req *ag
 	if row, _ := h.row(session); n.state == nil || strings.TrimSpace(row.Model) != "" {
 		return
 	}
-	if st, ok := n.state.get(session); ok && strings.TrimSpace(st.Model) != "" {
-		req.FallbackModel, req.FallbackEffort = strings.TrimSpace(st.Model), strings.TrimSpace(st.ModelEffort)
+	if st, ok := n.state.Get(session); ok && strings.TrimSpace(st.Model()) != "" {
+		req.FallbackModel, req.FallbackEffort = strings.TrimSpace(st.Model()), strings.TrimSpace(st.ModelEffort())
 	}
 }
 

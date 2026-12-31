@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 func TestCodexCompletedTurnDoesNotReviveAfterStartResponse(t *testing.T) {
@@ -15,7 +16,7 @@ func TestCodexCompletedTurnDoesNotReviveAfterStartResponse(t *testing.T) {
 	fh := withFakeHub(t, n)
 	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
 	// A real turn finished before Persona observed either its start response or started notification.
 	p.ReleaseTurn()
 	n.codexNotified(c, "turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"completed"}}`))

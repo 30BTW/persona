@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -350,7 +351,7 @@ func TestCodexRemotePlanConfirmation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, hub, f, c, id := codexRemoteAskFixture(t)
-			n.state.put(id, sessionState{AppMode: "plan", PlanThen: "default"})
+			recordtest.Put(n.state, id, recordtest.Row{AppMode: "plan", PlanThen: "default"})
 			answers := make(chan proto.Resolution, 1)
 			t.Cleanup(func() { close(answers) })
 			hub.answers(func(proto.Interaction) proto.Resolution { return <-answers })
@@ -385,7 +386,7 @@ func TestCodexRemotePlanConfirmation(t *testing.T) {
 			if tc.name == "approve" {
 				prepared := f.sent("thread/prepareApprovedPlan")
 				wantMode := map[string]any{"mode": "default", "settings": map[string]any{"model": "example", "reasoning_effort": "high"}}
-				st, _ := n.state.get(id)
+				st, _ := recordtest.Get(n.state, id)
 				if len(prepared) != 1 || prepared[0]["threadId"] != remoteRaw || prepared[0]["markdown"] != ix.Plan || text != "Execute the approved plan." ||
 					!reflect.DeepEqual(turn["collaborationMode"], wantMode) || st.AppMode != "default" || turn["approvalPolicy"] != "on-request" {
 					t.Fatalf("approved plan: prepared=%v turn=%v", prepared, turn)
@@ -534,7 +535,7 @@ func TestCodexRemotePlanFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, hub, f, c, id := codexRemoteAskFixture(t)
-			n.state.put(id, sessionState{PlanThen: tc.recorded})
+			recordtest.Put(n.state, id, recordtest.Row{PlanThen: tc.recorded})
 			yes := true
 			hub.answers(func(proto.Interaction) proto.Resolution {
 				// The recorded mode on the card wins over a conflicting client answer.

@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -154,12 +155,12 @@ func TestCodexAppSettingsChangeSupersedesPendingSetup(t *testing.T) {
 			path := writeCodexAppRollout(t, n.codexHome(), thread, codexAppClient, t.TempDir())
 			bus.later = thread
 			id := n.codexPublicID(n.codexHome(), thread)
-			n.state.put(id, sessionState{Launcher: codexAppLauncher, Cwd: filepath.Dir(path),
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: codexAppLauncher, Cwd: filepath.Dir(path),
 				DesktopPendingModel: "gpt-x", DesktopPendingEffort: "high"})
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			err := n.codexDesktopModes(ctx, id, codexSource{home: n.codexHome(), thread: thread, path: path}, tc.model, "", tc.effort)
-			state, _ := n.state.get(id)
+			state, _ := recordtest.Get(n.state, id)
 			if tc.refused {
 				if err == nil || state.DesktopPendingModel != "gpt-x" || state.DesktopPendingEffort != "high" || n.codexAppPickOf(id) != (modelpool.DesktopPick{}) {
 					t.Fatalf("incompatible patch changed pending or confirmed settings: %+v, %v", state, err)
@@ -203,13 +204,13 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 		"gpt-x": {Levels: []string{"low", "high"}, Def: "low"},
 	})
 	var persisted []byte
-	n.state.persist = func(_ string, state sessionState) {
+	recordtest.OnSave(n.state, func(_ string, state recordtest.Row) {
 		var err error
 		persisted, err = json.Marshal(state)
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
+	})
 	bus.mu.Lock()
 	bus.refuse = "thread-stream-owner-unavailable"
 	bus.mu.Unlock()
@@ -231,15 +232,15 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 	}
 	// The shared creation response and a node restart must keep setup intent on this native ID.
 	_, _ = n.creationResultWithTodo(s, err, "", "creation", "incarnation", "")
-	var saved sessionState
+	var saved recordtest.Row
 	if err := json.Unmarshal(persisted, &saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved.DesktopPendingModel != "gpt-x" || saved.DesktopPendingEffort != "high" {
 		t.Fatalf("initial setup was not persisted: %+v", saved)
 	}
-	n.state = newState()
-	n.state.merge(map[string]sessionState{s.SessionID: saved})
+	n.state = newRecords()
+	recordtest.Load(n.state, map[string]recordtest.Row{s.SessionID: saved})
 	if err := n.send(ctx, s.SessionID, "hello", nil, sendOpts{}); refusalCode(err) != "codex_refused" {
 		t.Fatalf("retry ignored the failed initial setup: %v", err)
 	}
@@ -248,7 +249,7 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 		t.Fatalf("message reached the desktop before settings were confirmed: %v", turn)
 	default:
 	}
-	if state, _ := n.state.get(s.SessionID); state.DesktopPendingModel != "gpt-x" || state.DesktopPendingEffort != "high" {
+	if state, _ := recordtest.Get(n.state, s.SessionID); state.DesktopPendingModel != "gpt-x" || state.DesktopPendingEffort != "high" {
 		t.Fatalf("failed retry erased setup intent: %+v", state)
 	}
 	bus.mu.Lock()
@@ -280,7 +281,7 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("retry sent no first message")
 	}
-	if state, _ := n.state.get(s.SessionID); state.DesktopPendingModel != "" || state.DesktopPendingEffort != "" {
+	if state, _ := recordtest.Get(n.state, s.SessionID); state.DesktopPendingModel != "" || state.DesktopPendingEffort != "" {
 		t.Fatalf("confirmed setup was left pending: %+v", state)
 	}
 	if pick := n.codexAppPickOf(s.SessionID); pick.Model() != "gpt-x" || pick.Effort() != "high" {
@@ -293,19 +294,19 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 func TestCodexAppConfirmationKeepsANewerPendingSelection(t *testing.T) {
 	n, _, _, _ := codexAppNode(t)
 	id := newUUID()
-	n.state.put(id, sessionState{Launcher: codexAppLauncher, Cwd: t.TempDir(),
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: codexAppLauncher, Cwd: t.TempDir(),
 		DesktopPendingModel: "gpt-y", DesktopPendingEffort: "low"})
 
 	// Late confirmation of the previous pair (gpt-x/high).
-	n.state.confirmDesktopPending(id, "gpt-x", "high")
-	got, _ := n.state.get(id)
+	n.state.ConfirmDesktopPending(id, "gpt-x", "high")
+	got, _ := recordtest.Get(n.state, id)
 	if got.DesktopPendingModel != "gpt-y" || got.DesktopPendingEffort != "low" || got.DesktopSeedRetry != nil {
 		t.Fatalf("stale confirmation erased the newer selection: %+v", got)
 	}
 
 	// The confirmation matching the current pair clears it.
-	n.state.confirmDesktopPending(id, "gpt-y", "low")
-	got, _ = n.state.get(id)
+	n.state.ConfirmDesktopPending(id, "gpt-y", "low")
+	got, _ = recordtest.Get(n.state, id)
 	if got.DesktopPendingModel != "" || got.DesktopPendingEffort != "" {
 		t.Fatalf("matching confirmation left the pending pair: %+v", got)
 	}

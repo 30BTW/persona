@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -220,7 +221,7 @@ func TestCodexAssistantRewindRevertAndRollbackFallback(t *testing.T) {
 			}
 			n.ctxSent[sid] = map[string]string{"k": "v"}
 			n.mu.Unlock()
-			n.state.put(sid, sessionState{Cwd: asstDir, Launcher: "codex"})
+			recordtest.Put(n.state, sid, recordtest.Row{Cwd: asstDir, Launcher: "codex"})
 			f, err := n.file(sid)
 			if err != nil {
 				t.Fatal(err)
@@ -304,8 +305,8 @@ func TestCodexAssistantRewindRefusalsAndLauncherCapabilities(t *testing.T) {
 	}
 	const codexSID = "11111111-2222-4333-8444-555555555502"
 	const traexSID = "11111111-2222-4333-8444-555555555503"
-	n.state.put(codexSID, sessionState{Cwd: asstDir, Launcher: "codex"})
-	n.state.put(traexSID, sessionState{Cwd: asstDir, Launcher: "traex"})
+	recordtest.Put(n.state, codexSID, recordtest.Row{Cwd: asstDir, Launcher: "codex"})
+	recordtest.Put(n.state, traexSID, recordtest.Row{Cwd: asstDir, Launcher: "traex"})
 
 	// Codex assistant row advertises rewind=true, rewind_code=false, edit_in_place=true.
 	codexRow := proto.Session{SessionID: codexSID, Cwd: asstDir, Agent: "codex"}
@@ -383,7 +384,7 @@ func TestRuntimeAssistantRewindRoutingAndUnsupportedRuntimeCaps(t *testing.T) {
 	n.runtimes.setSessions(hAgy, normalizeRuntimeSessions(hAgy, []proto.Session{
 		{SessionID: agySID, Cwd: asstDir, Agent: agyAgent, Status: proto.StatusIdle},
 	}))
-	n.state.put(agySID, sessionState{Cwd: asstDir, Launcher: "agy", RuntimeAssistant: true})
+	recordtest.Put(n.state, agySID, recordtest.Row{Cwd: asstDir, Launcher: "agy", RuntimeAssistant: true})
 	n.mu.Lock()
 	if n.ctxSent == nil {
 		n.ctxSent = map[string]map[string]string{}
@@ -429,7 +430,7 @@ func TestRuntimeAssistantRewindRoutingAndUnsupportedRuntimeCaps(t *testing.T) {
 	n.runtimes.setSessions(hOther, normalizeRuntimeSessions(hOther, []proto.Session{
 		{SessionID: otherSID, Cwd: asstDir, Agent: "custom", Status: proto.StatusIdle},
 	}))
-	n.state.put(otherSID, sessionState{Cwd: asstDir, Launcher: "customrt", RuntimeAssistant: true})
+	recordtest.Put(n.state, otherSID, recordtest.Row{Cwd: asstDir, Launcher: "customrt", RuntimeAssistant: true})
 
 	if row, _, ok := n.runtimes.rowOf(agySID); !ok || row.Capabilities == nil || row.Capabilities.Rewind == nil || !*row.Capabilities.Rewind || !row.Capabilities.EditInPlace {
 		t.Fatalf("expected agy runtime assistant rewind=true edit_in_place=true, got %+v", row.Capabilities)
@@ -481,7 +482,7 @@ func TestRuntimeAssistantOfflineRowCanRewindWhenConnected(t *testing.T) {
 	hAgy.mu.Lock()
 	hAgy.acceptHello(agyHello)
 	hAgy.mu.Unlock()
-	n.state.put(agySID, sessionState{Cwd: asstDir, Launcher: "agy", RuntimeAssistant: true})
+	recordtest.Put(n.state, agySID, recordtest.Row{Cwd: asstDir, Launcher: "agy", RuntimeAssistant: true})
 
 	// An idle/offline-listed runtime assistant row can still rewind when its runtime is connected (#22457).
 	n.runtimes.setSessions(hAgy, normalizeRuntimeSessions(hAgy, []proto.Session{
@@ -669,7 +670,7 @@ func TestCodexRewindAfterNonAuthoredInputs(t *testing.T) {
 		n.mu.Lock()
 		n.processes.Register(sid, "", p)
 		n.mu.Unlock()
-		n.state.put(sid, sessionState{Cwd: asstDir, Launcher: "codex"})
+		recordtest.Put(n.state, sid, recordtest.Row{Cwd: asstDir, Launcher: "codex"})
 
 		out, err := n.rewind(t.Context(), sid, rewindOpts{TargetItemID: "u-t1#0", Restore: RestoreConversation})
 		if err != nil {
@@ -810,7 +811,7 @@ func TestCodexAssistantRewindResumesIdleWithPersistedExecution(t *testing.T) {
 
 		sid := n.registerCodex(codexHome, rawID, rollout)
 		src := modelhttp.Source{Role: "main"}
-		n.state.put(sid, sessionState{
+		recordtest.Put(n.state, sid, recordtest.Row{
 			Cwd:                     asstDir,
 			Launcher:                "codex-gw",
 			ModelSource:             src,
@@ -903,7 +904,7 @@ func TestCodexAssistantRewindResumesIdleWithPersistedExecution(t *testing.T) {
 		writeAssistantCodexRollout(t, rollout, rawID, asstDir, [][2]string{{"t1", "first ask"}, {"t2", "second ask"}})
 
 		sid := n.registerCodex(codexHome, rawID, rollout)
-		n.state.put(sid, sessionState{
+		recordtest.Put(n.state, sid, recordtest.Row{
 			Cwd:              asstDir,
 			Launcher:         "codex",
 			Model:            "not a valid model",

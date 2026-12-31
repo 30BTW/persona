@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -65,7 +66,7 @@ func (n *Node) assistantAgent(ctx context.Context, launcher string) (string, err
 // A launcher of another kind gives way to the conversation's own launcher, or the plain agent when that one is of
 // another kind too (it was overwritten by such a failed start); "" for a runtime's conversation is its own (launcherOr).
 // switched reports the change; a conversation of unknown kind (no transcript yet) takes launcher as asked.
-func (n *Node) assistantResumeLauncher(ctx context.Context, id, launcher string, st sessionState) (own string, switched bool, err error) {
+func (n *Node) assistantResumeLauncher(ctx context.Context, id, launcher string, st record.View) (own string, switched bool, err error) {
 	if id == "" || launcher == "" {
 		return launcher, false, nil
 	}
@@ -73,7 +74,7 @@ func (n *Node) assistantResumeLauncher(ctx context.Context, id, launcher string,
 		return launcher, false, nil // explicit adapter picks must be refused, not silently replaced
 	}
 	if n.runtimeAssistant(id) {
-		if n.isCursorACPSession(id) || st.Launcher == cursorAgent {
+		if n.isCursorACPSession(id) || st.Launcher() == cursorAgent {
 			if !n.cursorAssistantLauncher(launcher) {
 				return "", true, nil
 			}
@@ -95,13 +96,13 @@ func (n *Node) assistantResumeLauncher(ctx context.Context, id, launcher string,
 	if askedKind == kind {
 		return launcher, false, nil
 	}
-	if st.Launcher != "" {
-		storedKind, err := n.assistantAgent(ctx, st.Launcher)
+	if st.Launcher() != "" {
+		storedKind, err := n.assistantAgent(ctx, st.Launcher())
 		if err != nil {
 			return "", false, err
 		}
 		if storedKind == kind {
-			return st.Launcher, true, nil
+			return st.Launcher(), true, nil
 		}
 	}
 	return kind, true, nil
@@ -123,12 +124,12 @@ func (n *Node) conversationAgent(id string) string {
 		return traexAgent
 	}
 	if n.state != nil {
-		st, _ := n.state.get(id)
-		if st.Launcher == traexAgent {
+		st, _ := n.state.Get(id)
+		if st.Launcher() == traexAgent {
 			return traexAgent
 		}
-		if path == "" && st.Launcher != "" {
-			if kind := n.launcherKind(context.Background(), st.Launcher); kind == "codex" || kind == traexAgent {
+		if path == "" && st.Launcher() != "" {
+			if kind := n.launcherKind(context.Background(), st.Launcher()); kind == "codex" || kind == traexAgent {
 				return kind
 			}
 		}

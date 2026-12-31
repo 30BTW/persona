@@ -13,7 +13,7 @@ import (
 )
 
 func (n *Node) switchSourcesQuiet() bool {
-	if n.codices == nil || n.runtimes == nil || n.state == nil || n.state.isLoading() || n.sessionScope != nil ||
+	if n.codices == nil || n.runtimes == nil || n.state == nil || n.state.IsLoading() || n.sessionScope != nil ||
 		n.inventory.Incomplete() || !n.canPublishSessionList() || AssistantsBusy() {
 		return false
 	}

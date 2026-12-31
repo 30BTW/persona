@@ -268,7 +268,7 @@ func TestGateLetsThroughWhatThePhoneConfirmed(t *testing.T) {
 // whole, as before.
 func TestGateWriteItCannotFollow(t *testing.T) {
 	// state: the gate asks whether the conversation is a guest's (larkCheckOutcome), as every node has it.
-	n := &Node{dir: t.TempDir(), state: newState(), logger: log.New(io.Discard, "", 0)}
+	n := &Node{dir: t.TempDir(), state: newRecords(), logger: log.New(io.Discard, "", 0)}
 	n.setPolicy(proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate("http://api.example.test")}}, time.Now())
 	loop := `for i in 1 2; do ex POST /conversations/F$i/messages '{"text":"hi"}'; done`
 	ix := proto.Interaction{ExpiresAt: time.Now().Add(time.Minute)}

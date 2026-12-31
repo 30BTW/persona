@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/buswire"
 	larkgate "github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -134,9 +135,9 @@ func TestLarkBypassScriptPolicyMatrix(t *testing.T) {
 
 		// Guest session
 		nGuest, fhGuest, _, workGuest := newBypassScriptPolicyTestNode(t, proto.CommandGatePolicy{RelaxNonGatedBypassScripts: true}, proto.ModeBypass, false)
-		stGuest, _ := nGuest.state.get(testThread)
+		stGuest, _ := recordtest.Get(nGuest.state, testThread)
 		stGuest.Guest = []string{"kb_search"}
-		nGuest.state.put(testThread, stGuest)
+		recordtest.Put(nGuest.state, testThread, stGuest)
 		res, err = nGuest.larkCheckOutcome(context.Background(), testThread, workGuest, cmd,
 			proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
 		if err != nil || len(fhGuest.interactions()) != 1 {

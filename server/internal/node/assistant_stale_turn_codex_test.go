@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -101,7 +102,7 @@ func TestCodexStaleTurnTimesOutAndRecyclesWedgedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, conn, server := newStaleCodexPipe(t, n, cwd, 15*time.Minute, "stale task")
-	n.state.put(p.ID(), sessionState{Launcher: "codex", Cwd: cwd, Tasks: []string{"stale task"}})
+	recordtest.Put(n.state, p.ID(), recordtest.Row{Launcher: "codex", Cwd: cwd, Tasks: []string{"stale task"}})
 	server.mu.Lock()
 	server.beforeReply = func(m agentexec.CodexMessage) bool { return m.Method != "thread/read" }
 	server.results["thread/backgroundTerminals/list"] = json.RawMessage(`{"data":[]}`)
@@ -117,7 +118,7 @@ func TestCodexStaleTurnTimesOutAndRecyclesWedgedProcess(t *testing.T) {
 		rows[0].TurnError != "Codex turn timed out after inactivity" || rows[0].TurnErrorKind != proto.TurnErrorTransient {
 		t.Fatalf("offline Codex row lost the transient timeout: %+v", rows)
 	}
-	if state, _ := n.state.get(p.ID()); len(state.Tasks) != 0 {
+	if state, _ := recordtest.Get(n.state, p.ID()); len(state.Tasks) != 0 {
 		t.Fatalf("recycled process retained task ledger %v", state.Tasks)
 	}
 }
@@ -182,8 +183,8 @@ func TestCodexStaleTurnPipePaginatedNoticeLeavesQuiet(t *testing.T) {
 func TestCodexStaleTurnPipeRefreshesAnEmptyTaskCache(t *testing.T) {
 	n := assistantNode(t)
 	p, _, server := newStaleCodexPipe(t, n, t.TempDir(), 5*time.Minute)
-	hub := map[string]sessionState{}
-	n.state.put(p.ID(), sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd})
+	hub := map[string]recordtest.Row{}
+	recordtest.Put(n.state, p.ID(), recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd})
 	tasksHub(t, n, hub)
 	server.mu.Lock()
 	server.results["thread/read"] = json.RawMessage(`{"thread":{"id":"` + p.ID() + `","status":{"type":"idle"},"turns":[]}}`)

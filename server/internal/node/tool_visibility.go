@@ -75,8 +75,8 @@ func (n *Node) assistantRoutineAttestation(id string) (string, bool) {
 		return "", false
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && st.ModelSource.Role == "routine" && st.ModelSource.Routine != "" {
-			return st.ModelSource.Routine, true
+		if st, ok := n.state.Get(id); ok && st.ModelSource().Role == "routine" && st.ModelSource().Routine != "" {
+			return st.ModelSource().Routine, true
 		}
 	}
 	idn, ok := n.Assistants().Local(id)

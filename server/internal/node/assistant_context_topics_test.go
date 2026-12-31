@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -81,7 +82,7 @@ func TestTurnContextConversationTopicsIncrementalAndCompaction(t *testing.T) {
 			_, commit5 := n.turnContext(id, contextAnswer{Text: snap2})
 			commit5()
 			n.contextCompacted(id)
-			st, _ := n.state.get(id)
+			st, _ := recordtest.Get(n.state, id)
 			recovery := `<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="` + st.RecoveryPending + `">checkpoint body</persona-context>`
 			blockAfterCompact, commitAfterCompact := n.turnContext(id, contextAnswer{
 				Text:       snap2,

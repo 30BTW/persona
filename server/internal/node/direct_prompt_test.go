@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -85,7 +86,7 @@ func TestDirectPromptMainBuiltinTools(t *testing.T) {
 	if round := n.claudeAssistantMCPAndToolsWith("main", cwd, "round", true); argAfter(round, "--tools") != claudeShellBuiltins(runtime.GOOS, roundBuiltinTools) {
 		t.Errorf("a supervision round got %q", argAfter(round, "--tools"))
 	}
-	n.state.put("inbox", sessionState{Origin: originInbox, OriginKnown: true})
+	recordtest.Put(n.state, "inbox", recordtest.Row{Origin: originInbox, OriginKnown: true})
 	if inbox := n.claudeAssistantMCPAndToolsWith("inbox", cwd, "", true); argAfter(inbox, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantInboxBuiltinTools) {
 		t.Errorf("an Inbox conversation got %q", argAfter(inbox, "--tools"))
 	}
@@ -194,9 +195,9 @@ func TestDirectPromptDynamicCommandNameStillAsks(t *testing.T) {
 		return ""
 	}
 	asGuest := func(n *Node, _ string) string {
-		st, _ := n.state.get(testThread)
+		st, _ := recordtest.Get(n.state, testThread)
 		st.Guest = []string{"kb_search"}
-		n.state.put(testThread, st)
+		recordtest.Put(n.state, testThread, st)
 		return ""
 	}
 	for _, tc := range []struct {

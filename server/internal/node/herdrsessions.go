@@ -151,8 +151,8 @@ func (n *Node) herdrSessionIDBlocked(sid string) bool {
 	blocked := sess != "" && n.herdrBlocked.Has(sess)
 	n.mu.Unlock()
 	if !blocked && n.state != nil {
-		if st, ok := n.state.get(sid); ok && st.Pane != "" {
-			blocked = n.paneHerdrSessionBlocked(st.Pane)
+		if st, ok := n.state.Get(sid); ok && st.Pane() != "" {
+			blocked = n.paneHerdrSessionBlocked(st.Pane())
 		}
 	}
 	if !blocked {

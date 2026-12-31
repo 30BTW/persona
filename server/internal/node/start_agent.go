@@ -202,7 +202,7 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 				continue
 			}
 		}
-		id = n.state.startOtherAgent(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, resume != "")
+		id = n.state.StartOtherAgent(id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, resume != "")
 		if effort != "" {
 			n.noteModes(id, "", effort)
 		}

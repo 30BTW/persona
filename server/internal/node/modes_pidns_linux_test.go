@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -441,7 +442,7 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 		}
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().Add(-time.Hour)})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().Add(-time.Hour)})
 
 		hostPID := os.Getpid()
 		const innerPID = 1802888

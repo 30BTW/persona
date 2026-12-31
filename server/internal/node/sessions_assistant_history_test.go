@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
@@ -33,7 +34,7 @@ func TestAssistantHistoryIncludesArchivedCodexAssistant(t *testing.T) {
 	n.registerCodex(n.codexHome(), id, path)
 	// The node persisted the assistant cwd while the conversation was active (the stored-Cwd path the live
 	// scan reaches before its archived/window skip).
-	n.state.put(id, sessionState{Cwd: cwd, Launcher: "codex"})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, Launcher: "codex"})
 
 	// The Codex app archives the rollout: move it under archived_sessions and re-register the new path.
 	archDir := filepath.Join(n.codexHome(), "archived_sessions")

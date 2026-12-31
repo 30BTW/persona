@@ -104,11 +104,11 @@ func (n *Node) setModel(ctx context.Context, id, model string, queued *recordwir
 	}
 	rawModel := strings.TrimSpace(model)
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && rawModel != "" {
+		if st, ok := n.state.Get(id); ok && rawModel != "" {
 			// A tier alias on a gateway provider is its model for that tier (#10365); one it names none for is left out as a
 			// start leaves out its --model: `/model default` puts the session back on the provider's default, and no alias
 			// reaches the gateway as a model's name.
-			model = cmp.Or(n.claudeModelArg(st.Launcher, rawModel), "default")
+			model = cmp.Or(n.claudeModelArg(st.Launcher(), rawModel), "default")
 		}
 	}
 	cmd, err := modelswitch.ModelCommand(model)
@@ -250,8 +250,8 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 			m := strings.TrimSpace(model)
 			if m != "" {
 				if n.state != nil {
-					if st, ok := n.state.get(id); ok {
-						m = cmp.Or(n.claudeModelArg(st.Launcher, m), "default")
+					if st, ok := n.state.Get(id); ok {
+						m = cmp.Or(n.claudeModelArg(st.Launcher(), m), "default")
 					}
 				}
 				if _, err := modelswitch.ModelCommand(m); err != nil {
@@ -313,8 +313,8 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 // its pick, as a stopped session's is: requested_model and the next resume use it (#34074, claudemodelpick).
 func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *listRound) {
 	id := s.SessionID
-	st, ok := n.state.personaStart(id)
-	if !ok || st.Launcher == "" || m.claudeModelSetAt.IsZero() || s.Assistant || n.isAssistantSessionIn(id, pass) || n.runtimeAssistantIn(id, pass) {
+	st, ok := n.state.PersonaStart(id)
+	if !ok || st.Launcher() == "" || m.claudeModelSetAt.IsZero() || s.Assistant || n.isAssistantSessionIn(id, pass) || n.runtimeAssistantIn(id, pass) {
 		return
 	}
 	if guest, _, _, _, _ := n.guestSessionInfo(id, ""); guest {
@@ -322,7 +322,7 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *lis
 	}
 	model := "" // "default": the launcher's
 	if !modelswitch.IsDefaultAlias(m.claudeModelSet) {
-		model = n.claudeModelArg(st.Launcher, m.claudeModelSet)
+		model = n.claudeModelArg(st.Launcher(), m.claudeModelSet)
 	}
 	pending, pendingAt := "", time.Time{}
 	n.mu.Lock()
@@ -330,14 +330,14 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *lis
 		pending, pendingAt = p.Model, p.At
 	}
 	n.mu.Unlock()
-	if !claudemodelpick.Needed(model, m.claudeModelSetAt, st.Model, st.ModelFingerprint, pending, pendingAt) {
+	if !claudemodelpick.Needed(model, m.claudeModelSetAt, st.Model(), st.ModelFingerprint(), pending, pendingAt) {
 		return
 	}
 	pid, _ := n.agentProcessIn(id, pass.claudeFacts())
 	if started, _ := procinfo.StartTime(pid); !claudemodelpick.Current(m.claudeModelSetAt, started) {
 		return // pid 0 (no running claude) has no start time
 	}
-	n.state.claimTerminalModel(id, model)
+	n.state.ClaimTerminalModel(id, model)
 	n.noteSwitchedModel(id, proto.PendingSwitch{Model: model}) // the app's pick in memory is this one, or none
 	s.RequestedModel = &model
 }

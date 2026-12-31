@@ -411,7 +411,7 @@ func (n *Node) engineSwitchFirst(ctx context.Context, id, pane, kind string, msg
 	if !opts.ApplySwitch {
 		return nil, false, nil
 	}
-	_ = n.state.loaded(ctx)
+	_ = n.state.Loaded(ctx)
 	ps = n.pendingSwitch(id)
 	if ps == nil || ps.Agent == "" {
 		return ps, false, nil

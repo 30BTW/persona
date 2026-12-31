@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 )
 
 func ultracodeHistoryLine(t *testing.T, at time.Time, on, sidechain bool) string {
@@ -63,7 +66,7 @@ func TestUltracodeResumeRecoversLostFromLargeColdHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.localTranscripts.Paths().SetNow(sidA, path)
-	n.state.put(sidA, sessionState{Ultracode: &ultracodeRecord{Since: since}})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Ultracode: &recordwire.Ultracode{Since: since}})
 	bgSlot <- struct{}{}
 	n.beginUltracodeProcess(sidA, true, false, boundary)
 	n.mu.Lock()
@@ -76,11 +79,11 @@ func TestUltracodeResumeRecoversLostFromLargeColdHistory(t *testing.T) {
 	n.mu.Unlock()
 	<-bgSlot
 	waitFor(t, "the recovered resume notice", func() bool {
-		st, _ := n.state.get(sidA)
+		st, _ := recordtest.Get(n.state, sidA)
 		return st.Ultracode != nil && st.Ultracode.LostAt != nil
 	})
-	st, _ := n.state.get(sidA)
-	if st.Ultracode.Value == nil || *st.Ultracode.Value || !st.Ultracode.LostAt.Equal(boundary) {
+	st, _ := recordtest.Get(n.state, sidA)
+	if st.Ultracode.Value == nil || bool(*st.Ultracode.Value) || !st.Ultracode.LostAt.Equal(boundary) {
 		t.Fatalf("recovery changed the resumed switch or notice time: %+v", st.Ultracode)
 	}
 }
@@ -98,7 +101,7 @@ func TestDelayedUltracodeHistoryDoesNotReviveDismissedNotice(t *testing.T) {
 			n.localTranscripts.Paths().SetNow(sidA, path)
 			n.mu.Lock()
 			u := n.ultracodeLocked(sidA)
-			u.ultracodeRecord = ultracodeRecord{Since: boundary, At: boundary, Value: ultraBool(false)}
+			u.Ultracode = recordwire.Ultracode{Since: boundary, At: boundary, Value: new(recordwire.UltracodeSwitch(false))}
 			n.mu.Unlock()
 			previousAt := since
 			if action == "newer screen off" {

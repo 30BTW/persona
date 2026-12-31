@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -48,7 +49,7 @@ func TestAgyOwnerSendPreservesOrchestratorChoice(t *testing.T) {
 			hello["caps"].(map[string]any)["model"] = true
 			companion := dialRuntime(t, n, hello)
 			const sid = "agy-11111111-2222-4333-8444-555555555555"
-			n.state.put(sid, sessionState{Cwd: n.home, Launcher: agyAgent, RuntimeAssistant: assistant})
+			recordtest.Put(n.state, sid, recordtest.Row{Cwd: n.home, Launcher: agyAgent, RuntimeAssistant: assistant})
 			if err := companion.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{{
 				SessionID: sid, Cwd: n.home, Status: proto.StatusIdle, Model: "gemini-pro-orchestrator-neon",
 			}}}); err != nil {

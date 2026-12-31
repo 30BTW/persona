@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -77,7 +78,7 @@ func TestAssistantLeadCompactWindowRPC(t *testing.T) {
 		t.Fatalf("a leader conversation's start: AUTO %q MAX %q, idle %d", envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
 			envValue(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"), nowOf(first).CompactIdleAt)
 	}
-	if st, _ := f.n.state.get(id); st.IsMain || st.MainCompactWindow != 400_000 {
+	if st, _ := recordtest.Get(f.n.state, id); st.IsMain || st.MainCompactWindow != 400_000 {
 		t.Fatalf("recorded IsMain %v, window %d", st.IsMain, st.MainCompactWindow)
 	}
 	if got := f.n.sessionAutoCompactThreshold(id, "gw", 1_000_000); got != 400_000 {
@@ -100,7 +101,7 @@ func TestAssistantLeadCompactWindowRPC(t *testing.T) {
 	if p := f.proc(id); p == first || nowOf(p).CompactIdleAt != 750_000 {
 		t.Fatalf("session.send without a window: same process %v, idle %d", p == first, nowOf(p).CompactIdleAt)
 	}
-	if st, _ := f.n.state.get(id); st.MainCompactWindow != 0 {
+	if st, _ := recordtest.Get(f.n.state, id); st.MainCompactWindow != 0 {
 		t.Fatalf("recorded window %d after a message without one", st.MainCompactWindow)
 	}
 }
@@ -126,7 +127,7 @@ func TestAssistantGuestTakesNoCompactWindow(t *testing.T) {
 		t.Fatalf("a guest started with a window: AUTO %q, idle %d; want the launcher's 1000000 and 750000",
 			envValue(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), nowOf(p).CompactIdleAt)
 	}
-	if st, _ := f.n.state.get(id); st.Guest == nil || st.MainCompactWindow != 0 {
+	if st, _ := recordtest.Get(f.n.state, id); st.Guest == nil || st.MainCompactWindow != 0 {
 		t.Fatalf("recorded guest %v, window %d; want a guest with no window", st.Guest != nil, st.MainCompactWindow)
 	}
 }
@@ -136,11 +137,11 @@ func TestAssistantGuestTakesNoCompactWindow(t *testing.T) {
 func TestAssistantLeadCompactWindowThresholdWithoutProcess(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-4333-8444-555555555555"
-	n.state.put(id, sessionState{Launcher: "claude", MainCompactWindow: 400_000})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", MainCompactWindow: 400_000})
 	if got := n.sessionAutoCompactThreshold(id, "", 1_000_000); got != 400_000 {
 		t.Fatalf("threshold %d, want 400000", got)
 	}
-	n.state.put(id, sessionState{Launcher: "claude"})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude"})
 	if got := n.sessionAutoCompactThreshold(id, "", 1_000_000); got != 0 {
 		t.Fatalf("threshold %d with no window, want 0 (not known)", got)
 	}

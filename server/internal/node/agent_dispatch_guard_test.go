@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -94,7 +95,7 @@ func TestAgentStartRules(t *testing.T) {
 // it adds once; a resume adds none (#13393, #13642). On every platform: no rule is built in for any.
 func TestAgentRulesOnStartNotResume(t *testing.T) {
 	const own = "Run builds on the build machine."
-	start := func(t *testing.T, rules bool) sessionState {
+	start := func(t *testing.T, rules bool) recordtest.Row {
 		shellHome := fakeCLIHome(t)
 		if err := os.WriteFile(filepath.Join(shellHome, ".zshrc"), []byte("forward() { claude \"$@\"; }\n"), 0600); err != nil {
 			t.Fatal(err)
@@ -116,7 +117,7 @@ func TestAgentRulesOnStartNotResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.firstWait.Wait()
-		st, _ := n.state.get(startID)
+		st, _ := recordtest.Get(n.state, startID)
 		// The Claude channel's file, where this start took it, carries the same text (the channel's own tests cover it).
 		if st.TaskInstructionFile != "" {
 			if raw, err := os.ReadFile(st.TaskInstructionFile); err != nil || string(raw) != st.TaskInstructions {
@@ -157,7 +158,7 @@ func TestAgentRulesOnStartNotResume(t *testing.T) {
 		if err := n.starts.wait(t.Context(), startID); err != nil {
 			t.Fatal(err)
 		}
-		if st, _ := n.state.get(startID); st.TaskInstructions != "" || st.TaskInstructionFile != "" {
+		if st, _ := recordtest.Get(n.state, startID); st.TaskInstructions != "" || st.TaskInstructionFile != "" {
 			t.Fatalf("resume state=%+v", st)
 		}
 		want := call("pane.send_input", map[string]any{"pane_id": "w7:p1", "keys": []string{"Enter"},

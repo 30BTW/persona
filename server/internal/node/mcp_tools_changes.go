@@ -49,18 +49,18 @@ func (n *Node) localAssistantProc(id string) *nodeassistant.Process {
 // in its opening record, or offered when it has none yet, which then goes into the record. rt is the runtime running
 // it, nil for a process of this node's.
 func (n *Node) openingTools(id string, rt *runtimeConn, offered string) (list string, pinned bool) {
-	st, _ := n.state.get(id)
-	if st.Guest != nil || st.Visitor {
+	st, _ := n.state.Get(id)
+	if st.Guest() != nil || st.Visitor() {
 		return "", false
 	}
 	digest := ""
 	if rt != nil {
-		list, pinned = rt.toolLists.Offer(id, st.Opening, nil, st.AwaitingFirstMessage, offered)
+		list, pinned = rt.toolLists.Offer(id, st.Opening(), nil, st.AwaitingFirstMessage(), offered)
 	} else if p := n.localAssistantProc(id); p != nil {
-		list, digest, pinned = p.OfferTools(st.Opening, st.AwaitingFirstMessage, offered)
+		list, digest, pinned = p.OfferTools(st.Opening(), st.AwaitingFirstMessage(), offered)
 	}
-	if pinned && !st.AwaitingFirstMessage && st.Opening.LacksTools() {
-		n.state.saveOpeningTools(id, st.Opening.Revision(), list, digest)
+	if pinned && !st.AwaitingFirstMessage() && st.Opening().LacksTools() {
+		n.state.SaveOpeningTools(id, st.Opening().Revision(), list, digest)
 	}
 	return list, pinned
 }

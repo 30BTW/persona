@@ -39,7 +39,7 @@ func TestSessionItemsFoldWork(t *testing.T) {
 	}
 	const sid = "s1"
 	n := &Node{home: t.TempDir(),
-		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: &stateFile{Sessions: map[string]sessionState{}}}
+		panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: newRecords()}
 	n.localTranscripts.Files().Put(sid, transcript.NewFile(path))
 	call := func(params string) (res struct {
 		Items   []proto.Item `json:"items"`

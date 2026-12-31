@@ -27,7 +27,7 @@ const liveRounds = 40
 
 func latencyNode(home string, hs ...host.Host) *Node {
 	n := &Node{home: home, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState()}
+		panePIDs: map[string]panePID{}, state: newRecords()}
 	n.hosts = host.NewRegistry(hs...)
 	return n
 }

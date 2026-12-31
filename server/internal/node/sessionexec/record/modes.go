@@ -76,37 +76,6 @@ func BackfillClaudeMode(appMode string, explicit, readonly, valid bool) string {
 	return ClaudeStartMode(appMode, readonly)
 }
 
-// ApplyModeWrite applies the filtered mode/effort request to the row fields the store passes by address, combining
-// the plan-then transition on the current (pre-write) AppMode. It reports whether anything changed; the caller holds
-// the store lock and commits the row.
-func ApplyModeWrite(appMode *string, explicit *bool, appEffort, modelEffort, planThen *string, selfEntered *bool,
-	dispatchReadonly bool, enforceRuntime string, cwd *string,
-	mode, effort, prevMode, reqCwd string, explicitReq, modelEffortReq bool) bool {
-	filtered := ReadonlyWriteMode(dispatchReadonly, enforceRuntime != "", mode)
-	changed := ApplyPlanThen(appMode, planThen, selfEntered, prevMode, filtered, dispatchReadonly, false)
-	if filtered != "" && *appMode != filtered {
-		*appMode = filtered
-		changed = true
-	}
-	if explicitReq && filtered != "" && !*explicit {
-		*explicit = true
-		changed = true
-	}
-	if effort != "" && *appEffort != effort {
-		*appEffort = effort
-		changed = true
-	}
-	if modelEffortReq && effort != "" && *modelEffort != effort {
-		*modelEffort = effort
-		changed = true
-	}
-	if *cwd == "" && reqCwd != "" {
-		*cwd = reqCwd
-		changed = true
-	}
-	return changed
-}
-
 // ApplyPlanThen updates PlanThen and PlanSelfEntered for a mode write and reports a change. It mutates the fields in
 // place; the caller holds the store lock.
 func ApplyPlanThen(appMode, planThen *string, selfEntered *bool, fallbackPrev, newMode string, readonly, keepSelf bool) bool {

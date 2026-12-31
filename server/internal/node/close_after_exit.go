@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 // samePaneDir reports whether a pane's directory matches the session's recorded directory, allowing symlink spellings
@@ -24,8 +25,8 @@ func samePaneDir(pane, cwd string) bool {
 // closeAfterExit finishes an explicit Close or after-exit retire whose Agent exited before lookup.
 // Its caller holds the session's recovery and typing locks. It returns closed true when it closed the kept terminal
 // (or confirmed it vanished during close).
-func (n *Node) closeAfterExit(ctx context.Context, id string, st sessionState, beforeClose func() error) (bool, error) {
-	pane := st.Pane
+func (n *Node) closeAfterExit(ctx context.Context, id string, st record.View, beforeClose func() error) (bool, error) {
+	pane := st.Pane()
 	if pane == "" {
 		if p, ok := n.keptPane(id); ok {
 			pane = p.PaneID // A discovery hint, never authority to close it.

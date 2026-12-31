@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -85,7 +86,7 @@ func TestAgyRemoteRuntimeIsExternalAndLatchesRemote(t *testing.T) {
 		t.Fatalf("a remote agent got a local environment: %v", sent.Env)
 	}
 
-	st, ok := n.state.get(sid)
+	st, ok := recordtest.Get(n.state, sid)
 	if !ok || !st.RemoteAgent {
 		t.Fatalf("session state %+v (ok=%v): want the RemoteAgent latch", st, ok)
 	}
@@ -150,7 +151,7 @@ func TestAgyLocalInstanceNextToRemoteStaysLocal(t *testing.T) {
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"launcher": "agy-wrap", "cwd": cwd, "text": "hello local"}); err != nil {
 		t.Fatal(err)
 	}
-	if st, ok := n.state.get(sid); !ok || st.RemoteAgent {
+	if st, ok := recordtest.Get(n.state, sid); !ok || st.RemoteAgent {
 		t.Fatalf("local session state %+v (ok=%v): must not carry the RemoteAgent latch", st, ok)
 	}
 	if n.isRemoteRuntimeSession(sid) {

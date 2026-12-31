@@ -21,6 +21,7 @@ import (
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -67,8 +68,8 @@ func (p assistantValidationPort) StateLauncher(id string) string {
 	if p.n.state == nil {
 		return ""
 	}
-	if st, ok := p.n.state.get(id); ok {
-		return st.Launcher
+	if st, ok := p.n.state.Get(id); ok {
+		return st.Launcher()
 	}
 	return ""
 }
@@ -145,7 +146,7 @@ func (n *Node) setAutoDegraded(id string, degraded bool) {
 	n.settings.SetDegraded(id, degraded)
 	n.mu.Unlock()
 	if n.state != nil {
-		n.state.setAutoDegraded(id, degraded)
+		n.state.SetAutoDegraded(id, degraded)
 	}
 }
 func (n *Node) autoDegradedOf(id string) bool {
@@ -159,8 +160,8 @@ func (n *Node) autoDegradedOf(id string) bool {
 		return on
 	}
 	if n.state != nil {
-		if st, found := n.state.get(id); found {
-			return st.AutoDegraded
+		if st, found := n.state.Get(id); found {
+			return st.AutoDegraded()
 		}
 	}
 	return false
@@ -209,14 +210,14 @@ func (n *Node) writeModes(id, cwd, mode, effort string, explicit, modelEffort bo
 		prevMode, _ = n.modesOf(id)
 	}
 	if cwd == "" {
-		if _, ok := n.state.get(id); !ok {
+		if _, ok := n.state.Get(id); !ok {
 			cwd = n.sessionCwd(id)
 		}
 	}
-	n.state.saveModes(id, cwd, mode, effort, prevMode, explicit, modelEffort)
+	n.state.SaveModes(id, cwd, mode, effort, prevMode, explicit, modelEffort)
 }
-func claudeResumeRecord(st sessionState) bool {
-	return modelpool.IsClaudeResumeRecord(st.AppModeExplicit, st.Pane, st.Launcher, launcherAgentType(st.Launcher), st.ExternalResume)
+func claudeResumeRecord(st record.View) bool {
+	return modelpool.IsClaudeResumeRecord(st.AppModeExplicit(), st.Pane(), st.Launcher(), launcherAgentType(st.Launcher()), st.ExternalResume())
 }
 func (n *Node) currentModes(id string, m quickMeta) (mode, effort string) {
 	return n.currentModesWithEffort(id, m, "", time.Time{})
@@ -225,10 +226,10 @@ func (n *Node) currentModesWithEffort(id string, m quickMeta, confirmed string, 
 	appMode, appEffort := "", ""
 	resumeRecord, appModeAfterTranscript := false, false
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok {
-			appMode, appEffort = st.AppMode, st.AppEffort
+		if st, ok := n.state.Get(id); ok {
+			appMode, appEffort = st.AppMode(), st.AppEffort()
 			resumeRecord = claudeResumeRecord(st)
-			appModeAfterTranscript = st.AppModeAt > 0 && time.Unix(0, st.AppModeAt).After(m.modeAt)
+			appModeAfterTranscript = st.AppModeAt() > 0 && time.Unix(0, st.AppModeAt()).After(m.modeAt)
 		}
 	}
 	var memoryMode, memoryEffort string
@@ -270,7 +271,7 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 type conversationEditor struct{ n *Node }
 
 func (e conversationEditor) EditAgent(ctx context.Context, id string) string {
-	st, _ := e.n.state.get(id)
+	st, _ := e.n.state.Get(id)
 	return e.n.assistantConversationAgent(ctx, id, st)
 }
 func (e conversationEditor) ReportModeRestart(id, mode, outcome, reason string) {
@@ -306,8 +307,8 @@ func (n *Node) conversationEditBlocked(id string, p *nodeassistant.Process) bool
 // source authority and write-boundary checks read it during the current turn.
 func (c conversationEditor) ApplyConversationEdit(ctx context.Context, id, mode, effort string) (string, error) {
 	n := c.n
-	st, _ := n.state.get(id)
-	if st.SegmentRetired || st.IsSubagent || st.Guest != nil || st.GuestKind != "" || st.RuntimeAssistant || st.Origin == originInbox || st.DispatchReadonly && mode != "" || n.assistantOrigin(id) == originInbox {
+	st, _ := n.state.Get(id)
+	if st.SegmentRetired() || st.IsSubagent() || st.Guest() != nil || st.GuestKind() != "" || st.RuntimeAssistant() || st.Origin() == originInbox || st.DispatchReadonly() && mode != "" || n.assistantOrigin(id) == originInbox {
 		return "", refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"), map[string]any{"delivered": "none"})
 	}
 	if err := n.validAssistantSessionModes(ctx, id, mode, effort); err != nil {
@@ -324,11 +325,11 @@ type conversationRuntime struct {
 	n    *Node
 	proc *nodeassistant.Process
 	mode string // the permission mode the edit asks for, "" for none
-	st   sessionState
+	st   record.View
 }
 
 func (r conversationRuntime) BarsCodexMode(ctx context.Context, execution modelswitch.Execution) bool {
-	return r.mode == proto.ModeBypass && codexModeIsReadOnly(r.st.AppMode) || r.n.codexMainBarred(ctx, execution, r.st, r.proc)
+	return r.mode == proto.ModeBypass && codexModeIsReadOnly(r.st.AppMode()) || r.n.codexMainBarred(ctx, execution, r.st, r.proc)
 }
 
 // EditBlocked does not count Codex's background terminals as work, unless the mode needs a new process: that one
@@ -589,12 +590,12 @@ func (n *Node) updateRuntimeModes(ctx context.Context, id, mode, effort string, 
 	readonly := func() bool { return guest == nil && n.isReadonlyProtected(nil, id) }
 	requested := mode
 	h, label, _ := n.runtimes.belongs(id)
-	var st sessionState
+	var st record.View
 	if n.state != nil {
-		st, _ = n.state.get(id)
+		st, _ = n.state.Get(id)
 	}
 	if h == nil && (inbox || guest != nil) {
-		return "", false, n.runtimeAway(ctx, cmp.Or(label, st.Launcher))
+		return "", false, n.runtimeAway(ctx, cmp.Or(label, st.Launcher()))
 	}
 	if mode != "" && readonly() {
 		return "", false, modelpool.ReadonlyModesRefused(ctx)
@@ -610,7 +611,7 @@ func (n *Node) updateRuntimeModes(ctx context.Context, id, mode, effort string, 
 	return mode, degraded, nil
 }
 
-func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st sessionState, id, mode, effort string, guest *guestRuntimePolicy, room, inbox bool) (applied string, degraded bool, err error) {
+func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st record.View, id, mode, effort string, guest *guestRuntimePolicy, room, inbox bool) (applied string, degraded bool, err error) {
 	if guest != nil && !n.runtimeSupportsGuest(h) {
 		return "", false, errGuestAgent
 	}
@@ -635,22 +636,22 @@ func (n *Node) askRuntimeModes(ctx context.Context, h *runtimeConn, st sessionSt
 			params["env"] = env
 		}
 	}
-	_, enforceRO, _, err := n.readonlyCallGate(ctx, h, id, sessionState{}, h.currentProfileGen(), h.currentCapGen(), false, params["permission_mode"].(string), false, true)
+	_, enforceRO, _, err := n.readonlyCallGate(ctx, h, id, record.View{}, h.currentProfileGen(), h.currentCapGen(), false, params["permission_mode"].(string), false, true)
 	if err != nil {
 		return "", false, err
 	}
-	if err := n.limitTurnParams(ctx, h, id, st.Launcher, params, enforceRO, true); err != nil {
+	if err := n.limitTurnParams(ctx, h, id, st.Launcher(), params, enforceRO, true); err != nil {
 		return "", false, err
 	}
 	if inbox {
 		token := randHex(16)
-		defer n.runtimes.abortOriginStart(n.runtimes.beginOriginStart(h, token, originInbox, st.Launcher, cwd, id))
+		defer n.runtimes.abortOriginStart(n.runtimes.beginOriginStart(h, token, originInbox, st.Launcher(), cwd, id))
 		params["origin"], params["origin_token"], params["inbox_policy"] = originInbox, token, n.inboxRuntimePolicy(cwd)
 	}
 	var started *runtimereg.PendingToken[*runtimeConn]
 	if guest != nil {
 		token := randHex(16)
-		started = n.runtimes.beginGuestStart(h, token, guest.Kind, guest.Tools, st.Launcher, cwd, st.GuestRoomID, id)
+		started = n.runtimes.beginGuestStart(h, token, guest.Kind, guest.Tools, st.Launcher(), cwd, st.GuestRoomID(), id)
 		defer n.runtimes.abortGuestStart(started)
 		params["guest_policy"], params["guest_token"] = guest, token
 	}
@@ -705,7 +706,7 @@ func (n *Node) callSessionModes(ctx context.Context, h *runtimeConn, params map[
 	wire := rawMap(rawJSON(params))
 	enforce, _ := wire["enforce_readonly"].(bool)
 	sandbox, _ := wire["readonly_sandbox"].([]any)
-	_, enforce, st, err := n.readonlyCallGate(ctx, h, id, sessionState{}, 0, 0, enforce || len(sandbox) > 0, mode, true, true)
+	_, enforce, st, err := n.readonlyCallGate(ctx, h, id, record.View{}, 0, 0, enforce || len(sandbox) > 0, mode, true, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -717,7 +718,7 @@ func (n *Node) callSessionModes(ctx context.Context, h *runtimeConn, params map[
 	var res struct {
 		PermissionMode string `json:"permission_mode"`
 	}
-	enforced = h.enforcedReadonlyMode(st.Launcher)
+	enforced = h.enforcedReadonlyMode(st.Launcher())
 	err = h.peer.Call(ctx, "session.modes", params, &res)
 	return res.PermissionMode, enforced, err
 }
@@ -922,8 +923,8 @@ func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, e
 	if err := n.awaitStateLoaded(ctx); err != nil || notOrdinary() {
 		return false, false, err
 	}
-	st, had := n.state.get(id)
-	if had && !n.stoppedClaudeLauncherOK(st.Launcher) || st.Launcher == "" && n.transcriptPath(id) == "" {
+	st, had := n.state.Get(id)
+	if had && !n.stoppedClaudeLauncherOK(st.Launcher()) || st.Launcher() == "" && n.transcriptPath(id) == "" {
 		return false, false, nil
 	}
 	if mode != "" || effort != "" {
@@ -931,19 +932,19 @@ func (n *Node) saveStoppedClaudeSettings(ctx context.Context, id, model, mode, e
 			return false, false, err
 		}
 	}
-	storedModel, err := n.stoppedModel(ctx, st.Launcher, model)
+	storedModel, err := n.stoppedModel(ctx, st.Launcher(), model)
 	if err != nil {
 		return false, false, err
 	}
 	prevMode, prevEffort := n.modesOf(id)
-	changed = modelpool.NewStoppedChoice(prevMode, prevEffort, n.pickedModel(id), st.Model).ChangedBy(mode, effort, model, storedModel)
+	changed = modelpool.NewStoppedChoice(prevMode, prevEffort, n.pickedModel(id), st.Model()).ChangedBy(mode, effort, model, storedModel)
 	modeAt, cwd := time.Now().UnixNano(), ""
 	if !had {
 		if cwd = n.sessionCwd(id); cwd == "" {
 			cwd = n.metaOf(id).cwd
 		}
 	}
-	if !n.state.SaveStoppedChoice(id, cwd, had, mode, prevMode, effort, model, storedModel, modeAt) && had {
+	if !n.state.SaveStoppedChoice(id, cwd, had, recordwire.StoppedChoice{Mode: mode, PrevMode: prevMode, Effort: effort, RequestedModel: model, StoredModel: storedModel, ModeAt: modeAt}) && had {
 		return false, false, nil
 	}
 	n.switches().dropRestart(id)

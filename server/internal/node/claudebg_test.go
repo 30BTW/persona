@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -136,7 +137,7 @@ func TestSessionSendReusesRouteWithModelSource(t *testing.T) {
 	send := func(withSource bool) int64 {
 		t.Helper()
 		n, _, home := herdrNode(t)
-		n.state.put(sidB, sessionState{})
+		recordtest.Put(n.state, sidB, recordtest.Row{})
 		writeClaudeProc(t, home, os.Getpid(), map[string]any{"sessionId": sidB, "cwd": home, "kind": "bg", "entrypoint": "cli", "status": "idle"})
 		params := map[string]any{"session_id": sidB, "text": "still there?"}
 		if withSource {
@@ -146,7 +147,7 @@ func TestSessionSendReusesRouteWithModelSource(t *testing.T) {
 		if _, err := request(t, n, "session.send", params); !isRefusal(err, openElsewhere) {
 			t.Fatalf("send to a background session with model source %t: %v", withSource, err)
 		}
-		if st, _ := n.state.get(sidB); withSource && st.ModelSource.Role != "leader" {
+		if st, _ := recordtest.Get(n.state, sidB); withSource && st.ModelSource.Role != "leader" {
 			t.Fatalf("model source was not recorded: %+v", st.ModelSource)
 		}
 		return n.projectGlobs.Load() - before

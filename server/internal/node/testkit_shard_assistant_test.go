@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
@@ -822,14 +823,14 @@ const testToneCard = "<tone-card name=\"Short\">\nKey points first, no greetings
 
 func assistantNode(t *testing.T) *Node {
 	t.Helper()
-	return &Node{home: t.TempDir(), panes: boundPanes(nil), state: &stateFile{Sessions: map[string]sessionState{}}, logger: log.New(io.Discard, "", 0)} // a model recovery reads the transcript's meta (#10277)
+	return &Node{home: t.TempDir(), panes: boundPanes(nil), state: newRecords(), logger: log.New(io.Discard, "", 0)} // a model recovery reads the transcript's meta (#10277)
 }
 
 // tasksHub stands in for the hub's copy of the session state: what a node writes (state.put) is what the next
 // connection's node loads (state.load).
-func tasksHub(t *testing.T, n *Node, hub map[string]sessionState) {
+func tasksHub(t *testing.T, n *Node, hub map[string]recordtest.Row) {
 	t.Helper()
-	n.state.persist = func(id string, v sessionState) { hub[id] = v }
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) { hub[id] = v })
 }
 
 // userSetupNode is a node whose home is home and whose own default Claude profile is ~/.claude.
@@ -932,7 +933,7 @@ func scopedTestNode(t *testing.T) *Node {
 // running Claude Code on its own model), bare (one that names no model), cx (Codex) and elsewhere (another Claude
 // profile), no shell launchers, a login shell with no $CLAUDE_CONFIG_DIR and an empty input box on the pane. persisted
 // collects what the record writes through.
-func switchNode(t *testing.T, status string, transcript func(cwd string) []string) (n *Node, f *fakeHerdr, home, cwd string, persisted func() []sessionState) {
+func switchNode(t *testing.T, status string, transcript func(cwd string) []string) (n *Node, f *fakeHerdr, home, cwd string, persisted func() []recordtest.Row) {
 	t.Helper()
 	n, f, home = herdrNode(t)
 	withLoginShellConfigDir(t, "", true)
@@ -942,16 +943,8 @@ func switchNode(t *testing.T, status string, transcript func(cwd string) []strin
 		transcript = finishedTurn
 	}
 	writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour), transcript(cwd)...)
-	var mu sync.Mutex
-	var puts []sessionState
-	n.state.persist = func(id string, v sessionState) {
-		if id == sidA {
-			mu.Lock()
-			puts = append(puts, v)
-			mu.Unlock()
-		}
-	}
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().Add(-2 * time.Hour).UTC()})
+	persisted = recordtest.Saves(n.state, sidA)
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().Add(-2 * time.Hour).UTC()})
 	knownProbes(t, "work", "bare", "elsewhere")
 	n.setManaged([]proto.ManagedLauncher{
 		{Name: "work", BaseURL: "https://gateway.example.com", Model: "glm-5"},
@@ -967,11 +960,7 @@ func switchNode(t *testing.T, status string, transcript func(cwd string) []strin
 	// Persona started it: the refresh gives herdr its resume command in the background, once (backfillResume).
 	waitCalls(t, f, "pane.report_agent_session", 1)
 	f.reset()
-	return n, f, home, cwd, func() []sessionState {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]sessionState(nil), puts...)
-	}
+	return n, f, home, cwd, persisted
 }
 
 // pick is POST …/modes with params for sidA.

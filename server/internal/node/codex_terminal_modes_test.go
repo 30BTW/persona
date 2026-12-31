@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -129,7 +130,7 @@ func TestCodexTerminalRequestedModel(t *testing.T) {
 	for _, start := range []string{"gpt-a", ""} {
 		t.Run("start="+start, func(t *testing.T) {
 			n, f, path := cxTerminalNode(t, proto.StatusIdle, "0.169.1", "gpt-a", "medium")
-			n.state.put(cxID, sessionState{Launcher: "codex", Model: start})
+			recordtest.Put(n.state, cxID, recordtest.Row{Launcher: "codex", Model: start})
 			cxModelAnswers(t, f, path, "gpt-a", nil)
 			check := func(want, running string) {
 				t.Helper()
@@ -163,7 +164,7 @@ func TestCodexTerminalRequestedModel(t *testing.T) {
 
 func TestCodexTerminalRequestedModelAfterReload(t *testing.T) {
 	n, _, path := cxTerminalNode(t, proto.StatusIdle, "0.169.1", "gpt-a", "medium")
-	n.state.put(cxID, sessionState{Launcher: "codex", Model: "gpt-a"})
+	recordtest.Put(n.state, cxID, recordtest.Row{Launcher: "codex", Model: "gpt-a"})
 	// A node loading an existing terminal has the original launch and Codex's settings, no in-memory picks.
 	appendLine(t, path, cxSettingsLine("gpt-b", "medium"))
 	appendLine(t, path, cxSettingsLine("gpt-b", "max"))
@@ -175,7 +176,7 @@ func TestCodexTerminalRequestedModelAfterReload(t *testing.T) {
 		t.Fatalf("model %q, requested %q, effort %q", s.Model, *s.RequestedModel, s.Effort)
 	}
 	// Reusing the rollout for a new launch must not revive an earlier switch.
-	n.state.put(cxID, sessionState{Launcher: "codex", Model: "gpt-a", StartedAt: time.Now().Add(time.Second)})
+	recordtest.Put(n.state, cxID, recordtest.Row{Launcher: "codex", Model: "gpt-a", StartedAt: time.Now().Add(time.Second)})
 	if s := paneRow(t, n, cxID); s.RequestedModel == nil || *s.RequestedModel != "gpt-a" {
 		t.Fatal("a switch before the new launch replaced its pick")
 	}
@@ -187,7 +188,7 @@ func TestCodexTerminalLaunchSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := codexHomeOf(path)
-	n.state.put(cxID, sessionState{Launcher: "codex", Cwd: t.TempDir()})
+	recordtest.Put(n.state, cxID, recordtest.Row{Launcher: "codex", Cwd: t.TempDir()})
 	for file, content := range map[string]string{
 		"config.toml":       "model = 'gpt-a'\nmodel_reasoning_effort = 'high'\nservice_tier = 'fast'\n",
 		"models_cache.json": strings.Replace(cxModelsCache, `"slug":"gpt-a"`, `"slug":"gpt-a","service_tiers":[{"id":"priority"},{"id":"ultrafast"}]`, 1),
@@ -230,12 +231,12 @@ func TestCodexTerminalLaunchSettings(t *testing.T) {
 func TestCodexTerminalLaunchOverride(t *testing.T) {
 	n, _, path := cxTerminalNode(t, proto.StatusIdle, "0.172.0", "", "")
 	withCodexLaunchers(t, map[string][]string{"demo": {"codex", "-m", "gpt-b", "-c", "model_reasoning_effort=max"}})
-	n.state.put(cxID, sessionState{Launcher: "demo", Cwd: t.TempDir(), CodexStartTier: "default"})
+	recordtest.Put(n.state, cxID, recordtest.Row{Launcher: "demo", Cwd: t.TempDir(), CodexStartTier: "default"})
 	terminal := codexTerminal{home: codexHomeOf(path)}
 	if got := n.codexTerminalSettingsOf(cxID, terminal, quickMeta{}); got != (codexTerminalSettings{model: "gpt-b", effort: "max", tier: "default"}) {
 		t.Fatalf("launcher settings: %+v", got)
 	}
-	n.state.put(cxID, sessionState{Launcher: "demo", Cwd: t.TempDir(), Model: "gpt-a", ModelEffort: "low", CodexStartTier: "priority"})
+	recordtest.Put(n.state, cxID, recordtest.Row{Launcher: "demo", Cwd: t.TempDir(), Model: "gpt-a", ModelEffort: "low", CodexStartTier: "priority"})
 	if got := n.codexTerminalSettingsOf(cxID, terminal, quickMeta{}); got != (codexTerminalSettings{model: "gpt-a", effort: "low", tier: "priority"}) {
 		t.Fatalf("explicit launch settings: %+v", got)
 	}

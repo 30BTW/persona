@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -53,7 +54,7 @@ func TestAgyInboxOriginAttestationStartAndSend(t *testing.T) {
 	var mu sync.Mutex
 	var startParams map[string]any
 	var sendParams map[string]any
-	var stateBeforeSend sessionState
+	var stateBeforeSend recordtest.Row
 	var stateKnownBeforeSend bool
 	var workersBeforeSend []runtimeAssistantWorker
 
@@ -86,7 +87,7 @@ func TestAgyInboxOriginAttestationStartAndSend(t *testing.T) {
 		case "session.send":
 			var p map[string]any
 			_ = json.Unmarshal(raw, &p)
-			st, ok := n.state.get(sessionID)
+			st, ok := recordtest.Get(n.state, sessionID)
 			workers := n.runtimes.assistantWorkers()
 			mu.Lock()
 			sendParams = p
@@ -270,7 +271,7 @@ func TestAgyInboxAttestationRejectionsAndFailClosed(t *testing.T) {
 		cwd := filepath.Join(n.home, ".persona", "assistant")
 
 		// Pre-existing non-inbox session cannot be hijacked on a fresh start token.
-		n.state.put("agy-existing-user", sessionState{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true})
+		recordtest.Put(n.state, "agy-existing-user", recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true})
 		tokHijack := randHex(16)
 		n.runtimes.beginOriginStart(conn, tokHijack, originInbox, agyAgent, cwd, "")
 		defer n.runtimes.endOriginStart(tokHijack)
@@ -378,7 +379,7 @@ func TestAgyInboxTrustGateRefusesUnverifiedRuntimes(t *testing.T) {
 	assistantHub(hub)
 	_, conn := dialBuiltinAgyForInbox(t, n, "builtin-unknown-origin", nil)
 	const sid = "agy-legacy-unknown"
-	n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: filepath.Join(n.home, ".persona", "assistant"), RuntimeAssistant: true})
+	recordtest.Put(n.state, sid, recordtest.Row{Launcher: agyAgent, Cwd: filepath.Join(n.home, ".persona", "assistant"), RuntimeAssistant: true})
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Agent: agyAgent, Status: proto.StatusIdle}})
 	_, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, launcher: agyAgent, text: "continue", mode: proto.ModeDefault}, modelExecution{
 		Origin: originInbox, OriginKnown: false, OriginDecisionRequired: true,
@@ -401,7 +402,7 @@ func TestAgyInboxKeepCurrentLiveRuntimeSession(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(sid, sessionState{
+	recordtest.Put(n.state, sid, recordtest.Row{
 		Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeDefault,
 		Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
 	})
@@ -463,7 +464,7 @@ func TestAgyInboxOriginChangeBusyAndIdleRestart(t *testing.T) {
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(sid, sessionState{
+	recordtest.Put(n.state, sid, recordtest.Row{
 		Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeDefault,
 		Origin: "user", OriginKnown: true, RuntimeAssistant: true,
 	})
@@ -509,7 +510,7 @@ func TestAgyInboxOriginChangeBusyAndIdleRestart(t *testing.T) {
 	if gotRestart != true {
 		t.Fatalf("idle origin change restart_worker = %#v, want true", gotRestart)
 	}
-	st, _ := n.state.get(sid)
+	st, _ := recordtest.Get(n.state, sid)
 	if st.Origin != originInbox || !st.OriginKnown {
 		t.Fatalf("origin change persisted state = %+v, want inbox/known", st)
 	}
@@ -542,7 +543,7 @@ func TestAgyInboxDualLayerSecretDenyAndCommandGate(t *testing.T) {
 	if err := os.Symlink(secretFile, symlinkToSecret); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(sid, sessionState{
+	recordtest.Put(n.state, sid, recordtest.Row{
 		Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass,
 		Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
 	})
@@ -610,7 +611,7 @@ func TestAgyInboxDualLayerSecretDenyAndCommandGate(t *testing.T) {
 	}
 
 	// runtimeAssistantCommandGate must NOT fall back to bypass via row.PermissionMode for originInbox!
-	n.state.put(sid, sessionState{
+	recordtest.Put(n.state, sid, recordtest.Row{
 		Launcher: agyAgent, Cwd: cwd, AppMode: "auto",
 		Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
 	})
@@ -694,7 +695,7 @@ func TestAgyInboxBlocksAutoToBypassFallbackAndPlanMode(t *testing.T) {
 	if mode, _ := n.modesOf(sid); mode != "acceptEdits" {
 		t.Fatalf("modesOf after self-escalation attempt = %q, want acceptEdits", mode)
 	}
-	if st, _ := n.state.get(sid); st.AppMode != "acceptEdits" || st.AutoDegraded {
+	if st, _ := recordtest.Get(n.state, sid); st.AppMode != "acceptEdits" || st.AutoDegraded {
 		t.Fatalf("persisted state after self-escalation attempt = %+v", st)
 	}
 }
@@ -722,7 +723,7 @@ func TestAgyInboxSecretPathAdversarialBypasses(t *testing.T) {
 	if err := os.Symlink(cwd, asstLink); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(sid, sessionState{
+	recordtest.Put(n.state, sid, recordtest.Row{
 		Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass,
 		Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
 	})
@@ -839,7 +840,7 @@ func TestAgyInboxSecretPathAdversarialBypasses(t *testing.T) {
 		mustDeny("expanded secret "+filepath.Base(p), "Read", mustJSON(map[string]any{"file_path": p}), cwd)
 	}
 	// 7. Multi-candidate ix.Cwd (literal "~" symlink and leading-whitespace symlink in sessionCwd) must not truncate.
-	n.state.put(sid, sessionState{
+	recordtest.Put(n.state, sid, recordtest.Row{
 		Launcher: agyAgent, Cwd: wsDir, AppMode: proto.ModeBypass,
 		Origin: originInbox, OriginKnown: true, RuntimeAssistant: true,
 	})
@@ -1010,7 +1011,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		_, conn := dialBuiltinAgyForInbox(t, n, "builtin-m1", nil)
 		const sid = "agy-m1-evict"
 		cwd := filepath.Join(n.home, ".persona", "assistant")
-		n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
+		recordtest.Put(n.state, sid, recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
 
 		// Spawn a real child, bind it, then kill & reap it so ProcIdentity / descendant check fails.
 		cmd := exec.Command(os.Args[0], "-test.run=^TestAgyInboxWorkerHelper$")
@@ -1089,7 +1090,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		fr, conn := dialBuiltinAgyForInbox(t, n, "builtin-m2", nil)
 		const sid = "agy-m2-modes"
 		cwd := filepath.Join(n.home, ".persona", "assistant")
-		n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeDefault, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
+		recordtest.Put(n.state, sid, recordtest.Row{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeDefault, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
 		n.noteModes(sid, proto.ModeDefault, "")
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Agent: agyAgent, Cwd: cwd, Status: proto.StatusIdle}})
 
@@ -1105,7 +1106,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		if mode, _ := n.modesOf(sid); mode != proto.ModeDefault {
 			t.Fatalf("failed inbox updateModes mutated n.modes to %q", mode)
 		}
-		if st, _ := n.state.get(sid); st.AppMode != proto.ModeDefault {
+		if st, _ := recordtest.Get(n.state, sid); st.AppMode != proto.ModeDefault {
 			t.Fatalf("failed inbox updateModes mutated state AppMode to %q", st.AppMode)
 		}
 
@@ -1134,7 +1135,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 
 		// 1. StatusBlocked refuses origin change with nodeassistant.ErrOriginBusy.
 		const blockedSID = "agy-m3-blocked"
-		n.state.put(blockedSID, sessionState{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
+		recordtest.Put(n.state, blockedSID, recordtest.Row{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: blockedSID, Agent: agyAgent, Cwd: cwd, Status: proto.StatusBlocked}})
 		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, text: "hi", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
@@ -1149,7 +1150,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		}); err == nil {
 			t.Fatal("origin change with empty input unexpectedly succeeded")
 		}
-		if st, _ := n.state.get(blockedSID); st.Origin != "user" {
+		if st, _ := recordtest.Get(n.state, blockedSID); st.Origin != "user" {
 			t.Fatalf("failed empty-input origin change mutated Origin to %q", st.Origin)
 		}
 
@@ -1166,7 +1167,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		}); err == nil {
 			t.Fatal("expected first send failure")
 		}
-		if st, _ := n.state.get(blockedSID); st.Origin != "user" {
+		if st, _ := recordtest.Get(n.state, blockedSID); st.Origin != "user" {
 			t.Fatalf("failed ordinary->inbox mutated Origin to %q", st.Origin)
 		}
 
@@ -1218,7 +1219,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		if !sendFailedCalled {
 			t.Fatal("expected inbox->ordinary to reach session.send before failing")
 		}
-		if st, _ := n.state.get(blockedSID); st.Origin != originInbox || st.AppMode != proto.ModeDefault {
+		if st, _ := recordtest.Get(n.state, blockedSID); st.Origin != originInbox || st.AppMode != proto.ModeDefault {
 			t.Fatalf("failed inbox->ordinary mutated state to %+v, want Origin=inbox AppMode=default", st)
 		}
 		if mode, _ := n.modesOf(blockedSID); mode != proto.ModeDefault {
@@ -1265,7 +1266,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		fr, conn := dialBuiltinAgyForInbox(t, n, "builtin-m4", nil)
 		const sid = "agy-m4-inbox"
 		cwd := filepath.Join(n.home, ".persona", "assistant")
-		n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
+		recordtest.Put(n.state, sid, recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true})
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Agent: agyAgent, Cwd: cwd, Status: proto.StatusIdle}})
 
 		// assistantCall includes session.send_unseen
@@ -1394,7 +1395,7 @@ func TestAgyAssistantSendInvalidatesItemsFlights(t *testing.T) {
 		}
 	}
 
-	n.state.put(sessionID, sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AwaitingFirstMessage: true})
+	recordtest.Put(n.state, sessionID, recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, AwaitingFirstMessage: true})
 	rawReq, _ := json.Marshal(map[string]any{"session_id": sessionID, "turns": 1})
 
 	// Launch a pre-send session.items read that blocks inside the companion before session.send starts Turn 1.
@@ -1460,7 +1461,7 @@ func TestAgyInboxCompactionAttestationAndFailClosed(t *testing.T) {
 		}
 
 		// 1. Idle auto-compact on an attested inbox session sends origin, fresh origin_token, inbox_policy, and assistant=true.
-		n.state.put(idleSID, sessionState{
+		recordtest.Put(n.state, idleSID, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,
@@ -1526,7 +1527,7 @@ func TestAgyInboxCompactionAttestationAndFailClosed(t *testing.T) {
 		}
 
 		// 2. Pre-input auto-compact before admitAssistant uses its own fresh origin_token, distinct from the subsequent input send's token.
-		n.state.put(preSID, sessionState{
+		recordtest.Put(n.state, preSID, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,
@@ -1618,7 +1619,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		const sid = "agy-inbox-queued-1"
-		n.state.put(sid, sessionState{
+		recordtest.Put(n.state, sid, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,
@@ -1708,7 +1709,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		const sid = "agy-inbox-cold-send"
-		n.state.put(sid, sessionState{
+		recordtest.Put(n.state, sid, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,
@@ -1860,7 +1861,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 
 		// Failed originChanged transition (ordinary -> inbox) on timeout MUST immediately invalidate its token.
 		const ordSID = "agy-ordinary-transition-timeout"
-		n.state.put(ordSID, sessionState{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
+		recordtest.Put(n.state, ordSID, recordtest.Row{Launcher: agyAgent, Cwd: cwd, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: ordSID, Agent: agyAgent, Cwd: cwd, Status: proto.StatusIdle}})
 		transStarted := make(chan struct{})
 		transRelease := make(chan struct{})
@@ -1924,7 +1925,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		const sid = "agy-inbox-p0-1"
-		n.state.put(sid, sessionState{
+		recordtest.Put(n.state, sid, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,
@@ -2038,7 +2039,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		const sid = "agy-inbox-p0-2"
-		n.state.put(sid, sessionState{
+		recordtest.Put(n.state, sid, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,
@@ -2160,7 +2161,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		if err := <-demoteDone; err != nil {
 			t.Fatalf("inbox -> user demotion failed: %v", err)
 		}
-		if st, _ := n.state.get(sid); st.Origin != "user" {
+		if st, _ := recordtest.Get(n.state, sid); st.Origin != "user" {
 			t.Fatalf("post-demotion st.Origin = %q, want user", st.Origin)
 		}
 
@@ -2168,7 +2169,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		for i := range 8 {
 			raceSID := "agy-inbox-race-" + randHex(4)
 			racePID := spawnTestWorkerChild(t)
-			n.state.put(raceSID, sessionState{
+			recordtest.Put(n.state, raceSID, recordtest.Row{
 				Launcher:         agyAgent,
 				Cwd:              cwd,
 				AppMode:          proto.ModeDefault,
@@ -2197,7 +2198,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 				}, nil)
 			}()
 			wg.Wait()
-			if st, _ := n.state.get(raceSID); st.Origin != "user" {
+			if st, _ := recordtest.Get(n.state, raceSID); st.Origin != "user" {
 				t.Fatalf("TOCTOU iter %d reverted Origin to %q, want user", i, st.Origin)
 			}
 			conn.mu.Lock()
@@ -2220,7 +2221,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		const guestNoCapSID = "agy-guest-defense-nocap"
-		nNoCap.state.put(guestNoCapSID, sessionState{
+		recordtest.Put(nNoCap.state, guestNoCapSID, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwdNoCap,
 			AppMode:          proto.ModeDefault,
@@ -2250,7 +2251,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		workerPID := spawnTestWorkerChild(t)
 		const guestSID = "agy-guest-defense-1"
 		// Even if corrupted state has Origin=originInbox alongside Guest tools, guest boundaries take precedence.
-		n.state.put(guestSID, sessionState{
+		recordtest.Put(n.state, guestSID, recordtest.Row{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
 			AppMode:          proto.ModeDefault,

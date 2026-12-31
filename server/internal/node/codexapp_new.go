@@ -227,7 +227,7 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 		pendingModel, pendingEffort = model, effort
 		seedRetryValue = seedRetry
 	}
-	n.state.recordCodexAppStart(s.SessionID, dir, s.UpdatedAt, pendingModel, pendingEffort, seedRetryValue)
+	n.state.RecordCodexAppStart(s.SessionID, codexAppLauncher, dir, s.UpdatedAt, pendingModel, pendingEffort, seedRetryValue)
 	if backend != nil {
 		if receiptErr := backend.RecordLaunchSession(s.SessionID); receiptErr != nil {
 			return nil, receiptErr
@@ -260,11 +260,11 @@ func (n *Node) sendCreatedCodexApp(ctx context.Context, id, text string, images 
 	if n.state == nil {
 		return false, nil
 	}
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return true, err
 	}
-	state, known := n.state.get(id)
-	if !known || state.Launcher != codexAppLauncher {
+	state, known := n.state.Get(id)
+	if !known || state.Launcher() != codexAppLauncher {
 		return false, nil
 	}
 	if n.sessionScope != nil || n.codexBlocked(id) {
@@ -290,28 +290,28 @@ func (n *Node) sendCreatedCodexApp(ctx context.Context, id, text string, images 
 // finishCreatedCodexAppSettings recovers initial setup on the original native thread. Requested values are kept
 // separately from confirmed settings, so a failed readback never silently sends its first message on another model.
 func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src codexSource) error {
-	state, _ := n.state.get(id)
-	model, effort := state.DesktopPendingModel, state.DesktopPendingEffort
+	state, _ := n.state.Get(id)
+	model, effort := state.DesktopPendingModel(), state.DesktopPendingEffort()
 	if model == "" && effort == "" {
 		return nil
 	}
 	// Keep the original queue-only contract even if the follower appears after restart.
-	if state.DesktopSeedRetry != nil || (runtime.GOOS == "windows" && !codexdesktop.CodexDesktopBusAvailable(src.home)) {
+	if state.DesktopSeedRetry() != nil || (runtime.GOOS == "windows" && !codexdesktop.CodexDesktopBusAvailable(src.home)) {
 		if err := verifyCodexSeedSettings(ctx, src.home, src.thread, model, effort); err != nil {
-			if state.DesktopSeedRetry == nil || !*state.DesktopSeedRetry || !rolloutUUID(src.thread) || state.Launcher != codexAppLauncher {
+			if state.DesktopSeedRetry() == nil || !*state.DesktopSeedRetry() || !rolloutUUID(src.thread) || state.Launcher() != codexAppLauncher {
 				return err
 			}
 			cli := codexdesktop.CodexDesktopQueueCLI(src.home)
 			if cli == "" {
 				return codexdesktop.CodexDesktopUnavailable(ctx)
 			}
-			if err := withCodexAppServer(ctx, cli, src.home, state.Cwd, func(call codexAppCall) error {
+			if err := withCodexAppServer(ctx, cli, src.home, state.Cwd(), func(call codexAppCall) error {
 				return codexdesktop.RecoverSeed(ctx, call, src.thread, codexAppClient, model, effort)
 			}); err != nil {
 				return err
 			}
 			// An acknowledged update must never be repeated for a delayed readback.
-			n.state.noteDesktopSeed(id, model, effort, false)
+			n.state.NoteDesktopSeed(id, model, effort, false)
 			if err := verifyCodexSeedSettings(ctx, src.home, src.thread, model, effort); err != nil {
 				return err
 			}
@@ -319,7 +319,7 @@ func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src
 	} else if err := n.setCodexDesktopSettings(ctx, id, src, model, effort); err != nil {
 		return err
 	}
-	n.state.noteDesktopSeed(id, model, effort, true)
+	n.state.NoteDesktopSeed(id, model, effort, true)
 	return nil
 }
 

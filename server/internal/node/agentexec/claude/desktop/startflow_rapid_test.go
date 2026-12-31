@@ -9,41 +9,6 @@ import (
 	"pgregory.net/rapid"
 )
 
-// firstNonEmpty mirrors cmp.Or for the independent oracle.
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// TestRapidDesktopNewPlanTransition drives the resume plan-state transition
-// against an independent model of the node update closure.
-func TestRapidDesktopNewPlanTransition(t *testing.T) {
-	modes := []string{"", "default", "acceptEdits", "auto", "plan"}
-	rapid.Check(t, func(rt *rapid.T) {
-		currentPlan := rapid.Bool().Draw(rt, "currentPlan")
-		currentThen := rapid.SampledFrom(modes).Draw(rt, "currentThen")
-		askedThen := rapid.SampledFrom(modes).Draw(rt, "askedThen")
-
-		gotPlan, gotThen, gotChanged := DesktopNewPlanTransition(currentPlan, currentThen, askedThen)
-
-		wantThen := firstNonEmpty(askedThen, currentThen)
-		wantChanged := !currentPlan || currentThen != wantThen
-		if !gotPlan {
-			rt.Fatalf("plan flag must become true")
-		}
-		if gotThen != wantThen {
-			rt.Fatalf("then = %q, want %q (cur=%q asked=%q)", gotThen, wantThen, currentThen, askedThen)
-		}
-		if gotChanged != wantChanged {
-			rt.Fatalf("changed = %v, want %v", gotChanged, wantChanged)
-		}
-	})
-}
-
 // TestRapidDesktopOpenReadiness drives the open/inbox-grace decision against an
 // independent oracle of the node loop's branch logic.
 func TestRapidDesktopOpenReadiness(t *testing.T) {

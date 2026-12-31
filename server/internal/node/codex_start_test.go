@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -171,7 +172,7 @@ func TestCodexStartInAReusedPaneIsNoOlderSession(t *testing.T) {
 	withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
 	n, f, cwd, _ := codexStartHerdr(t, time.Second)
 	const older = "5b0e9a52-6f3c-4d21-9a7e-2c8b1d4f6e30" // ran in a tab w1:p2 before herdr's restart
-	n.state.put(older, sessionState{Launcher: "claude", Cwd: mkdir(t, filepath.Join(n.home, "elsewhere")), Pane: "w1:p2"})
+	recordtest.Put(n.state, older, recordtest.Row{Launcher: "claude", Cwd: mkdir(t, filepath.Join(n.home, "elsewhere")), Pane: "w1:p2"})
 	n.mu.Lock()
 	seedManualWait(n, "w1:p2")                   // a Codex waited there too
 	n.panes.Bind(n.paneGrants(), "w1:p2", older) // as the hub's stored bindings come back (fetchState)
@@ -210,7 +211,7 @@ func TestCodexStartInAReusedPaneIsNoOlderSession(t *testing.T) {
 			t.Errorf("after the start, the older session is listed as the new tab's: %+v", s)
 		}
 	}
-	if st, _ := n.state.get(older); st.Pane != "" || n.codexWaitOf("w1:p2") != nil {
+	if st, _ := recordtest.Get(n.state, older); st.Pane != "" || n.codexWaitOf("w1:p2") != nil {
 		t.Errorf("the older session's record %+v still names the pane, or the row that waited there stays: %v", st, n.codexWaitOf("w1:p2"))
 	}
 }

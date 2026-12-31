@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
@@ -108,9 +109,9 @@ func TestCodexWriteBoundaryWithoutAPolicy(t *testing.T) {
 func TestCodexWriteBoundaryWithoutTheMainMark(t *testing.T) {
 	n, _, cwd, repo := newMainWriteBoundaryNode(t, proto.AssistantWriteEnforce)
 	c, _ := startedInBoundary(t, n, cwd, proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce})
-	st, _ := n.state.get(testThread)
+	st, _ := recordtest.Get(n.state, testThread)
 	st.IsMain = false
-	n.state.put(testThread, st)
+	recordtest.Put(n.state, testThread, st)
 	if got := codexBoundaryTestCall(t, n, c.StartedWith().Key, cwd, testThread, "active-turn", "Bash", "unconfined", "git status"); !got.Known() || got.Allowed() {
 		t.Fatalf("unconfined Bash went through: %+v", got)
 	}

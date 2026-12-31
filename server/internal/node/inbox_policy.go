@@ -33,8 +33,8 @@ func (n *Node) assistantOrigin(id string) string {
 // have changed since then and must not inherit directory-local assumptions made for the original assistant directory.
 func (n *Node) assistantOriginCwd(id string) (string, string) {
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && st.Origin != "" {
-			return st.Origin, st.Cwd
+		if st, ok := n.state.Get(id); ok && st.Origin() != "" {
+			return st.Origin(), st.Cwd()
 		}
 	}
 	n.mu.Lock()

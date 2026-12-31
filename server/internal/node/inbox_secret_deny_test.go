@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 func inboxTestReadRule(path string, directory bool) string {
@@ -45,7 +46,7 @@ func TestReview12036InboxBareReadHasNoSecretDeny(t *testing.T) {
 	n.dir = filepath.Join(home, ".persona")
 	cwd := filepath.Join(n.dir, "assistant")
 	const id = "review-12036"
-	n.state.put(id, sessionState{Origin: originInbox})
+	recordtest.Put(n.state, id, recordtest.Row{Origin: originInbox})
 	flags := n.claudeAssistantMCPAndTools(id, cwd)
 	allowed := strings.Split(mcpFlag(t, flags, "--allowedTools"), ",")
 	if !slices.Contains(allowed, "Read") {
@@ -81,7 +82,7 @@ func TestInboxSecretDenyRulesCoverSharedLists(t *testing.T) {
 	n.dir = filepath.Join(home, ".persona")
 	cwd := filepath.Join(n.dir, "assistant")
 	const id = "inbox-secret-list"
-	n.state.put(id, sessionState{Origin: originInbox})
+	recordtest.Put(n.state, id, recordtest.Row{Origin: originInbox})
 	flags := n.claudeAssistantMCPAndTools(id, cwd)
 	denied := inboxDeniedRules(flags)
 	var expected []string
@@ -115,7 +116,7 @@ func TestInboxSecretDenyRulesCoverSharedLists(t *testing.T) {
 	}
 
 	const ordinaryID = "ordinary-secret-list"
-	n.state.put(ordinaryID, sessionState{Origin: "user"})
+	recordtest.Put(n.state, ordinaryID, recordtest.Row{Origin: "user"})
 	ordinary := inboxDeniedRules(n.claudeAssistantMCPAndTools(ordinaryID, cwd))
 	for _, rule := range expected {
 		if slices.Contains(ordinary, rule) {
@@ -129,7 +130,7 @@ func TestInboxSecretDenyRulesPreserveCommaPaths(t *testing.T) {
 	n, home := testNode(t)
 	n.dir = filepath.Join(home, ".persona,instance")
 	const id = "inbox-comma-secret"
-	n.state.put(id, sessionState{Origin: originInbox})
+	recordtest.Put(n.state, id, recordtest.Row{Origin: originInbox})
 	flags := n.claudeAssistantMCPAndTools(id, filepath.Join(n.dir, "assistant"))
 	rule := inboxTestReadRule(filepath.Join(n.dir, "hub.json"), false)
 	if denied := inboxDeniedRules(flags); !slices.Contains(denied, rule) {

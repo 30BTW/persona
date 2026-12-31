@@ -4,6 +4,7 @@ package node
 
 import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 
 	"context"
 	"encoding/json"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -113,9 +116,7 @@ func TestLauncherSwitchPickPreconditions(t *testing.T) {
 // since it could not be brought back on it.
 func TestLauncherSwitchOfAnUnrecordedSession(t *testing.T) {
 	n, _, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.mu.Lock()
-	delete(n.state.Sessions, sidA)
-	n.state.mu.Unlock()
+	n.state.AbandonStart(sidA)
 	err := pick(t, n, map[string]any{"launcher": "work"})
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchUnsupported {
 		t.Fatalf("a launcher nothing names: %v", err)
@@ -125,7 +126,7 @@ func TestLauncherSwitchOfAnUnrecordedSession(t *testing.T) {
 	if err := pick(t, n, map[string]any{"launcher": "work", "from": "gw"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, recorded := n.state.get(sidA); recorded {
+	if _, recorded := recordtest.Get(n.state, sidA); recorded {
 		t.Fatal("a switch made a record for a session Persona did not start")
 	}
 	if ps := rowOf(t, n, sidA).PendingSwitchValue(); ps == nil || ps.Launcher != "work" {
@@ -186,7 +187,7 @@ func TestLauncherSwitchRefusals(t *testing.T) {
 		{"a folder that is not the conversation's", func(t *testing.T, n *Node, f *fakeHerdr, home, cwd string) {
 			// the transcript is in ~/proj's project folder, and nothing names ~/proj
 			other := mkdir(t, filepath.Join(home, "other"))
-			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: other})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: other})
 			f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", other, "")}, nil))
 			listSessions(t, n)
 		}, map[string]any{"launcher": "work"}, proto.CodeSwitchUnsupported},
@@ -298,7 +299,7 @@ func TestLauncherSwitchOnTheUsersNextMessage(t *testing.T) {
 	if n.switches().inFlight(sidA) {
 		t.Error("still listed as starting")
 	}
-	st, _ := n.state.get(sidA)
+	st, _ := recordtest.Get(n.state, sidA)
 	if st.Launcher != "work" || st.Model != "opus" || st.PendingSwitch != nil || st.Cwd != cwd {
 		t.Errorf("record after the switch = %+v", st)
 	}
@@ -325,7 +326,7 @@ func TestLauncherSwitchWaitsWhileBusy(t *testing.T) {
 		{"another sender", proto.StatusIdle, nil, false, nil},
 		{"working", proto.StatusWorking, nil, true, nil},
 		{"a background command of this process, two days old", proto.StatusIdle, background, true, func(t *testing.T, n *Node) {
-			n.state.setUltracode(sidA, ultracodeRecord{Since: time.Now().Add(-72 * time.Hour).UTC()})
+			n.state.SetUltracode(sidA, recordwire.Ultracode{Since: time.Now().Add(-72 * time.Hour).UTC()})
 		}},
 		{"background work not read yet", proto.StatusIdle, nil, true, func(t *testing.T, n *Node) {
 			old := bgSyncLimit
@@ -345,7 +346,7 @@ func TestLauncherSwitchWaitsWhileBusy(t *testing.T) {
 			// The fake transcript never takes the prompt, so each send would wait out the whole 2 s grace before it
 			// looks at the input box; the subject here is which launcher the message goes on.
 			n.claudeTiming.Grace = 10 * time.Millisecond
-			n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+			n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 			f.reset()
 			if err := tell(t, n, "hello", tc.user); err != nil {
 				t.Fatalf("send: %v", err)
@@ -371,7 +372,7 @@ func TestLauncherSwitchThatNoLongerApplies(t *testing.T) {
 		{Launcher: "claude", At: time.Now()},
 	} {
 		n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-		n.state.queueSwitch(sidA, &ps)
+		n.state.QueueLauncher(sidA, &ps)
 		if err := tell(t, n, "hello", true); err != nil {
 			t.Fatal(err)
 		}
@@ -391,7 +392,7 @@ func TestLauncherSwitchThatNoLongerApplies(t *testing.T) {
 // with nothing typed, as a refusal of the switch the client keeps the words for.
 func TestLauncherSwitchRefusedWhenTheMessageComes(t *testing.T) {
 	n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "gone", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "gone", At: time.Now()})
 	err := tell(t, n, "hello", true)
 	if code, data := refusalOf(t, err); code != proto.CodeSwitchLauncherMissing || data["delivered"] != deliveredNone {
 		t.Fatalf("refused with %q (%v)", code, err)
@@ -408,7 +409,7 @@ func TestLauncherSwitchRefusedWhenTheMessageComes(t *testing.T) {
 // any draft does, with nothing pressed, and the switch waits.
 func TestLauncherSwitchLooksAgainBeforeTheQuit(t *testing.T) {
 	n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
 	f.reset()
 	empty, typed := screenFixture(t, "claude-2.1.312-empty-162.ansi"), screenFixture(t, "claude-2.1.312-typed-162.ansi")
 	var mu sync.Mutex
@@ -502,7 +503,7 @@ func TestLauncherSwitchFailureRollsBack(t *testing.T) {
 			if i := strings.Index(trace, "launch work"); !strings.Contains(trace[i:], sendKeys("w1:p1", "ctrl+c")) {
 				t.Errorf("the claude left in front was not quit before the rollback:\n%s", trace)
 			}
-			st, _ := n.state.get(sidA)
+			st, _ := recordtest.Get(n.state, sidA)
 			if st.Launcher != "claude" || st.Cwd != cwd {
 				t.Errorf("record after the failed switch = %+v", st)
 			}
@@ -522,9 +523,7 @@ func TestLauncherSwitchFailureRollsBack(t *testing.T) {
 func TestLauncherSwitchFailureOfAnUnrecordedSessionKeepsItsLauncher(t *testing.T) {
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
 	n.claudeStart, n.claudeReady = time.Second, time.Second
-	n.state.mu.Lock()
-	delete(n.state.Sessions, sidA)
-	n.state.mu.Unlock()
+	n.state.AbandonStart(sidA)
 	inferredAs(t, n, "gw")
 	if err := pick(t, n, map[string]any{"launcher": "work", "model": "opus"}); err != nil {
 		t.Fatal(err)
@@ -539,7 +538,7 @@ func TestLauncherSwitchFailureOfAnUnrecordedSessionKeepsItsLauncher(t *testing.T
 	if starts := typedStarts(f, "w1:p1"); len(starts) != 2 || !strings.Contains(starts[1], " launch gw ") {
 		t.Fatalf("typed %q", starts)
 	}
-	st, kept := n.state.get(sidA)
+	st, kept := recordtest.Get(n.state, sidA)
 	if !kept || st.Launcher != "gw" || st.PendingSwitch != nil || st.Cwd != cwd {
 		t.Errorf("record = %+v (kept %v)", st, kept)
 	}
@@ -555,7 +554,7 @@ func TestLauncherSwitchFailureOfAnUnrecordedSessionKeepsItsLauncher(t *testing.T
 // its folder.
 func TestLauncherSwitchResumesInTheConversationsFolder(t *testing.T) {
 	n, f, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
 	f.reset()
 	quitsToShell(f, mkdir(t, filepath.Join(home, "elsewhere")))
 	comesUpWhen(f, "w1:p1", func(string) bool { return true })
@@ -566,7 +565,7 @@ func TestLauncherSwitchResumesInTheConversationsFolder(t *testing.T) {
 	if len(starts) != 1 || !strings.HasPrefix(starts[0], "cd "+shellQuote(cwd)+" && ") {
 		t.Fatalf("typed %q", starts)
 	}
-	if st, _ := n.state.get(sidA); st.Cwd != cwd {
+	if st, _ := recordtest.Get(n.state, sidA); st.Cwd != cwd {
 		t.Errorf("record's folder = %q", st.Cwd)
 	}
 }
@@ -574,9 +573,9 @@ func TestLauncherSwitchResumesInTheConversationsFolder(t *testing.T) {
 // A plan started to go on in bypassPermissions keeps the flag that mode needs on the new launcher.
 func TestLauncherSwitchKeepsThePlanMode(t *testing.T) {
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().UTC(), PlanThen: proto.ModeBypass})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, StartedAt: time.Now().UTC(), PlanThen: proto.ModeBypass})
 	n.noteModes(sidA, "plan", "")
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
 	f.reset()
 	quitsToShell(f, cwd)
 	comesUpWhen(f, "w1:p1", func(string) bool { return true })
@@ -587,7 +586,7 @@ func TestLauncherSwitchKeepsThePlanMode(t *testing.T) {
 	if len(starts) != 1 || !strings.Contains(starts[0], "--permission-mode plan") || !strings.Contains(starts[0], "--allow-dangerously-skip-permissions") {
 		t.Fatalf("typed %q", starts)
 	}
-	if st, _ := n.state.get(sidA); st.PlanThen != proto.ModeBypass {
+	if st, _ := recordtest.Get(n.state, sidA); st.PlanThen != proto.ModeBypass {
 		t.Errorf("record's plan mode = %q", st.PlanThen)
 	}
 }
@@ -596,7 +595,7 @@ func TestLauncherSwitchKeepsThePlanMode(t *testing.T) {
 // connection) does not leave the agent quit and not started again.
 func TestLauncherSwitchOutlivesItsCaller(t *testing.T) {
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
 	f.reset()
 	quitsToShell(f, cwd)
 	comesUpWhen(f, "w1:p1", func(string) bool { return true })
@@ -612,7 +611,7 @@ func TestLauncherSwitchOutlivesItsCaller(t *testing.T) {
 	if starts := typedStarts(f, "w1:p1"); len(starts) != 1 || !strings.Contains(starts[0], " launch work ") {
 		t.Fatalf("typed %q", starts)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "work" {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "work" {
 		t.Errorf("record = %+v", st)
 	}
 }
@@ -621,7 +620,7 @@ func TestLauncherSwitchOutlivesItsCaller(t *testing.T) {
 func TestLauncherSwitchWhenTheAgentDoesNotQuit(t *testing.T) {
 	withStop(t, 1, 100*time.Millisecond)
 	n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
 	err := tell(t, n, "hello", true)
 	if code, _ := refusalOf(t, err); code != proto.CodeSwitchNotStopped {
 		t.Fatalf("refused with %q (%v)", code, err)
@@ -629,7 +628,7 @@ func TestLauncherSwitchWhenTheAgentDoesNotQuit(t *testing.T) {
 	if got := f.trace("pane.send_input", "agent.prompt"); len(got) != 0 {
 		t.Errorf("started or typed: %q", got)
 	}
-	if st, _ := n.state.get(sidA); st.Launcher != "claude" || st.PendingSwitch != nil {
+	if st, _ := recordtest.Get(n.state, sidA); st.Launcher != "claude" || st.PendingSwitch != nil {
 		t.Errorf("record = %+v", st)
 	}
 }
@@ -638,7 +637,7 @@ func TestLauncherSwitchWhenTheAgentDoesNotQuit(t *testing.T) {
 // (model_switch.go): an id that is no model is refused there, as always.
 func TestLauncherSwitchOwnLauncherWithAModelGoesOn(t *testing.T) {
 	n, f, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 	err := pick(t, n, map[string]any{"launcher": "claude", "model": "-rf"})
 	if err == nil || !strings.Contains(err.Error(), "invalid model") {
 		t.Fatalf("own launcher with a model: %v", err)
@@ -656,9 +655,9 @@ func TestLauncherSwitchOwnLauncherWithAModelGoesOn(t *testing.T) {
 func TestResumeKeepsAPendingSwitch(t *testing.T) {
 	n, _, _ := keptAgent(t)
 	n.claudeStart, n.claudeReady = 200*time.Millisecond, 200*time.Millisecond // the fake shell never runs claude
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
 	_, _ = request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
-	st, _ := n.state.get(sidA)
+	st, _ := recordtest.Get(n.state, sidA)
 	if st.Launcher != "claude" || st.PendingSwitch == nil || st.PendingSwitch.Launcher != "work" {
 		t.Fatalf("record after the resume = %+v", st)
 	}
@@ -713,35 +712,36 @@ func TestResumeWaitsForASwitch(t *testing.T) {
 // with no switch waiting.
 func TestASwitchOutlivingItsConnectionIsWrittenByTheNextNode(t *testing.T) {
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
-	loaded, _ := n.state.get(sidA) // what the hub has
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", Model: "opus", At: time.Now()})
+	loaded, _ := recordtest.Get(n.state, sidA) // what the hub has
 
 	next, _ := testNode(t)
 	next.share.Store(n.switches())
 	resetSettingsBook(next)
 	var mu sync.Mutex
-	var written []sessionState
-	next.state.persist = func(id string, v sessionState) {
+	var written []recordtest.Row
+	recordtest.OnSave(next.state, func(id string, v recordtest.Row) {
 		mu.Lock()
 		written = append(written, v)
 		mu.Unlock()
-	}
-	next.state.merge(map[string]sessionState{sidA: loaded})
+	})
+	recordtest.Load(next.state, map[string]recordtest.Row{sidA: loaded})
 	// the new claude's hook on the next connection: an ultracode observation of its own, newer than the switch's
-	since := ultracodeRecord{Since: time.Now().UTC()}
-	next.state.setUltracode(sidA, since)
+	since := recordwire.Ultracode{Since: time.Now().UTC()}
+	next.state.SetUltracode(sidA, since)
 	next.switches().receive(next) // its state has loaded
 	// The old connection is gone: its Node's writes to the hub fail.
 	closed := rpc.New("n", io.Discard)
 	closed.Close(rpc.ErrClosed)
-	n.peer, n.state.persist = closed, n.persistState
+	n.peer = closed
+	n.state.Connect(n.persistState, nil)
 	quitsToShell(f, cwd)
 	comesUpWhen(f, "w1:p1", func(string) bool { return true })
 	_ = tell(t, n, "hello", true) // the message itself goes to a connection that is gone
 	if starts := typedStarts(f, "w1:p1"); len(starts) != 1 || !strings.Contains(starts[0], " launch work ") {
 		t.Fatalf("typed %q", starts)
 	}
-	st, ok := next.state.get(sidA)
+	st, ok := recordtest.Get(next.state, sidA)
 	if !ok || st.Launcher != "work" || st.Model != "opus" || st.PendingSwitch != nil {
 		t.Fatalf("the next Node has %+v", st)
 	}
@@ -808,11 +808,11 @@ func TestStopRefusedAtOnceDuringASwitch(t *testing.T) {
 // A switch picked over a day ago is not shown as waiting: the next message drops it.
 func TestAnOldSwitchIsNotShownAsWaiting(t *testing.T) {
 	n, _, _, _, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now().Add(-25 * time.Hour)})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now().Add(-25 * time.Hour)})
 	if ps := rowOf(t, n, sidA).PendingSwitchValue(); ps != nil {
 		t.Errorf("row shows %+v", ps)
 	}
-	n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
+	n.state.QueueLauncher(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 	if ps := rowOf(t, n, sidA).PendingSwitchValue(); ps == nil {
 		t.Error("a fresh switch is not shown")
 	}
@@ -861,37 +861,37 @@ func TestSwitchShareGivesRecordsInOrder(t *testing.T) {
 	old, _ := testNode(t)
 	share := old.switches()
 	share.begin(sidA, proto.Session{SessionID: sidA, Starting: true})
-	older := sessionState{Launcher: "work", Cwd: "/w", PendingSwitch: &proto.PendingSwitch{Launcher: "work"}}
-	newer := sessionState{Launcher: "claude", Cwd: "/w"}
-	share.keep(old, sidA, older) // held: no Node takes them yet
+	older := recordtest.Row{Launcher: "work", Cwd: "/w", PendingSwitch: &proto.PendingSwitch{Launcher: "work"}}
+	newer := recordtest.Row{Launcher: "claude", Cwd: "/w"}
+	share.keep(old, recordtest.Saved(sidA, older)) // held: no Node takes them yet
 
 	next, _ := testNode(t)
 	next.share.Store(share)
 	var during string
-	next.state.persist = func(id string, v sessionState) {
+	recordtest.OnSave(next.state, func(id string, v recordtest.Row) {
 		if v.Launcher == "work" { // while the older one is given, the switch writes again
-			share.keep(old, sidA, newer)
-			cur, _ := next.state.get(sidA)
+			share.keep(old, recordtest.Saved(sidA, newer))
+			cur, _ := recordtest.Get(next.state, sidA)
 			during = cur.Launcher
 		}
-	}
+	})
 	share.receive(next)
 	if during != "work" {
 		t.Errorf("the newer record went in while the older one was being given (now %q)", during)
 	}
-	if st, _ := next.state.get(sidA); st.Launcher != "claude" || st.PendingSwitch != nil {
+	if st, _ := recordtest.Get(next.state, sidA); st.Launcher != "claude" || st.PendingSwitch != nil {
 		t.Fatalf("the serving Node has %+v", st)
 	}
 
 	// A Node whose own writes fail takes no more: the record waits for the next one.
 	gone, _ := testNode(t)
 	gone.share.Store(share)
-	gone.state.persist = func(id string, v sessionState) { share.keep(gone, id, v) }
+	gone.state.Connect(func(_ string, v record.Saved) { share.keep(gone, v) }, nil)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		share.receive(gone)
-		share.keep(old, sidA, older)
+		share.keep(old, recordtest.Saved(sidA, older))
 	}()
 	select {
 	case <-done:
@@ -901,7 +901,7 @@ func TestSwitchShareGivesRecordsInOrder(t *testing.T) {
 	last, _ := testNode(t)
 	last.share.Store(share)
 	share.receive(last)
-	if st, _ := last.state.get(sidA); st.Launcher != "work" {
+	if st, _ := recordtest.Get(last.state, sidA); st.Launcher != "work" {
 		t.Errorf("the next Node did not get the record: %+v", st)
 	}
 	share.end(sidA)

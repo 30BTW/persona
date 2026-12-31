@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -26,13 +27,13 @@ func retainedClaudeDirs(t testing.TB) (*Node, []string) {
 			t.Fatal(err)
 		}
 	}
-	n := &Node{home: home, dir: filepath.Join(home, "node"), state: &stateFile{Sessions: map[string]sessionState{}}}
+	n := &Node{home: home, dir: filepath.Join(home, "node"), state: newRecords()}
 
 	n.claudeDirs = newTestClaudeDirs(n)
 	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	testSetBlocked(n, []string{"~/unused"})
 	for i := range 1000 {
-		n.state.Sessions[strconv.Itoa(i)] = sessionState{ConfigDir: dirs[i%len(dirs)]}
+		recordtest.Set(n.state, strconv.Itoa(i), recordtest.Row{ConfigDir: dirs[i%len(dirs)]})
 	}
 	return n, dirs
 }
@@ -81,7 +82,7 @@ func TestClaudeDiscoverySeesDirectoryChangesImmediately(t *testing.T) {
 	contains(profile, true)
 	n.claudeStartDir.Store(nil)
 	contains(profile, false)
-	n.state.put("new", sessionState{ConfigDir: profile})
+	recordtest.Put(n.state, "new", recordtest.Row{ConfigDir: profile})
 	contains(profile, true)
 	testSetBlocked(n, []string{profile})
 	contains(profile, false)
@@ -188,7 +189,7 @@ func temporaryClaudeDiscoveryNode(t *testing.T) (*Node, string, string) {
 	}
 	usageTempRootsAre(t, tempRoot)
 	n := &Node{home: home, dir: filepath.Join(home, "node"),
-		state: &stateFile{Sessions: map[string]sessionState{}}}
+		state: newRecords()}
 	return n, home, tempRoot
 }
 
@@ -237,7 +238,7 @@ func TestClaudeDiscoveryKeepsAmbiguousTemporaryRoots(t *testing.T) {
 	t.Run("another source", func(t *testing.T) {
 		n, _, tempRoot := temporaryClaudeDiscoveryNode(t)
 		root := claudeRoot(t, filepath.Join(tempRoot, "session"))
-		n.state.Sessions["s"] = sessionState{ConfigDir: root}
+		recordtest.Set(n.state, "s", recordtest.Row{ConfigDir: root})
 		completeEmptyClaudeScan(n)
 		if got := n.claudeDirsOwner().ExistingDirs(); !slices.Contains(got, root) {
 			t.Fatalf("session temporary root omitted: %v", got)

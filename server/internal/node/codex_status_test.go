@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -192,7 +193,7 @@ func TestCodexStaleBlockedClearedByActiveRollout(t *testing.T) {
 	n := &Node{
 		home:    dir,
 		hosts:   host.NewRegistry(sh),
-		state:   &stateFile{},
+		state:   &record.Store{},
 		codices: newCodexRegistry(),
 		panes:   panes.SeededForTest(nil, map[string]host.Agent{sid: {Agent: "codex", PaneID: "w2:p4", Cwd: dir, AgentStatus: proto.StatusBlocked, Attention: "waiting"}}, nil),
 	}
@@ -279,7 +280,7 @@ func TestCodexVisibleApprovalWithQuestionHistoryAndActivityKeepsBlocked(t *testi
 	n := &Node{
 		home:    dir,
 		hosts:   host.NewRegistry(sh),
-		state:   &stateFile{},
+		state:   &record.Store{},
 		codices: newCodexRegistry(),
 		panes:   panes.SeededForTest(nil, map[string]host.Agent{sid: {Agent: "codex", PaneID: "w2:p4", Cwd: dir, AgentStatus: proto.StatusBlocked, Attention: "waiting"}}, nil),
 		blockedAt: map[string]time.Time{

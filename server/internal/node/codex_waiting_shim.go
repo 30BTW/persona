@@ -15,13 +15,17 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -47,6 +51,19 @@ import (
 func codexWaitID() string { return codexask.WaitID() }
 
 func isCodexWaitID(id string) bool { return codexask.IsWaitID(id) }
+
+// newRecords is a store of session records that takes a waiting Codex and a Cursor pane found by the node for no start
+// of Persona's.
+func newRecords() *record.Store {
+	return record.New(codexask.IsWaitID, func(id string) bool { return codexask.IsWaitID(id) || cursor.EIsCursorSessionID(id) })
+}
+
+// codexStartFacts is what a Codex start in mode leaves on its record. dedicated: its task instructions have a channel
+// of their own.
+func codexStartFacts(mode string, e modelExecution, began time.Time, dedicated bool) recordwire.CodexStart {
+	kept, then := codex.KeptStartMode(mode, e.PlanThen)
+	return recordwire.CodexStart{Mode: kept, PlanThen: then, Began: began, Dedicated: dedicated}
+}
 
 // codexLook is what the looks for one waiting row's thread have come to (lookForCodexThreads).
 type codexLook struct {
@@ -108,15 +125,15 @@ func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode stri
 		excluded = p.id
 	}
 	w := panes.NewWait(id, pane, cwd, began, false, excluded)
-	at := startPlace{pane: pane, backend: localws.LaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca, cleared: clearingSession(ctx), retry: retryStartFrom(ctx)}
-	n.state.startCodexWait(id, at, launcher, cwd, mode, execution, began)
+	at := recordwire.StartHost{Pane: pane, Backend: localws.LaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca}
+	n.state.StartCodexWait(id, record.NewStartPlace(at, clearedBy(ctx), retryStartFrom(ctx)), launcher, cwd, execution.terminal(), codexStartFacts(mode, execution, began, false))
 	// The hub gives the binding back after a restart, which is how the row is known again (codexWaitOf).
 	previous := n.panes.AddWait(n.paneGrants(), w, reportToken)
 	n.mu.Lock()
 	n.lookForWaitsLocked()
 	n.mu.Unlock()
 	if previous != nil && previous.Manual() {
-		n.state.detachPane(previous.ID()) // an explicit start took a pane discovered while its tab was opening
+		n.state.DetachPane(previous.ID()) // an explicit start took a pane discovered while its tab was opening
 	}
 	n.logf("codex %s: open with no first message, row %s", pane, id)
 	_ = n.refreshHosts(ctx)
@@ -156,11 +173,11 @@ func (n *Node) codexWaitOf(pane string) *panes.Wait {
 	if w != nil || !isCodexWaitID(id) || n.state == nil {
 		return w
 	}
-	st, ok := n.state.get(id)
-	if !ok || st.Pane != pane {
+	st, ok := n.state.Get(id)
+	if !ok || st.Pane() != pane {
 		return nil
 	}
-	w = n.panes.RestoreWait(panes.NewWait(id, pane, st.Cwd, st.StartedAt, st.Launcher == "", ""))
+	w = n.panes.RestoreWait(panes.NewWait(id, pane, st.Cwd(), st.StartedAt(), st.Launcher() == "", ""))
 	n.mu.Lock()
 	n.lookForWaitsLocked()
 	n.mu.Unlock()
@@ -462,7 +479,7 @@ func (n *Node) codexWaitGone(ctx context.Context, w *panes.Wait) bool {
 // codexWaitEnded finishes what the book began by ending w (nil: no row ended), once the caller has let go of n.mu.
 func (n *Node) codexWaitEnded(w *panes.Wait) {
 	if w != nil {
-		n.state.detachPane(w.ID())
+		n.state.DetachPane(w.ID())
 		n.logf("codex %s: left its pane before it had a thread; row %s goes", w.Pane(), w.ID())
 		n.notifySessions()
 	}
@@ -545,7 +562,7 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 		attached = n.panes.Promote(grants, w, thread, time.Now())
 		n.mu.Unlock()
 	} else {
-		attached = state.promoteWait(w, thread, func(promote func(*panes.PaneBook, panes.GrantStore, time.Time)) {
+		attached = state.PromoteWait(w, thread, func(promote func(*panes.PaneBook, panes.GrantStore, time.Time)) {
 			n.mu.Lock()
 			defer n.mu.Unlock()
 			grants := readonlyreport.NewWaitGrants(&n.readonlyReports, n.serveCtx)

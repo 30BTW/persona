@@ -18,6 +18,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/runnerexit"
@@ -990,7 +991,7 @@ func TestClaudeResultKindsReadTheTranscript(t *testing.T) {
 func TestAssistantInterruptCancelsBeforeWaiting(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
-	n.state.put(id, sessionState{RuntimeAssistant: true})
+	recordtest.Put(n.state, id, recordtest.Row{RuntimeAssistant: true})
 	n.failTurn(testProc(agentexec.ProcessStart{ID: id}))
 	unlock := n.execution().Writes().Take(id) // another send holds the conversation
 	done := make(chan error, 1)

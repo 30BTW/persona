@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
@@ -1198,10 +1199,10 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 	if err := os.MkdirAll(asstDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(nonAsstID, sessionState{
+	recordtest.Put(n.state, nonAsstID, recordtest.Row{
 		Launcher: agyAgent, Cwd: "/w/app", AppMode: proto.ModePlan,
 	})
-	n.state.put(asstID, sessionState{
+	recordtest.Put(n.state, asstID, recordtest.Row{
 		Launcher: agyAgent, Cwd: asstDir, AppMode: proto.ModePlan, AppModeExplicit: true, RuntimeAssistant: true,
 	})
 	n.noteModes(asstID, proto.ModePlan, "")
@@ -1262,7 +1263,7 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 		if res.Approve == nil || !*res.Approve || res.Mode != "acceptEdits" {
 			t.Fatalf("unexpected resolution for %s: %+v", sid, res)
 		}
-		if st, _ := n.state.get(sid); st.AppMode != proto.ModePlan {
+		if st, _ := recordtest.Get(n.state, sid); st.AppMode != proto.ModePlan {
 			t.Fatalf("%s mutated AppMode speculatively to %q before companion mode.set confirmation", sid, st.AppMode)
 		}
 	}
@@ -1297,7 +1298,7 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 			t.Fatalf("follow-up send reverted AGY back to plan mode: %v", gotModes)
 		}
 	}
-	if st, ok := n.state.get(asstID); !ok || st.AppMode != "acceptEdits" {
+	if st, ok := recordtest.Get(n.state, asstID); !ok || st.AppMode != "acceptEdits" {
 		t.Fatalf("assistant persisted AppMode = %q (ok=%v), want acceptEdits", st.AppMode, ok)
 	}
 	if m := n.assistantModeOf(asstID); m != "acceptEdits" {
@@ -1356,13 +1357,13 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 	if m := n.assistantModeOf(asstID); m != proto.ModeBypass {
 		t.Fatalf("assistantModeOf after auto degrade = %q, want bypassPermissions", m)
 	}
-	if st, _ := n.state.get(asstID); st.AppMode != proto.ModeBypass || !st.AutoDegraded {
+	if st, _ := recordtest.Get(n.state, asstID); st.AppMode != proto.ModeBypass || !st.AutoDegraded {
 		t.Fatalf("assistant state after auto degrade = %+v, want AppMode=bypassPermissions AutoDegraded=true", st)
 	}
 
 	// Negative cases: rejected, dismissed, empty/plan mode, spoofed mode.set mismatch, and same-mode (default->default) no-op.
 	const rejectID = "agy-11111111-2222-4333-8444-555555555553"
-	n.state.put(rejectID, sessionState{Launcher: agyAgent, Cwd: "/w/app", AppMode: proto.ModePlan})
+	recordtest.Put(n.state, rejectID, recordtest.Row{Launcher: agyAgent, Cwd: "/w/app", AppMode: proto.ModePlan})
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
 		{"session_id": rejectID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": proto.ModePlan, "status": proto.StatusWorking},
 	}})
@@ -1385,7 +1386,7 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 		}, &got); err != nil {
 			t.Fatalf("negative %s: %v", tc.name, err)
 		}
-		if st, _ := n.state.get(rejectID); st.AppMode != proto.ModePlan {
+		if st, _ := recordtest.Get(n.state, rejectID); st.AppMode != proto.ModePlan {
 			t.Fatalf("negative case %q mutated AppMode to %q, want plan", tc.name, st.AppMode)
 		}
 	}
@@ -1417,7 +1418,7 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 	})
 	// Flush notification processing via a round-trip RPC.
 	_, _ = nodeCall(t, n, "session.send", map[string]any{"session_id": rejectID, "text": "ping"})
-	if st, _ := n.state.get(rejectID); st.AppMode != proto.ModePlan {
+	if st, _ := recordtest.Get(n.state, rejectID); st.AppMode != proto.ModePlan {
 		t.Fatalf("spoofed bypassPermissions mutated AppMode to %q, want plan", st.AppMode)
 	}
 	hub.mu.Lock()
@@ -1428,7 +1429,7 @@ func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
 
 	// Same-mode (default -> default) plan approval reconciles state without emitting a redundant hub audit row.
 	const sameID = "agy-11111111-2222-4333-8444-555555555554"
-	n.state.put(sameID, sessionState{Launcher: agyAgent, Cwd: "/w/app", AppMode: "default"})
+	recordtest.Put(n.state, sameID, recordtest.Row{Launcher: agyAgent, Cwd: "/w/app", AppMode: "default"})
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
 		{"session_id": sameID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": "default", "status": proto.StatusWorking},
 	}})

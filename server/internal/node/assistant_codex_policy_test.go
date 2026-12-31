@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -166,7 +167,7 @@ func TestCodexUnsetPermissionsDeferToLauncher(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.localTranscripts.Paths().SetNow(testThread, rollout)
-		n.state.put(testThread, sessionState{Launcher: "cx_test", Cwd: cwd})
+		recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "cx_test", Cwd: cwd})
 		n.processes.Register(testThread, "", p)
 		if mode, _ := n.modesOf(testThread); mode != "auto" {
 			t.Fatalf("effective configured policy was not read: %q", mode)
@@ -180,7 +181,7 @@ func TestCodexUnsetPermissionsDeferToLauncher(t *testing.T) {
 		if len(f.sent("turn/start")) != 2 {
 			t.Fatal("later turns did not start")
 		}
-		if st, _ := n.state.get(testThread); st.AppMode != "" {
+		if st, _ := recordtest.Get(n.state, testThread); st.AppMode != "" {
 			t.Fatalf("effective policy became an explicit mode: %q", st.AppMode)
 		}
 		if got, err := os.ReadFile(rollout); err != nil || string(got) != string(history) {
@@ -200,10 +201,10 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	}
 	n.localTranscripts.Paths().SetNow(testThread, rollout)
 	const other = "11111111-2222-3333-4444-555555555555"
-	initial := sessionState{Launcher: "cx_test", Cwd: cwd, AppMode: "default", IsMain: true, StartedAt: time.Now().UTC()}
-	n.state.put(testThread, initial)
-	n.state.put(other, sessionState{Launcher: "cx_test", Cwd: cwd, AppMode: "plan"})
-	untouched, _ := n.state.get(other)
+	initial := recordtest.Row{Launcher: "cx_test", Cwd: cwd, AppMode: "default", IsMain: true, StartedAt: time.Now().UTC()}
+	recordtest.Put(n.state, testThread, initial)
+	recordtest.Put(n.state, other, recordtest.Row{Launcher: "cx_test", Cwd: cwd, AppMode: "plan"})
+	untouched, _ := recordtest.Get(n.state, other)
 	p, c, f := newFakeCodex(t, n, cwd)
 	assistantPermissionUpdates(t, f)
 	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandbox": codexSandboxPolicy(proto.ModeDefault, "")}
@@ -213,7 +214,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	codexEvent(t, c, "turn/started", map[string]any{"threadId": testThread, "turn": map[string]string{"id": "active-turn"}})
 	n.processes.Register(testThread, "", p)
 	var saved []byte
-	n.state.persist = func(id string, st sessionState) {
+	recordtest.OnSave(n.state, func(id string, st recordtest.Row) {
 		if id != testThread {
 			t.Errorf("persisted another session: %s", id)
 		}
@@ -222,7 +223,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-	}
+	})
 	if err := n.setModes(context.Background(), testThread, proto.ModeBypass, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +233,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	if len(f.sent("turn/start")) != 0 || len(f.sent("turn/steer")) != 1 {
 		t.Fatal("changing a mode restarted an active turn")
 	}
-	var restored sessionState
+	var restored recordtest.Row
 	if err := json.Unmarshal(saved, &restored); err != nil {
 		t.Fatal(err)
 	}
@@ -242,8 +243,8 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	if !reflect.DeepEqual(restored, want) {
 		t.Fatalf("session identity changed: %+v", restored)
 	}
-	n.state = newState()
-	n.state.merge(map[string]sessionState{testThread: restored, other: untouched})
+	n.state = newRecords()
+	recordtest.Load(n.state, map[string]recordtest.Row{testThread: restored, other: untouched})
 	resetSettingsBook(n)
 	if mode, _ := n.currentModes(testThread, quickMeta{mode: "untrusted", sandbox: "workspace-write", modeAt: time.Now().Add(time.Hour)}); mode != proto.ModeBypass {
 		t.Fatalf("old rollout overrode persisted mode: %s", mode)
@@ -282,7 +283,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 			t.Fatalf("%s next turn used %s", mode, turn.ApprovalPolicy)
 		}
 	}
-	if got, _ := n.state.get(other); !reflect.DeepEqual(got, untouched) {
+	if got, _ := recordtest.Get(n.state, other); !reflect.DeepEqual(got, untouched) {
 		t.Fatalf("other session changed: %+v", got)
 	}
 	if got, err := os.ReadFile(rollout); err != nil || string(got) != string(history) {
@@ -409,7 +410,7 @@ func assistantSettings(t *testing.T) codexapptest.AssistantSettings {
 		Updates:  func() { assistantPermissionUpdates(t, f) },
 		Start:    func() error { return n.openAssistantCodex(t.Context(), c, "", p.StartedWith().Cwd, false) },
 		Register: func(mode string) {
-			n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true, AppMode: mode})
+			recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true, AppMode: mode})
 			n.processes.Register(testThread, "", p)
 		},
 		SelectModel: func(model, effort, prior string, levels map[string][]string) {
@@ -424,7 +425,7 @@ func assistantSettings(t *testing.T) codexapptest.AssistantSettings {
 			p.SwitchedTo(execution)
 		},
 		Readonly: func() {
-			n.state.update(testThread, func(st *sessionState) bool {
+			recordtest.Edit(n.state, testThread, func(st *recordtest.Row) bool {
 				st.DispatchReadonly = true
 				return true
 			})

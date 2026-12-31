@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -744,7 +745,7 @@ func (claudeCLI) resumable() bool            { return true }
 func (claudeCLI) owesTranscript(status string) bool {
 	return status == proto.StatusWorking || status == proto.StatusDone
 }
-func (claudeCLI) restored(s *proto.Session, st sessionState) { showReadonlyAsPlan(s, st) }
+func (claudeCLI) restored(s *proto.Session, st record.View) { showReadonlyAsPlan(s, st) }
 
 func (c claudeCLI) canBypass(s *proto.Session, pass *listRound) bool {
 	if s.Status == proto.StatusOffline || s.Status == proto.StatusInterrupted {

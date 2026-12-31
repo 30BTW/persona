@@ -174,7 +174,7 @@ func (n *Node) renameSession(ctx context.Context, id string, tab, title *string)
 			return err
 		}
 		if handled {
-			n.state.followRename(id, t)
+			n.state.FollowRename(id, t)
 			return nil
 		}
 	}
@@ -184,7 +184,7 @@ func (n *Node) renameSession(ctx context.Context, id string, tab, title *string)
 			return err
 		}
 		if handled {
-			n.state.followRename(id, t)
+			n.state.FollowRename(id, t)
 			return nil
 		}
 	}
@@ -192,7 +192,7 @@ func (n *Node) renameSession(ctx context.Context, id string, tab, title *string)
 		return err
 	}
 	// Persona's carried title is also the fallback while the runtime's own title is catching up.
-	n.state.followRename(id, t)
+	n.state.FollowRename(id, t)
 	return nil
 }
 

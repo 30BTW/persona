@@ -122,21 +122,21 @@ type NodeSession struct {
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	ParentMachineID string `json:"parent_machine_id,omitempty"`
 	SubagentOrigin  string `json:"subagent_origin,omitempty"`
-	// FollowsSetting: a leader/supervisor conversation follows the main chat model setting (node/session_state.go).
+	// FollowsSetting: a leader/supervisor conversation follows the main chat model setting (node/sessionexec/record).
 	FollowsSetting bool `json:"follows_setting,omitempty"`
 	// An empty assistant start has not delivered its first message or runtime instructions.
 	AwaitingFirstMessage bool `json:"awaiting_first_message,omitempty"`
 	// FreshFork: a branch (node/fork.go) nothing has started yet, which its first message starts; kept across a node
 	// restart so the branch is not taken for a stopped Agent (#23004).
 	FreshFork bool `json:"fresh_fork,omitempty"`
-	// EngineRuntime: the engine runtime (Paseo, Cindy) whose start wrote the record (node/session_state.go), kept with
+	// EngineRuntime: the engine runtime (Paseo, Cindy) whose start wrote the record (node/sessionexec/record), kept with
 	// the model: after a node restart too, an extension's resume of such an Agent its computer no longer lists is
 	// checked against the record's directory (#10941).
 	EngineRuntime string `json:"engine_runtime,omitempty"`
 	// StartOpID is the X-Persona-Op-Id that started this session, persisted so reconnect reconciliation after a
 	// mid-flight disconnect or node restart can prove the start already ran (#10674).
 	StartOpID string `json:"start_op_id,omitempty"`
-	// RemoteAgent latches true once a session belongs to a remote assistant runtime (node/session_state.go).
+	// RemoteAgent latches true once a session belongs to a remote assistant runtime (node/sessionexec/record).
 	RemoteAgent bool `json:"remote_agent,omitempty"`
 	// RuntimeAssistant records a node-owned assistant conversation even when its working directory is a project.
 	RuntimeAssistant bool `json:"runtime_assistant,omitempty"`
@@ -149,7 +149,7 @@ type NodeSession struct {
 	// Older nodes omit the opaque discussion ledger. Preserve it on their writes.
 	DiscussionLedger string `json:"discussion_ledger,omitempty"`
 	// RecoveryPending / RecoveryHookPending: the compaction checkpoint whose recovery block the conversation's next
-	// input still has to carry (node/session_state.go), node-owned. Every put carries the node's whole record, so the
+	// input still has to carry (node/sessionexec/record), node-owned. Every put carries the node's whole record, so the
 	// newest wins and an empty one clears it; kept so a node restart before that input does not drop it (#24652).
 	CompactProfile      string `json:"compact_profile,omitempty"`
 	CompactInstructions string `json:"compact_instructions,omitempty"`
@@ -180,7 +180,7 @@ type NodeSession struct {
 	DesktopImportPlan bool   `json:"desktop_import_plan"`
 	RetiredAtEpoch    int64  `json:"retired_at_epoch,omitempty"`
 	MinSegmentEpoch   int64  `json:"min_segment_epoch,omitempty"`
-	// What an assistant conversation's rewinds left (node/session_state.go): the one its next message goes on from, the
+	// What an assistant conversation's rewinds left (node/sessionexec/record): the one its next message goes on from, the
 	// cuts its transcript does not show by itself, and the messages that go in again. Node-owned, the cuts and messages
 	// opaque here. Every put carries the whole record, so the newest wins and an omission clears.
 	PendingRewindAnchor  string          `json:"pending_rewind_anchor,omitempty"`

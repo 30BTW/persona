@@ -21,9 +21,9 @@ func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *agyRound) 
 	if n.state == nil {
 		return
 	}
-	st, ok := n.state.get(id)
+	st, ok := n.state.Get(id)
 	h := n.runtimes.ownerOf(id)
-	if !ok || !agy.CompactionSessionEligible(st.RemoteAgent, assistant, st.RuntimeAssistant, st.TaskExecution, st.IsMain) || !localAgyCompactionRuntime(h) {
+	if !ok || !agy.CompactionSessionEligible(st.RemoteAgent(), assistant, st.RuntimeAssistant(), st.TaskExecution(), st.IsMain()) || !localAgyCompactionRuntime(h) {
 		return
 	}
 	// Never hold Writes() across transcript disk I/O; acquire only if no write ran in between.

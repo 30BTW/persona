@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // managerDirCLI is fakeCLI that also notes the directory each process runs in (one line per start). The sign-in
@@ -65,7 +66,7 @@ func TestAssistantLaterMessagesKeepManagerDir(t *testing.T) {
 				t.Helper()
 				// The folder is what this test is about. Each message attests its own origin (#11170): a later one
 				// that names none records none, wherever it runs.
-				st, ok := n.state.get(id)
+				st, ok := recordtest.Get(n.state, id)
 				if !ok || st.Cwd != dir || st.Origin != tc.origin {
 					t.Fatalf("%s: recorded cwd=%q origin=%q, want %q %q", round, st.Cwd, st.Origin, dir, tc.origin)
 				}

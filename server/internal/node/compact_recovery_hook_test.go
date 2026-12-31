@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 func TestCompactRecoveryNativeHookSharesDeliveryCheckpoint(t *testing.T) {
@@ -25,15 +26,15 @@ func TestCompactRecoveryNativeHookSharesDeliveryCheckpoint(t *testing.T) {
 			if out == nil || out.HookSpecificOutput["additionalContext"] != "native recovery block" {
 				t.Fatalf("hook output: %+v", out)
 			}
-			st, _ := n.state.get(sid)
+			st, _ := recordtest.Get(n.state, sid)
 			if st.RecoveryPending == "" {
 				t.Fatal("an unwritten hook reply consumed recovery")
 			}
-			n.state.hookRecoveryDelivered(out.session, out.checkpoint)
+			n.state.HookRecoveryDelivered(out.session, out.checkpoint)
 			if !boundaryFirst {
 				n.contextCompacted(sid)
 			}
-			st, _ = n.state.get(sid)
+			st, _ = recordtest.Get(n.state, sid)
 			if st.RecoveryPending != "" || st.RecoveryHookPending {
 				t.Fatalf("native hook duplicated the boundary: %+v", st)
 			}
@@ -49,7 +50,7 @@ func TestCompactRecoveryNativeHookScopeAndTimeout(t *testing.T) {
 	release := make(chan struct{})
 	n, asked := closeoutHookNode(t, func(string, json.RawMessage) (any, error) { <-release; return contextAnswer{}, nil })
 	n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
-	n.state.put(sid, sessionState{Launcher: "claude", Cwd: "/example"})
+	recordtest.Put(n.state, sid, recordtest.Row{Launcher: "claude", Cwd: "/example"})
 	in := startHook(sid)
 	in.Source = "compact"
 	if out := n.compactRecoveryStart(t.Context(), sockRequest{ReportOnly: true}, in); out != nil {
@@ -74,12 +75,12 @@ func TestCompactRecoveryNativeHookScopeAndTimeout(t *testing.T) {
 		t.Fatal("timed out hook returned context")
 	}
 	close(release)
-	st, _ := n.state.get(sid)
+	st, _ := recordtest.Get(n.state, sid)
 	if st.RecoveryPending == "" {
 		t.Fatal("timed out hook lost fallback recovery")
 	}
 	n.contextCompacted(sid)
-	st, _ = n.state.get(sid)
+	st, _ = recordtest.Get(n.state, sid)
 	if st.RecoveryPending == "" || st.RecoveryHookPending {
 		t.Fatal("stream boundary lost the timed-out hook checkpoint")
 	}
@@ -117,7 +118,7 @@ func nativeRecoveryNode(t *testing.T, sid string) *Node {
 		return contextAnswer{RecoveryID: p.RecoveryID, Recovery: "native recovery block"}, nil
 	})
 	n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(sid), Agent: "claude"}))
-	n.state.put(sid, sessionState{Launcher: "claude", Cwd: "/example"})
+	recordtest.Put(n.state, sid, recordtest.Row{Launcher: "claude", Cwd: "/example"})
 	return n
 }
 
@@ -140,7 +141,7 @@ func TestCompactRecoveryHookReceiptAfterSocketWrite(t *testing.T) {
 			if failWrite {
 				_ = client.Close()
 				<-done
-				st, _ := n.state.get(sid)
+				st, _ := recordtest.Get(n.state, sid)
 				if st.RecoveryPending == "" {
 					t.Fatal("recovery consumed when the socket write failed")
 				}
@@ -151,12 +152,12 @@ func TestCompactRecoveryHookReceiptAfterSocketWrite(t *testing.T) {
 			if _, err := client.Read(one); err != nil {
 				t.Fatal(err)
 			}
-			if st, _ := n.state.get(sid); st.RecoveryPending == "" {
+			if st, _ := recordtest.Get(n.state, sid); st.RecoveryPending == "" {
 				t.Fatal("recovery consumed before the full reply was written")
 			}
 			_, _ = io.ReadAll(client)
 			<-done
-			if st, _ := n.state.get(sid); st.RecoveryPending != "" {
+			if st, _ := recordtest.Get(n.state, sid); st.RecoveryPending != "" {
 				t.Fatal("recovery survived a written reply")
 			}
 		})

@@ -157,7 +157,7 @@ func (h *workspaceHost) Snapshot(context.Context) (*host.Layout, error) {
 func TestWorkspacesListKeepsSameNamedSourcesAndReportsFailure(t *testing.T) {
 	a := &workspaceHost{bareHost: bareHost{kind: host.Orca}, spaces: []host.Space{{ID: "same", Label: "project"}}}
 	b := &workspaceHost{bareHost: bareHost{kind: host.HerdrCore}, spaces: []host.Space{{ID: "same", Label: "project"}}}
-	n := &Node{hosts: host.NewRegistry(a, b), state: newState()}
+	n := &Node{hosts: host.NewRegistry(a, b), state: newRecords()}
 	w := workspaceList(t, n)
 	if len(w) != 2 || w[0].Source == w[1].Source || w[0].SourceID != w[1].SourceID || w[0].Cwd != "" {
 		t.Fatalf("workspaces = %+v", w)
@@ -181,7 +181,7 @@ func TestWorkspacesListKeepsSameNamedSourcesAndReportsFailure(t *testing.T) {
 func TestWorkspacesListEmptyHostWithFailedSource(t *testing.T) {
 	empty := &workspaceHost{bareHost: bareHost{kind: host.Herdr}}
 	failed := &workspaceHost{bareHost: bareHost{kind: host.Botmux}, err: errors.New("botmux observe: timeout")}
-	n := &Node{hosts: host.NewRegistry(empty, failed), state: newState()}
+	n := &Node{hosts: host.NewRegistry(empty, failed), state: newRecords()}
 	raw, err := n.handle(context.Background(), "workspaces.list", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestWorkspacesListSkipsHostsNotRunning(t *testing.T) {
 		err: host.Mark(errors.New("orca is not running: open orca-runtime.json: no such file or directory"), host.ErrNotRunning)}
 	botmux := &workspaceHost{bareHost: bareHost{kind: host.Botmux},
 		err: host.Mark(errors.New("botmux is too old to list its sessions"), host.ErrNotRunning)}
-	n := &Node{hosts: host.NewRegistry(herdr, orca, botmux), state: newState()}
+	n := &Node{hosts: host.NewRegistry(herdr, orca, botmux), state: newRecords()}
 	got, err := n.listWorkspaces(context.Background())
 	if err != nil || len(got.Workspaces) != 1 || got.Workspaces[0].Source != host.Herdr || len(got.Errors) != 0 {
 		t.Fatalf("with engines not running = %+v, %v", got, err)
@@ -234,7 +234,7 @@ func TestWorkspaceResolveCanonicalDirectory(t *testing.T) {
 	if err := os.Symlink(real, alias); err != nil {
 		t.Fatal(err)
 	}
-	n := &Node{home: home, state: newState()}
+	n := &Node{home: home, state: newRecords()}
 	w, err := n.localWorkspace().ResolveWorkspace(localWorkspaceHost{n}, "~/alias", false)
 	if err != nil {
 		t.Fatal(err)

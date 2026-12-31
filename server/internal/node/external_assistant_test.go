@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -38,7 +39,7 @@ func TestExternalAdapterPersistedPickLoadsColdInventory(t *testing.T) {
 		t.Fatal("fixture warmed the inventory before the persisted pick")
 	}
 	cwd := t.TempDir()
-	f.n.state.put(id, sessionState{Launcher: launcher, Cwd: cwd, Model: execution.Model, IsMain: true})
+	recordtest.Put(f.n.state, id, recordtest.Row{Launcher: launcher, Cwd: cwd, Model: execution.Model, IsMain: true})
 	if _, err := f.n.admitAssistant(t.Context(), assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "cold main-chat pick", mode: "default"}, execution); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	f.idle(t, id)
 	p := f.proc(id)
 	pid := nowOf(p).Cmd.Process.Pid
-	state, _ := f.n.state.get(id)
+	state, _ := recordtest.Get(f.n.state, id)
 	keeper := residentOf(f.n)
 	f.n.handOverAssistants()
 	f.n.external.Close()
@@ -74,7 +75,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	next := codexTestNode(t)
 	next.home, next.dir, next.bin = f.n.home, f.n.dir, f.n.bin
 	keeper.joins(next)
-	next.state.put(id, state)
+	recordtest.Put(next.state, id, state)
 	withFakeHub(t, next)
 	var err error
 	next.external, err = loadExternalAdapterRegistry()

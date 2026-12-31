@@ -3,6 +3,7 @@ package node
 import (
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -10,13 +11,11 @@ import (
 // inventory size and the hidden count, and the visible list keeps exactly the Persona-origin rows.
 func TestVisibleSessionsWithCounts(t *testing.T) {
 	n := &Node{
-		state: &stateFile{
-			Sessions: map[string]sessionState{
-				"persona-a":  {ExternalResume: false}, // started by Persona
-				"persona-b":  {ExternalResume: false}, // branched/started by Persona
-				"terminal-x": {ExternalResume: true},  // opened by the owner in a terminal/desktop app
-			},
-		},
+		state: recordtest.New(map[string]recordtest.Row{
+			"persona-a":  {ExternalResume: false}, // started by Persona
+			"persona-b":  {ExternalResume: false}, // branched/started by Persona
+			"terminal-x": {ExternalResume: true},  // opened by the owner in a terminal/desktop app
+		}),
 	}
 	list := []proto.Session{
 		{SessionID: "persona-a"},
@@ -55,9 +54,9 @@ func TestVisibleSessionsWithCounts(t *testing.T) {
 
 // With nothing to hide the counts are zero hidden, which the chip renders as "0 hidden".
 func TestVisibleSessionsWithCountsAllPersona(t *testing.T) {
-	n := &Node{state: &stateFile{Sessions: map[string]sessionState{
+	n := &Node{state: recordtest.New(map[string]recordtest.Row{
 		"p1": {ExternalResume: false},
-	}}}
+	})}
 	n.personaStartedSessionsOnly.Store(true)
 	list := []proto.Session{{SessionID: "p1"}}
 	visible, counts := n.visibleSessionsWithCounts(list)

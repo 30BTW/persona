@@ -1,9 +1,3 @@
-// Package record holds the pure rules and bounded books of a node session record that the
-// node root stateFile and the sessionexec execution home share. It depends only on shared
-// contracts and the standard library so the execution home can use it without reaching into
-// ordinary node domains.
-//
-//persona:layer library
 package record
 
 import (

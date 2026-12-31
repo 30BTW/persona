@@ -82,7 +82,7 @@ func (g permissionGate) FollowApproval(in hookInput) {
 	g.n.watchAllow(string(in.SessionID), g.n.allowPane(g.req, string(in.SessionID)))
 }
 func (g permissionGate) LeavePlanMode(in hookInput) {
-	g.n.state.clearPlanSelfEntered(string(in.SessionID))
+	g.n.state.ClearPlanSelfEntered(string(in.SessionID))
 }
 func (g permissionGate) SaveReceipt(in hookInput, card proto.Interaction, res proto.Resolution) {
 	g.n.receipts.Save(card, res, hooks.PermissionScope(in), hooks.PermissionKey(in))

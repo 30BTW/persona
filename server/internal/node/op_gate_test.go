@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -225,7 +226,7 @@ func TestOpGateHookReachesAgentBash(t *testing.T) {
 	n := codexTestNode(t)
 	hub := withFakeHub(t, n)
 	const agent = "33333333-3333-4333-8333-333333333333"
-	n.state.put(agent, sessionState{ContentTaint: proto.NewContentTaint(proto.TaintSourceInbox, "inbox:item", "lin-op", 1, true, time.Now())})
+	recordtest.Put(n.state, agent, recordtest.Row{ContentTaint: proto.NewContentTaint(proto.TaintSourceInbox, "inbox:item", "lin-op", 1, true, time.Now())})
 	for _, command := range []string{"op vault list", "o'p' vault list", `\o\p vault list`, "op vault list && rm -rf /"} {
 		raw, _ := json.Marshal(hookInput{HookEventName: "PreToolUse", SessionID: agent, ToolName: "Bash", ToolUseID: "toolu_op",
 			ToolInput: hookwire.Payload(`{"command":` + strconv.Quote(command) + `}`)})

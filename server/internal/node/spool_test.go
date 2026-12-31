@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/hooks"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -213,7 +214,7 @@ func TestReplayHandsTheManagerWhatStandbyTookInOrderOnce(t *testing.T) {
 	add("notify", sockRequest{Kind: "notify", Input: json.RawMessage(`{"title":"tests passed"}`)}, at)
 	add("hook", hookReq("Stop", "", nil), at)
 	n.panes.Bind(n.paneGrants(), "p1", "aaaaaaaa-0000-4000-8000-000000000001") // whose task is stopped: dropped
-	n.state.put(n.panes.View().Session("p1"), sessionState{TodoCreationID: "todo_1"})
+	recordtest.Put(n.state, n.panes.View().Session("p1"), recordtest.Row{TodoCreationID: "todo_1"})
 	n.stopLoss.ApplySync(proto.StopLossSnapshot{Revision: 1, Directives: []proto.StopLossDirective{{ID: "sl-1", Revision: 1,
 		Scope: proto.StopLossScopeWorkflow, Target: "todo:todo_1", Action: proto.StopLossActionCancel, State: proto.StopLossStateActive}}})
 	add("notify", sockRequest{Kind: "notify", Input: json.RawMessage(`{"title":"half done"}`), Pane: "p1"}, at)

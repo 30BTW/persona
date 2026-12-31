@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexresume"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 // Headless Codex Assistant conversation rewind (#18238).
@@ -18,7 +19,7 @@ import (
 // TRAE CLI (`traex`) and other unsupported launchers stay refused (`capabilities.rewind = false`).
 
 // codexAssistantRewindSupported reports whether a Codex assistant session row can advertise capabilities.rewind=true.
-func (n *Node) codexAssistantRewindSupported(id, cwd string, st sessionState, pass *listRound) bool {
+func (n *Node) codexAssistantRewindSupported(id, cwd string, st record.View, pass *listRound) bool {
 	return !n.assistantRewindForbidden(id, cwd, st, pass)
 }
 
@@ -77,45 +78,45 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 
 	// Resume an idle-reaped Codex assistant process on demand so offline/at-rest threads can still be rewound.
 	if p == nil || !p.Alive() {
-		var st sessionState
+		var st record.View
 		if n.state != nil {
-			st, _ = n.state.get(id)
+			st, _ = n.state.Get(id)
 		}
-		launcher := cmp.Or(st.Launcher, "codex")
+		launcher := cmp.Or(st.Launcher(), "codex")
 		if err := n.ensureManaged(rctx, launcher); err != nil {
 			return nil, rewindError(rewindFailed, "Could not resume the Codex assistant to rewind: %v", err)
 		}
 		execution := modelExecution{
-			Source:                  st.ModelSource,
-			Model:                   st.Model,
-			Effort:                  st.ModelEffort,
-			UseEffort:               st.ModelFingerprint != "",
-			Fingerprint:             st.ModelFingerprint,
-			IsMain:                  st.IsMain || n.policy.HasLaunch(id), // a kept boundary: its main process left it
-			MainCompactWindow:       st.MainCompactWindow,
-			ConfigDir:               st.ConfigDir,
-			SupervisionInstructions: st.SupervisionInstructions,
-			SupervisionRole:         st.SupervisionRole,
-			StyleInstructions:       st.StyleInstructions,
-			SystemPrompt:            st.SystemPrompt,
-			Origin:                  st.Origin,
-			OriginKnown:             st.OriginKnown,
-			FollowsSetting:          st.FollowsSetting,
-			PersistedModel:          st.Model != "",
+			Source:                  st.ModelSource(),
+			Model:                   st.Model(),
+			Effort:                  st.ModelEffort(),
+			UseEffort:               st.ModelFingerprint() != "",
+			Fingerprint:             st.ModelFingerprint(),
+			IsMain:                  st.IsMain() || n.policy.HasLaunch(id), // a kept boundary: its main process left it
+			MainCompactWindow:       st.MainCompactWindow(),
+			ConfigDir:               st.ConfigDir(),
+			SupervisionInstructions: st.SupervisionInstructions(),
+			SupervisionRole:         st.SupervisionRole(),
+			StyleInstructions:       st.StyleInstructions(),
+			SystemPrompt:            st.SystemPrompt(),
+			Origin:                  st.Origin(),
+			OriginKnown:             st.OriginKnown(),
+			FollowsSetting:          st.FollowsSetting(),
+			PersistedModel:          st.Model() != "",
 		}
-		if st.Opening.Frozen() {
-			execution.FixedInstructions, execution.SupervisionInstructions, execution.SupervisionRole, execution.StyleInstructions, execution.SystemPrompt = st.Opening.Inputs().Parts()
+		if st.Opening().Frozen() {
+			execution.FixedInstructions, execution.SupervisionInstructions, execution.SupervisionRole, execution.StyleInstructions, execution.SystemPrompt = st.Opening().Inputs().Parts()
 			execution.OpeningFrozen = true
-		} else if fixed, ok := nodeassistant.ReadPreparedInstructions(st.Cwd, true); ok {
+		} else if fixed, ok := nodeassistant.ReadPreparedInstructions(st.Cwd(), true); ok {
 			execution.FixedInstructions = fixed
 		}
 		if execution.PersistedModel && execution.Model != "" {
-			n.sanitizePersistedModel(rctx, id, launcher, st, &execution, false, st.IsMain || st.FollowsSetting, "")
+			n.sanitizePersistedModel(rctx, id, launcher, st, &execution, false, st.IsMain() || st.FollowsSetting(), "")
 		}
 		if execution.Effort != "" && validModesFor("codex", "", execution.Effort) != nil {
 			execution.Effort = ""
 		}
-		spawned, err := n.spawnAssistantAppServer("codex", id, st.Cwd, launcher, true, false, n.codexPermissionMode(id), execution)
+		spawned, err := n.spawnAssistantAppServer("codex", id, st.Cwd(), launcher, true, false, n.codexPermissionMode(id), execution)
 		if err != nil {
 			return nil, rewindError(rewindFailed, "Could not resume the Codex assistant to rewind: %v", err)
 		}

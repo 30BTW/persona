@@ -102,7 +102,7 @@ func TestClaudeSimMatchesRecordedScreens(t *testing.T) {
 func rewindNode(t *testing.T, sim *claudeSim, agent, status string) *Node {
 	t.Helper()
 	a := host.Agent{PaneID: "w1:p1", Agent: agent, AgentStatus: status}
-	return &Node{hosts: herdrHosts(sim.serve(t)), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": a}, nil), state: newState()}
+	return &Node{hosts: herdrHosts(sim.serve(t)), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": a}, nil), state: newRecords()}
 }
 
 func rewindCode(t *testing.T, err error) string {

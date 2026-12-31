@@ -22,7 +22,7 @@ import (
 // live claude of it (stopped, gone since, two claudes on it, a system whose command lines the scan does not read), and
 // for an assistant conversation, which runs with an MCP config of its own.
 func (n *Node) offLauncher(id string) bool {
-	if st, ok := n.state.get(id); !ok || st.Launcher == "" {
+	if st, ok := n.state.Get(id); !ok || st.Launcher() == "" {
 		return false
 	}
 	r, ok := n.claudeDirsOwner().SessionRun(id)

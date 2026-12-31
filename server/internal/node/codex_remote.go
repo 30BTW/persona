@@ -1364,7 +1364,7 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 		c.mu.Unlock()
 	}
 	if took.LeavesReadOnly {
-		n.state.leaveCodexReadonly(id, decision.afterMode)
+		n.state.LeaveReadonly(id, decision.afterMode, codexModeIsReadOnly)
 	}
 	if picked {
 		n.codexTurnSettingsTaken(id, c, t.id, took.Model, took.Effort)
@@ -1483,15 +1483,15 @@ func (c *codexRemote) BeginTurn(ctx context.Context, id, thread string) (codexda
 					return none, errors.New("Codex did not report the plan's model")
 				}
 			}
-			st, _ := n.state.get(id)
-			take.LeavesReadOnly = codexModeIsReadOnly(st.AppMode)
+			st, _ := n.state.Get(id)
+			take.LeavesReadOnly = codexModeIsReadOnly(st.AppMode())
 			collaboration, policy := codex.ContinuePlan(model, effort, c.efforts(model), decision.afterMode, take.LeavesReadOnly)
 			take.Collaboration, take.Policy = &collaboration, policy
 		}
 	}
 	if (!planDecision || decision.afterMode == "") && n.state != nil {
-		if st, ok := n.state.get(id); ok && codexModeIsReadOnly(st.AppMode) {
-			take.Policy = codex.PolicyFor(st.AppMode).Turn("")
+		if st, ok := n.state.Get(id); ok && codexModeIsReadOnly(st.AppMode()) {
+			take.Policy = codex.PolicyFor(st.AppMode()).Turn("")
 		}
 	}
 	c.mu.Lock()

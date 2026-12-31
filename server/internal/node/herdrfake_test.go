@@ -5,6 +5,8 @@ package node
 import (
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // ---- Node adapters ----------------------------------------------------------------------------------------------
@@ -20,4 +22,6 @@ func withSuggestReads(t *testing.T, at ...time.Duration) {
 }
 
 // rememberStarted is what the hub's state store says after a node restart: Persona started this session.
-func rememberStarted(n *Node, id string) { n.state.put(id, sessionState{Launcher: "claude"}) }
+func rememberStarted(n *Node, id string) {
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude"})
+}

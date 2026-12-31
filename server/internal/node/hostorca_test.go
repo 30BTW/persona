@@ -29,6 +29,8 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
@@ -959,11 +961,9 @@ func TestNotRunningOnAnEngineWithoutResume(t *testing.T) {
 		t.Errorf("wrote %+v", w)
 	}
 	o.SetTerminals() // the terminal closed: a message is refused, Resume brings it back in a new one with its launcher
-	n.state.mu.Lock()
-	st := n.state.Sessions[sidA]
+	st := recordtest.Of(n.state, sidA)
 	st.Launcher = "claude-gpt"
-	n.state.Sessions[sidA] = st
-	n.state.mu.Unlock()
+	recordtest.Set(n.state, sidA, st)
 	_, err = request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "hello"})
 	if code, _ := refusalOf(t, err); code != agentStopped {
 		t.Fatalf("a message to a stopped agent: %v", err)
@@ -980,9 +980,7 @@ func TestNotRunningOnAnEngineWithoutResume(t *testing.T) {
 	}
 	const cx = "0e000000-0000-4000-8000-0000000000fe" // a Codex Persona started, exited: its rollout is no Claude transcript
 	writeRollout(t, n.home, cx, orcaCwd, time.Now(), time.Now().Add(-time.Minute))
-	n.state.mu.Lock()
-	n.state.Sessions[cx] = sessionState{Launcher: "codex", Cwd: orcaCwd}
-	n.state.mu.Unlock()
+	recordtest.Set(n.state, cx, recordtest.Row{Launcher: "codex", Cwd: orcaCwd})
 	o.Reset()
 	_, err = request(t, n, "session.send", map[string]any{"session_id": cx, "text": "hello"})
 	if code, _ := refusalOf(t, err); code != agentStopped {
@@ -1099,8 +1097,8 @@ func TestOrcaHookPaneBinding(t *testing.T) {
 	if hook(sidA); boundTo(n, pane) != sidA {
 		t.Error("an Orca pane not bound on an Orca machine")
 	}
-	receipt := func() bool { st, _ := n.state.get(sidA); return st.OrcaTerminal != nil }
-	n.state.put(sidA, sessionState{Pane: pane, OrcaTerminal: &orcaTerminalOwner{}})
+	receipt := func() bool { st, _ := recordtest.Get(n.state, sidA); return st.OrcaTerminal != nil }
+	recordtest.Put(n.state, sidA, recordtest.Row{Pane: pane, OrcaTerminal: &recordwire.OrcaTerminal{}})
 	token := bindReadonlyReport(t, n, pane, sidA)
 	if hook(sidA); !receipt() || !n.readonlyReports.Make().Has(token) {
 		t.Error("a repeated hook ended the pane's grant or its terminal receipt")

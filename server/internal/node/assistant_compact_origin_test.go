@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -26,7 +27,7 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 			}
 			writeFile(t, path, boundary("before"))
 			n.localTranscripts.Paths().SetNow(id, path)
-			n.state.put(id, sessionState{Launcher: "claude"})
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude"})
 			n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: &stdinBuf{}}))
 			if _, err := nodeCall(t, n, "assistant.compact", map[string]any{"session_id": id, "compact_origin": origin}); err != nil {
 				t.Fatal(err)
@@ -74,8 +75,8 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 				t.Fatal("display changed cached runtime evidence")
 			}
 			// Persisted node state must retain attribution across restart and stale process snapshots.
-			n.state.put(id, sessionState{Launcher: "claude"})
-			st, _ := n.state.get(id)
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude"})
+			st, _ := recordtest.Get(n.state, id)
 			raw, err := json.Marshal(st)
 			if err != nil {
 				t.Fatal(err)
@@ -90,12 +91,12 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var restored sessionState
+			var restored recordtest.Row
 			if err := json.Unmarshal(raw, &restored); err != nil {
 				t.Fatal(err)
 			}
 			restarted := assistantNode(t)
-			restarted.state.put(id, restored)
+			recordtest.Put(restarted.state, id, restored)
 			reopened := transcript.NewFile(path)
 			if _, err := reopened.Refresh(); err != nil {
 				t.Fatal(err)
@@ -127,13 +128,13 @@ func TestAssistantCompactOriginRPCAndHistory(t *testing.T) {
 func TestFailedAutomaticCompactDoesNotClaimLaterManualBoundary(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
-	n.state.put(id, sessionState{AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 1}}, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
+	recordtest.Put(n.state, id, recordtest.Row{AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 1}}, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
 	n.compactionEnded(id, "interrupted")
 	items := []proto.Item{{ID: "later", Seq: 2, Compact: &proto.Compact{Trigger: "manual"}}}
 	if got := n.echoed(id, nil, items); got[0].Compact.Trigger != "manual" {
 		t.Fatal("failed automatic request claimed manual command")
 	}
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if len(st.AutomaticCompacts) != 0 {
 		t.Fatal("failed request retained pending attribution")
 	}

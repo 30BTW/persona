@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,7 +21,7 @@ func TestRuntimeAssistantHistorySurvivesRediscovery(t *testing.T) {
 		"health-session":    healthDir,
 		"ordinary-session":  workspace,
 	} {
-		n.state.put(id, sessionState{Cwd: cwd, Launcher: "saved-launcher", StartedAt: time.Now()})
+		recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, Launcher: "saved-launcher", StartedAt: time.Now()})
 	}
 	hello := assistantRuntimeHello()
 	caps := hello["caps"].(map[string]any)

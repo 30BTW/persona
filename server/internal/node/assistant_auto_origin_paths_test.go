@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -38,7 +39,7 @@ func TestMainAutomaticCompactionPathsRecordOrigin(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("automatic compaction not sent")
 			}
-			st, _ := n.state.get(p.ID())
+			st, _ := recordtest.Get(n.state, p.ID())
 			if len(st.AutomaticCompacts) != 1 {
 				t.Fatalf("automatic origin records=%d, want 1", len(st.AutomaticCompacts))
 			}

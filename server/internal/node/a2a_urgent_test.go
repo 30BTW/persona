@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,7 +47,7 @@ func TestNodeAssistantWriteUrgentInputJumpsQueueWithoutLoss(t *testing.T) {
 	f.mu.Lock()
 	f.refuse = "unsupported"
 	f.mu.Unlock()
-	n.state.put(queueTestID, sessionState{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true})
+	recordtest.Put(n.state, queueTestID, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true})
 	ctx := withA2APriority(t.Context(), a2aPriorityOpts{Priority: "urgent"})
 	if _, err := n.admitAssistant(ctx, assistantMessage{id: queueTestID, text: "urgent-fail"}); err == nil || !strings.Contains(err.Error(), "unsupported") || p.Stopped() || !n.processes.Has(queueTestID) {
 		t.Fatalf("cancel_async_message is refused: %v, stopped %v", err, p.Stopped())
@@ -63,7 +64,7 @@ func TestNodeA2AUrgentInterruptReusesNativeAgyInterject(t *testing.T) {
 	host, conn := dialBuiltinAgyForInbox(t, n, "agy-a2a-urgent", map[string]any{"guest_isolation": true})
 	const sid = "agy-a2a-urgent-1"
 	cwd := identity.AssistantDir(n.home)
-	n.state.put(sid, sessionState{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, OriginKnown: true, AppMode: proto.ModeDefault})
+	recordtest.Put(n.state, sid, recordtest.Row{Cwd: cwd, Launcher: agyAgent, RuntimeAssistant: true, OriginKnown: true, AppMode: proto.ModeDefault})
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusWorking}})
 	host.mu.Lock()
 	host.answer = func(method string, _ json.RawMessage) (any, error) {

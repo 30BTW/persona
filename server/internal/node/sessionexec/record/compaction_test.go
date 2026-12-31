@@ -49,16 +49,15 @@ func TestFinishRunningCompactionTerminalOnce(t *testing.T) {
 	}
 }
 
-func TestStartRunningCompactionAndCwd(t *testing.T) {
+// A compaction that starts is recorded, also of a session without a record, and gives the record a directory only when it
+// has none.
+func TestStartRunningCompaction(t *testing.T) {
 	at := time.Now()
-	c := StartRunningCompaction(at)
-	if c.State != proto.CompactionRunning || !c.StartedAt.Equal(at) {
-		t.Fatalf("record = %+v", c)
-	}
-	if got := FillEmptyCwd("", "/fallback"); got != "/fallback" {
-		t.Fatalf("empty cwd = %q", got)
-	}
-	if got := FillEmptyCwd("/kept", "/fallback"); got != "/kept" {
-		t.Fatalf("non-empty cwd = %q", got)
+	s := testStore(map[string]wireRow{"empty": {Launcher: "cl"}, "own": {Launcher: "cl", Cwd: "/kept"}})
+	for id, want := range map[string]string{"empty": "/fallback", "own": "/kept", "none": "/fallback"} {
+		s.StartCompaction(id, "/fallback", at)
+		if got, ok := s.stored(id); !ok || got.Cwd != want || got.Compaction == nil || got.Compaction.State != proto.CompactionRunning || !got.Compaction.StartedAt.Equal(at) {
+			t.Errorf("%s: runs in %q, want %q, compaction %+v", id, got.Cwd, want, got.Compaction)
+		}
 	}
 }

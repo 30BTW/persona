@@ -8,6 +8,7 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -40,12 +41,11 @@ func (n *Node) recoverUltracodeLost(id string, previousSince, previousAt, bounda
 		}
 		n.mu.Lock()
 		u := n.ultracodeLocked(id)
-		if !u.Since.Equal(boundary) || u.LostDismissed || u.LostAt != nil || (u.Value != nil && *u.Value) {
+		if !u.Since.Equal(boundary) || u.LostDismissed || u.LostAt != nil || (u.Value != nil && bool(*u.Value)) {
 			n.mu.Unlock()
 			return
 		}
-		lost := boundary
-		u.LostAt = &lost
+		u.LostAt = &recordwire.UltracodeLoss{Time: boundary}
 		n.mu.Unlock()
 		n.persistUltracode(id)
 		n.notifySessions()

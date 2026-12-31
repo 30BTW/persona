@@ -62,7 +62,7 @@ type fullHub struct {
 
 func newFullHub(t *testing.T, tail string) *fullHub {
 	t.Helper()
-	n := &Node{state: newState(), hosts: herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, tail), Socket: fullTestSocket})}
+	n := &Node{state: newRecords(), hosts: herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, tail), Socket: fullTestSocket})}
 	ctx, cancel := context.WithCancel(context.Background())
 	n2hR, n2hW := io.Pipe()
 	h2nR, h2nW := io.Pipe()
@@ -328,7 +328,7 @@ func TestFullClientEventsForOtherClientsAreIgnored(t *testing.T) {
 }
 
 func TestFullClientWithoutAHerdrSessionIsUnsupported(t *testing.T) {
-	n := &Node{state: newState(), hosts: herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, fullIdle), Socket: "/not/a/session.sock"})}
+	n := &Node{state: newRecords(), hosts: herdrHosts(&herdr.Client{Bin: fakeFullHerdrBin(t, fullIdle), Socket: "/not/a/session.sock"})}
 	_, err := n.fullOpen(context.Background(), json.RawMessage(`{"client_id":"c","cols":80,"rows":24}`))
 	if err == nil || !strings.HasPrefix(err.Error(), "unsupported") {
 		t.Fatalf("open = %v", err)

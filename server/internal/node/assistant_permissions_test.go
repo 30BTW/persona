@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -124,7 +125,7 @@ func TestResetAssistantPermissionsWaitsForExit(t *testing.T) {
 			n.processes.Register(session, "", p)
 			go func() { _ = cmd.Wait(); exits(p) }()
 			t.Cleanup(func() { p.Stop() })
-			n.state.put(session, sessionState{Cwd: filepath.Join(n.home, ".persona", "assistant")})
+			recordtest.Put(n.state, session, recordtest.Row{Cwd: filepath.Join(n.home, ".persona", "assistant")})
 			n.gateAlways.Remember(session, "POST /messages")
 			n.gateAlways.Remember("other", "POST /messages")
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -237,7 +238,7 @@ func TestInboxBashOmitsAlwaysKeys(t *testing.T) {
 		fh := withFakeHub(t, n)
 		const session = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 		cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-		n.state.put(session, sessionState{Launcher: "claude", Cwd: cwd, Origin: originInbox, OriginKnown: true})
+		recordtest.Put(n.state, session, recordtest.Row{Launcher: "claude", Cwd: cwd, Origin: originInbox, OriginKnown: true})
 		yes := true
 		fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &yes} }
 

@@ -129,8 +129,8 @@ func (n *Node) codexPaneIdentity(a host.Agent, bound string, waiting bool, taken
 	}
 	if q.reported == "" && bound != "" {
 		if n.state != nil {
-			if st, ok := n.state.get(bound); ok {
-				q.moved = st.Pane != "" && st.Pane != a.PaneID
+			if st, ok := n.state.Get(bound); ok {
+				q.moved = st.Pane() != "" && st.Pane() != a.PaneID
 			}
 		}
 		if source, ok := n.codexSource(bound); ok && source.home == q.home {

@@ -81,8 +81,8 @@ const (
 // runtime's row, the one its process's environment names (inferLauncher); else plain claude, as the apps take it, not
 // known.
 func (n *Node) ownLauncher(id string) (string, bool) {
-	if st, ok := n.state.get(id); ok && st.Launcher != "" {
-		return st.Launcher, true
+	if st, ok := n.state.Get(id); ok && st.Launcher() != "" {
+		return st.Launcher(), true
 	}
 	if s, _, listed := n.runtimes.rowOf(id); listed && s.Launcher != "" {
 		return s.Launcher, true
@@ -95,8 +95,8 @@ func (n *Node) ownLauncher(id string) (string, bool) {
 
 // pendingSwitch is the switch session id waits with, nil when none: its record's, else the node's memory's.
 func (n *Node) pendingSwitch(id string) *proto.PendingSwitch {
-	if st, ok := n.state.get(id); ok && st.PendingSwitch != nil {
-		ps := *st.PendingSwitch
+	if st, ok := n.state.Get(id); ok && st.PendingSwitch() != nil {
+		ps := *st.PendingSwitch()
 		return &ps
 	}
 	return n.unrecordedSwitch(id)
@@ -107,7 +107,7 @@ func (n *Node) unrecordedSwitch(id string) *proto.PendingSwitch { return n.switc
 
 // putPendingSwitch sets session id's pending switch (nil: none) where it is kept, and tells the hub.
 func (n *Node) putPendingSwitch(id string, ps *proto.PendingSwitch) {
-	if n.state.queueSwitch(id, ps) {
+	if n.state.QueueLauncher(id, ps) {
 		n.switches().setPending(id, nil)
 	} else {
 		n.switches().setPending(id, ps)
@@ -149,8 +149,8 @@ func (n *Node) checkRuntimeModesLauncher(ctx context.Context, id, launcher, from
 			row, _ := rh.row(targetID)
 			in.RouteLauncher = row.Launcher
 			id = targetID
-			if st, ok := n.state.get(id); ok && st.Launcher != "" {
-				in.RecordLauncher = st.Launcher
+			if st, ok := n.state.Get(id); ok && st.Launcher() != "" {
+				in.RecordLauncher = st.Launcher()
 			}
 		default:
 			_, _, in.BelongsKnown = n.runtimes.belongs(id)
@@ -354,10 +354,10 @@ func (c claudeCLI) planLauncher(ctx context.Context, id string, p *switchPlan, p
 	if err != nil {
 		return err
 	}
-	st, _ := n.state.get(id)
-	p.forward = modelExecution{Execution: modelswitch.Execution{Source: st.ModelSource, Model: ps.Model, PlanThen: n.planThen(id)}}
-	if p.forward.Model == "" && st.Launcher == ps.Launcher && n.offLauncher(id) {
-		p.forward.Model = st.Model
+	st, _ := n.state.Get(id)
+	p.forward = modelExecution{Execution: modelswitch.Execution{Source: st.ModelSource(), Model: ps.Model, PlanThen: n.planThen(id)}}
+	if p.forward.Model == "" && st.Launcher() == ps.Launcher && n.offLauncher(id) {
+		p.forward.Model = st.Model()
 	}
 	if p.forward.Model == "" {
 		var ok bool
@@ -469,8 +469,8 @@ func (n *Node) switchTerminalSession(ctx context.Context, id string, engine bool
 // transcript's project folder; "" when none is. With no transcript yet (it starts under its id), the record's or the
 // agent's.
 func (n *Node) switchCwd(id string, a host.Agent) string {
-	st, _ := n.state.get(id)
-	return modelswitch.ProjectCwd(n.transcriptPath(id), st.Cwd, a.Cwd, n.metaOf(id).cwd)
+	st, _ := n.state.Get(id)
+	return modelswitch.ProjectCwd(n.transcriptPath(id), st.Cwd(), a.Cwd, n.metaOf(id).cwd)
 }
 
 // checkSwitchLauncher checks that launcher can resume session id: it is on this computer, runs Claude Code, takes
@@ -610,7 +610,7 @@ func (n *Node) switchNowReady(ctx context.Context, id string) error {
 	if why := modelswitch.SwitchNowAgent(id, n.externalCodex(id), live, a.Agent); why != "" {
 		return n.switchNowDropped(id, refusal(proto.CodeSwitchUnsupported, why, nil))
 	}
-	_ = n.state.loaded(ctx)
+	_ = n.state.Loaded(ctx)
 	ps := n.pendingSwitch(id)
 	if ps == nil {
 		own, _ := n.ownLauncher(id)
@@ -702,7 +702,7 @@ func (n *Node) retargetStopped(ctx context.Context, id, launcher, from, model st
 	if h, _, known := n.runtimes.belongs(id); h != nil || known {
 		return modelswitch.SwitchUnsupported("a runtime runs this session")
 	}
-	if _, had := n.state.get(id); !had {
+	if _, had := n.state.Get(id); !had {
 		return modelswitch.SwitchUnsupported("Persona keeps no record of how it was started, so its Resume cannot be pointed at another launcher")
 	}
 	own, _ := n.ownLauncher(id)
@@ -724,7 +724,7 @@ func (n *Node) retargetStopped(ctx context.Context, id, launcher, from, model st
 			return pickModelRefusal(launcher)
 		}
 	}
-	n.state.retargetStoppedLauncher(id, launcher, model)
+	n.state.RetargetStoppedLauncher(id, launcher, model)
 	n.notifySessions()
 	n.logf("session %s: not running; its Resume now uses launcher %s (model %q), not %s", id, launcher, model, own)
 	return nil
@@ -841,7 +841,7 @@ func (n *Node) processSince(id string) time.Time {
 	}
 	n.mu.Unlock()
 	if since.IsZero() {
-		if rec, ok := n.state.ultracode(id); ok {
+		if rec, ok := n.state.Ultracode(id); ok {
 			since = rec.Since
 		}
 	}
@@ -955,9 +955,9 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 		n.putPendingSwitch(id, nil)
 		return "", false, modelswitch.AsSwitchError(err, modelswitch.SwitchUnsupported)
 	}
-	prev, had := n.state.get(id)
+	prev, had := n.state.Get(id)
 	r := n.resumeWith(id, sendOpts{}) // its modes
-	back := n.ranExecution(id, launchRestoreOf(prev))
+	back := n.ranExecution(id, prev.LaunchRestore())
 	// The last look before the first Ctrl+C: the checks took a while, and a turn may have started (a background task
 	// reporting back, a wakeup), a dialog come up or someone typed at the computer meanwhile.
 	if why := n.switchBusy(ctx, id); why != "" {
@@ -979,7 +979,7 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 		n.logf("session %s: switch to launcher %s refused: another one is under way", id, ps.Launcher)
 		return "", false, modelswitch.SwitchUnderWay() // not typed into a pane that one is quitting and starting again (whether or not it ended since)
 	}
-	var serving *Node
+	var serving switchEndpoint
 	defer func() {
 		// last: what the switch wrote is written by then, here or by the Node serving now (the next connection's),
 		// whose list then shows the row on its launcher again
@@ -1012,9 +1012,9 @@ func (n *Node) applySwitch(ctx context.Context, id, pane string, ps proto.Pendin
 // was none: then the one the start made, naming its own launcher). It returns the pane the agent runs in, or the
 // refusal that says how it ended.
 func (n *Node) carryOut(ctx context.Context, id, own string, ps proto.PendingSwitch, plan *switchPlan, mode, effort, backEffort string,
-	back modelExecution, backErr error, prev sessionState, had bool) (string, error) {
+	back modelExecution, backErr error, prev record.View, had bool) (string, error) {
 	a, h, ref := plan.a, plan.h, plan.ref
-	restore := launchRestoreOf(prev)
+	restore := prev.LaunchRestore()
 	n.logf("session %s: switching from launcher %s to %s (model %q) in %s", id, own, ps.Launcher, plan.forward.Model, a.PaneID)
 	shells, dir, err := n.quitForLauncherRestart(ctx, id, own, a, h, ref)
 	if err != nil {
@@ -1030,13 +1030,13 @@ func (n *Node) carryOut(ctx context.Context, id, own string, ps proto.PendingSwi
 		return s.PaneID, nil
 	}
 	n.logf("session %s: the agent did not come up on launcher %s: %v", id, ps.Launcher, startErr)
-	n.state.undoLaunchSwitch(id, restore, had, own) // what the start wrote over: a Resume brings back the launcher it ran on
+	n.state.UndoLaunchSwitch(id, restore, had, own) // what the start wrote over: a Resume brings back the launcher it ran on
 	err = backErr
 	if err == nil {
 		// What the start left in front (a claude stopped on a sign-in screen of the new launcher's directory) goes first.
 		if shells, dir, err = n.clearPane(ctx, id, n.stillOpen("claude"), a, h, ref); err == nil {
 			_, err = start(own, backEffort, back, shells, dir)
-			n.state.undoLaunchSwitch(id, restore, had, own) // the start wrote a new record, whether it came up or not
+			n.state.UndoLaunchSwitch(id, restore, had, own) // the start wrote a new record, whether it came up or not
 		}
 	}
 	if err != nil {
@@ -1077,7 +1077,7 @@ func switchStartCtx(ctx context.Context, a host.Agent, h host.Host, ref host.Pan
 // start's new record still has the one it was carried over with), and the model picked on the old launcher, which the
 // list showed until a reply.
 func (n *Node) switched(id string, ps proto.PendingSwitch) {
-	n.state.queueSwitch(id, nil)
+	n.state.QueueLauncher(id, nil)
 	n.switches().setPending(id, nil)
 	n.noteSwitchedModel(id, ps)
 	n.notifySessions()

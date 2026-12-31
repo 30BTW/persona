@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,7 +42,7 @@ func TestAgyBackfillResumePreservesPermissionMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, home := herdrNode(t)
 			agyTestFile(t, n.agyDataRoot(), convID, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"hi"}`+"\n")
-			n.state.put(agyTestRow, sessionState{
+			recordtest.Put(n.state, agyTestRow, recordtest.Row{
 				Pane:        agyTestPane,
 				Launcher:    agyAgent,
 				Cwd:         home,
@@ -93,7 +94,7 @@ func TestAgyBackfillResumeDoesNotAffectOtherAgents(t *testing.T) {
 	// A pi pane with AppMode in state must never receive agy's --dangerously-skip-permissions flag on backfill.
 	n, f, home := herdrNode(t)
 	const piID = "11111111-2222-4333-8444-555555555556"
-	n.state.put(piID, sessionState{
+	recordtest.Put(n.state, piID, recordtest.Row{
 		Pane:      "w1:p3",
 		Launcher:  piAgent,
 		Cwd:       home,
@@ -146,13 +147,13 @@ func TestAgyPaneConversationMirrorsPermissionModeToCompanion(t *testing.T) {
 	})
 
 	// Verify only the bypassPermissions conversation was mirrored, with no Pane bound.
-	if st, ok := n.state.get(agyAgent + "-" + convBypass); !ok || st.AppMode != proto.ModeBypass || st.Pane != "" {
+	if st, ok := recordtest.Get(n.state, agyAgent+"-"+convBypass); !ok || st.AppMode != proto.ModeBypass || st.Pane != "" {
 		t.Fatalf("mirrored bypass state = %+v (ok=%v)", st, ok)
 	}
-	if _, ok := n.state.get(agyAgent + "-" + convLegacy); ok {
+	if _, ok := recordtest.Get(n.state, agyAgent+"-"+convLegacy); ok {
 		t.Fatal("legacy empty-AppMode pane unexpectedly created companion state")
 	}
-	if _, ok := n.state.get(agyAgent + "-" + convUser); ok {
+	if _, ok := recordtest.Get(n.state, agyAgent+"-"+convUser); ok {
 		t.Fatal("user-started pane unexpectedly created companion state")
 	}
 
@@ -301,7 +302,7 @@ func TestAgyCompanionPreservesPermissionModeAcrossRestart(t *testing.T) {
 			if _, err := nodeCall(t, n, "session.start", startParams); err != nil {
 				t.Fatalf("session.start: %v", err)
 			}
-			st, _ := n.state.get(sid)
+			st, _ := recordtest.Get(n.state, sid)
 			if st.AppMode != tc.wantSendMode {
 				t.Fatalf("recorded permission mode = %q, want %q", st.AppMode, tc.wantSendMode)
 			}
@@ -402,10 +403,10 @@ func TestAgyCompanionSessionModesUpdatesPersistedModeAndSkipsExternalAndOtherRun
 	if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": externalSID, "permission_mode": "acceptEdits"}); err != nil {
 		t.Fatalf("session.modes external: %v", err)
 	}
-	if st, ok := n.state.get(personaSID); !ok || st.AppMode != "acceptEdits" {
+	if st, ok := recordtest.Get(n.state, personaSID); !ok || st.AppMode != "acceptEdits" {
 		t.Fatalf("persona state after session.modes = %+v (ok=%v)", st, ok)
 	}
-	if _, ok := n.state.get(externalSID); ok {
+	if _, ok := recordtest.Get(n.state, externalSID); ok {
 		t.Fatal("session.modes unexpectedly created state for external user session")
 	}
 
@@ -454,7 +455,7 @@ func TestAgyCompanionSessionModesUpdatesPersistedModeAndSkipsExternalAndOtherRun
 		return map[string]any{"ok": true}, nil
 	}
 	paseo.mu.Unlock()
-	n.state.put(paseoSID, sessionState{Launcher: "paseo-claude", Cwd: n.home, AppMode: proto.ModeBypass, StartedAt: time.Now().UTC()})
+	recordtest.Put(n.state, paseoSID, recordtest.Row{Launcher: "paseo-claude", Cwd: n.home, AppMode: proto.ModeBypass, StartedAt: time.Now().UTC()})
 	_ = paseo.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
 		{"session_id": paseoSID, "agent": "claude", "cwd": n.home, "status": "idle", "launcher": "paseo-claude"},
 	}})
@@ -537,7 +538,7 @@ func TestTakeOverInRuntimeFillsPermissionModeIndependentlyOfEffort(t *testing.T)
 	host.mu.Unlock()
 
 	sdkTranscript(t, n, sdkSession, "prior work")
-	n.state.put(sdkSession, sessionState{
+	recordtest.Put(n.state, sdkSession, recordtest.Row{
 		Launcher:  "paseo-claude",
 		Cwd:       n.home,
 		AppMode:   "plan",
@@ -592,7 +593,7 @@ func TestAgyCompanionSendOmitsModeOnLiveAutoBypassFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("session.start: %v", err)
 	}
-	if st, ok := n.state.get(sid); !ok || st.AppMode != "auto" {
+	if st, ok := recordtest.Get(n.state, sid); !ok || st.AppMode != "auto" {
 		t.Fatalf("persisted state after auto start = %+v (ok=%v), want AppMode=auto", st, ok)
 	}
 
@@ -665,7 +666,7 @@ func TestAgyCompanionSendOmitsModeOnLiveAutoBypassFallback(t *testing.T) {
 	if _, has := sentFallback["mode"]; has {
 		t.Fatalf("session.send during auto-to-bypass fallback unexpectedly replayed mode: %v", sentFallback)
 	}
-	if st, ok := n.state.get(sid); !ok || st.AppMode != "auto" {
+	if st, ok := recordtest.Get(n.state, sid); !ok || st.AppMode != "auto" {
 		t.Fatalf("persisted state after fallback send = %+v (ok=%v), want AppMode=auto", st, ok)
 	}
 
@@ -687,7 +688,7 @@ func TestAgyCompanionSendOmitsModeOnLiveAutoBypassFallback(t *testing.T) {
 	}
 }
 
-// A zero Node has no state store: mirror/resumeState must answer "no row", not panic on nil *stateFile (follow-up #35969; Refs #33387).
+// A zero Node has no state store: mirror/resumeState must answer "no row", not panic on nil *record.Store (follow-up #35969; Refs #33387).
 func TestNoteAgyConversationModeNilStateGuard(t *testing.T) {
 	n := &Node{}
 	n.noteAgyConversationMode("pane-1", "conv-1", "plan")

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -169,7 +170,7 @@ func TestClaudeDesktopCatalogAndRowsShareOriginalProject(t *testing.T) {
 		offline.RepoRoot != original || offline.Cwd != running || offline.Title != "Transcript title" || offline.SessionID != sidA {
 		t.Fatalf("offline desktop identity = %+v", offline)
 	}
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: running})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: running})
 	liveRows := n.claudeSessions([]claudeProc{{SessionID: sidA, Kind: "interactive", Entrypoint: "claude-desktop", Cwd: running, Status: "busy"}}, nil, nil, nil, nil)
 	if len(liveRows) != 1 {
 		t.Fatalf("live desktop rows = %+v", liveRows)

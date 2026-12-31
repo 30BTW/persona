@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 // agySkillRuntime resolves whether in targets a runtime-backed assistant and verifies that it is a
@@ -18,14 +19,14 @@ import (
 // path even when an agy runtime is connected.
 func (n *Node) agySkillRuntime(in skillCatalogRequest) (launcher string, isRuntime bool, err error) {
 	if n.runtimeAssistant(in.SessionID) {
-		var st sessionState
+		var st record.View
 		if n.state != nil {
-			st, _ = n.state.get(in.SessionID)
+			st, _ = n.state.Get(in.SessionID)
 		}
 		if in.Launcher != "" && n.assistantRuntime(in.Launcher) == nil {
 			return "", true, errors.New("skill selection is unavailable for this runtime")
 		}
-		rl := launcherOr(in.Launcher, st.Launcher)
+		rl := launcherOr(in.Launcher, st.Launcher())
 		h := n.assistantRuntime(rl)
 		owner, _, _ := n.runtimes.belongs(in.SessionID)
 		if h == nil {

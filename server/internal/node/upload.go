@@ -41,8 +41,8 @@ func (n *Node) uploadBoundaryCheck(sessionID string, reqBC *proto.BoundaryConstr
 	}
 	cwd := strings.TrimSpace(reqCwd)
 	if cwd == "" && strings.TrimSpace(sessionID) != "" {
-		if st, ok := n.state.get(strings.TrimSpace(sessionID)); ok {
-			cwd = st.Cwd
+		if st, ok := n.state.Get(strings.TrimSpace(sessionID)); ok {
+			cwd = st.Cwd()
 		}
 	}
 	return func(p string) error {

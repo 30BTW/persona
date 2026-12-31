@@ -102,8 +102,8 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 	origin, launchCwd := n.assistantOriginCwd(session)
 	explicit := false
 	if n.state != nil {
-		st, ok := n.state.get(session)
-		explicit = ok && (st.AppModeExplicit || st.AppMode != "")
+		st, ok := n.state.Get(session)
+		explicit = ok && (st.AppModeExplicit() || st.AppMode() != "")
 	}
 	mode = larkgateport.ResolveHookBypassMode(mode, hookMode, explicit, restricted || remote, guest, origin == originInbox, n.isAssistantSession(session))
 	bypassAssistant := !confirmWrites && mode == proto.ModeBypass && n.isAssistantSession(session)
@@ -188,8 +188,8 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 		if larkgate.GateUsagePipeline(command, cfg.Gates, g.Command) {
 			if launchCwd == "" && bypass && n.state != nil {
 				// A local runtime records its assistant directory in session state.
-				st, _ := n.state.get(session)
-				launchCwd = st.Cwd
+				st, _ := n.state.Get(session)
+				launchCwd = st.Cwd()
 			}
 			if n.hasGateUsageWrapper(launchCwd, g) {
 				return larkCheckOutcome{decision: "allow", reason: "读操作"}, nil
@@ -557,7 +557,7 @@ func (n *Node) docPreparePermAllowed(ctx context.Context, sid, cwd string) bool 
 		return false
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(sid); ok && st.EngineRuntime == agyDesktopRuntimeID {
+		if st, ok := n.state.Get(sid); ok && st.EngineRuntime() == agyDesktopRuntimeID {
 			return false
 		}
 	}

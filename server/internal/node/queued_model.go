@@ -33,8 +33,8 @@ type queuedModelRetry struct {
 
 func (n *Node) queuedModelOf(id string) *recordwire.QueuedModel {
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && st.PendingModel != nil {
-			return st.PendingModel
+		if st, ok := n.state.Get(id); ok && st.PendingModel() != nil {
+			return st.PendingModel()
 		}
 	}
 	s := n.switches()
@@ -43,19 +43,13 @@ func (n *Node) queuedModelOf(id string) *recordwire.QueuedModel {
 	return s.queuedModels[id]
 }
 
-// resumePick is the model pick a resumed Claude start captured before opening its tab. A stored-row pick is settled by
-// instance identity under the record lock; a memory-only pick carries a query that re-checks the shared switch book.
-type resumePick struct {
-	pick          *recordwire.QueuedModel
-	memoryCurrent func(resolved string) bool // nil for a pick stored on the record
-}
-
 // resumeSelection captures the pick prev held before the tab opened; with no stored pick it samples the switch book's
 // memory. The returned context is always non-nil for a resume (its pick may be nil); the query only re-checks that exact
 // memory instance and the absence of a same-id switch, never a newer pick with the same text.
-func (n *Node) resumeSelection(id string, stored modelPickCredential) *resumePick {
-	if stored.pick != nil {
-		return &resumePick{pick: stored.pick}
+func (n *Node) resumeSelection(id string, stored record.PickClaim) *record.ResumePick {
+	gone := modelpool.ErrQueuedModelGone.Error()
+	if pick, held := stored.Resume(gone); held {
+		return pick
 	}
 	s := n.switches()
 	s.mu.Lock()
@@ -74,23 +68,20 @@ func (n *Node) resumeSelection(id string, stored modelPickCredential) *resumePic
 		}
 	}
 	s.mu.Unlock()
-	return &resumePick{pick: mem, memoryCurrent: current}
+	return record.MemoryPick(mem, current, gone)
 }
 
 // finishResumePick settles the memory slot after the start write: a newer instance owns it, so only the captured
 // instance (or an empty slot) and its matching retry are removed; a different current instance is left alone.
-func (n *Node) finishResumePick(id string, pick *recordwire.QueuedModel) {
-	if pick == nil {
-		return
-	}
+func (n *Node) finishResumePick(id string, pick *record.ResumePick) {
 	s := n.switches()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !record.ResumePickIsCurrent(s.queuedModels[id], pick) {
+	if !pick.Settles(s.queuedModels[id]) {
 		return
 	}
 	delete(s.queuedModels, id)
-	if retry, ok := s.modelRetries[id]; ok && retry.at == pick.At {
+	if retry, ok := s.modelRetries[id]; ok && pick.MadeAt(retry.at) {
 		delete(s.modelRetries, id)
 	}
 }
@@ -105,7 +96,7 @@ func (n *Node) queuedModelRow(id string) *proto.QueuedModel {
 // putQueuedModel is called with typing locked. A new pick replaces a launcher
 // switch in the same state write or under the same memory lock.
 func (n *Node) putQueuedModel(id string, q *recordwire.QueuedModel) {
-	recorded := n.state != nil && n.state.queueModel(id, q)
+	recorded := n.state != nil && n.state.QueueModel(id, q)
 	s := n.switches()
 	s.mu.Lock()
 	delete(s.queuedModels, id)
@@ -137,7 +128,7 @@ func (n *Node) clearQueuedModelMemory(id string) {
 }
 
 func (n *Node) queuedModelModes(ctx context.Context, id, model, effort string, cancel bool) (any, error) {
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return nil, err
 	}
 	defer n.execution().Writes().Take(id)()
@@ -162,7 +153,7 @@ func (n *Node) queuedModelModes(ctx context.Context, id, model, effort string, c
 // attached. The input lock also reserves the attempt before starting a goroutine.
 func (n *Node) atRest(id, status string) {
 	q := n.queuedModelOf(id)
-	if q == nil || n.state != nil && n.state.isLoading() {
+	if q == nil || n.state != nil && n.state.IsLoading() {
 		return
 	}
 	expired := time.Since(q.At) > switchMaxAge
@@ -210,7 +201,7 @@ func (n *Node) atRest(id, status string) {
 func (n *Node) checkMissingQueuedModels(agents map[string]host.Agent) {
 	var missing []string
 	if n.state != nil {
-		for _, id := range n.state.queuedModelIDs() {
+		for _, id := range n.state.QueuedModelIDs() {
 			if agents[id].Agent != "claude" {
 				missing = append(missing, id)
 			}
@@ -270,13 +261,13 @@ func (p terminalEditPort) ValidateRoute(ctx context.Context, id, want string) er
 	return nil
 }
 func (p terminalEditPort) Launcher(id string) string {
-	st, _ := p.n.state.get(id)
-	return st.Launcher
+	st, _ := p.n.state.Get(id)
+	return st.Launcher()
 }
 func (p terminalEditPort) CurrentModel(id string) (string, string) {
 	n := p.n
-	st, _ := n.state.get(id)
-	return st.Launcher, cmp.Or(n.shownModel(id, n.transcriptModel(id)), st.Model)
+	st, _ := n.state.Get(id)
+	return st.Launcher(), cmp.Or(n.shownModel(id, n.transcriptModel(id)), st.Model())
 }
 func (p terminalEditPort) ResolveModel(ctx context.Context, launcher, model string) (string, error) {
 	return p.n.resolveClaudeModelArg(ctx, launcher, model)

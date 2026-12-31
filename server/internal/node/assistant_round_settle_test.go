@@ -11,6 +11,8 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 )
 
 // What the node does with a round's process (#7315, assistant_round.go) when it did not settle in time, or settled
@@ -118,7 +120,7 @@ func TestLettingARetiredRoundProcessGoKeepsItsReplacementsTasks(t *testing.T) {
 	// The send replaces it with a plain process, which starts a background task.
 	n.stopAssistantProcess(roundConversation)
 	waitFor(t, "the round's process to end", func() bool { return !round.Alive() })
-	st, _ := n.state.get(roundConversation)
+	st, _ := recordtest.Get(n.state, roundConversation)
 	next, err := n.spawnAssistant(roundConversation, st.Cwd, "claude", true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +132,7 @@ func TestLettingARetiredRoundProcessGoKeepsItsReplacementsTasks(t *testing.T) {
 	unlock()
 	<-looked
 
-	if st, _ := n.state.get(roundConversation); !slices.Equal(st.Tasks, tasks) {
+	if st, _ := recordtest.Get(n.state, roundConversation); !slices.Equal(st.Tasks, tasks) {
 		t.Fatalf("the new process's background tasks remembered: %q", st.Tasks)
 	}
 	if roundProc(n) != next || !next.Alive() {

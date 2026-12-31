@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -118,7 +119,7 @@ func TestAgentAllowedToolsMatchRegistration(t *testing.T) {
 // still off the launcher.
 func TestSingleNamespaceKeepsOffLauncherDetection(t *testing.T) {
 	n, _, home, cwd, _ := switchNode(t, proto.StatusIdle, nil)
-	n.state.put(sidA, sessionState{Launcher: "work", Cwd: cwd})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "work", Cwd: cwd})
 
 	if err := n.writeAgentMCPConfig(); err != nil {
 		t.Fatal(err)

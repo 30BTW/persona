@@ -67,8 +67,8 @@ func (n *Node) sessionCwd(sid string) string {
 			return row.Cwd
 		}
 	}
-	if st, ok := n.state.get(sid); ok {
-		return st.Cwd
+	if st, ok := n.state.Get(sid); ok {
+		return st.Cwd()
 	}
 	return ""
 }
@@ -132,7 +132,7 @@ func (h claudeDirHost) SessionConfigDirs() []string {
 	if h.n.state == nil {
 		return nil
 	}
-	return h.n.state.configDirs()
+	return h.n.state.ConfigDirs()
 }
 
 func (h claudeDirHost) ResolveDir(dir string, deadline time.Time) (string, error) {

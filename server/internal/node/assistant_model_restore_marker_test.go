@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func (c *closeStub) Close() error {
 func TestRestoreModelHonorsTheNodeRecoveryMarker(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n := codexTestNode(t) // allocates every map the transcript meta path reads (assistantNode leaves the bg maps nil)
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir(), Model: "primary-model", IsMain: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), Model: "primary-model", IsMain: true})
 	fh := withFakeHub(t, n)
 	fh.model = map[string]any{"launcher": "claude", "model": "primary-model", "is_main": true}
 	// A minimal transcript so restore has a record to read; it carries no model fallback.
@@ -61,7 +62,7 @@ func TestRestoreModelHonorsTheNodeRecoveryMarker(t *testing.T) {
 	if n.modelRecovery(id) != nil {
 		t.Fatal("the marker outlived the restore")
 	}
-	if st, _ := n.state.get(id); st.ModelRecovery != nil {
+	if st, _ := recordtest.Get(n.state, id); st.ModelRecovery != nil {
 		t.Fatal("the state-only marker was not cleared from session state")
 	}
 	if got := n.heldFallback(id, "claude", modelExecution{Model: "primary-model"}); got.Model != "primary-model" {
@@ -73,7 +74,7 @@ func TestRestoreModelHonorsTheNodeRecoveryMarker(t *testing.T) {
 func TestRestoreModelHonorsLauncherDefaultRecovery(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n := codexTestNode(t)
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir(), Model: "", IsMain: true})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), Model: "", IsMain: true})
 	fh := withFakeHub(t, n)
 	fh.model = map[string]any{"launcher": "claude", "model": "", "is_main": true}
 	path := t.TempDir() + "/session.jsonl"

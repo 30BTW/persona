@@ -13,7 +13,7 @@ import (
 
 func TestKnowledgeFolderRPC(t *testing.T) {
 	home := t.TempDir()
-	n := &Node{home: home, state: newState()}
+	n := &Node{home: home, state: newRecords()}
 	for _, name := range []string{"notes/doc.md", "notes/sub/doc.txt", "notes/private/secret.md", "notes/scan.PDF", "notes/id_ed25519", "outside.md"} {
 		file := filepath.Join(home, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {

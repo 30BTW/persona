@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -154,14 +155,14 @@ func TestCheckTurnUsageGivesWayToWhatCameFirst(t *testing.T) {
 		if err := comes(n, next); err != nil {
 			t.Fatal(name, err)
 		}
-		stop, _ := n.state.get(id)
+		stop, _ := recordtest.Get(n.state, id)
 		if name == "message at once" {
 			pushes.Unlock()
 			waitFor(t, "the refused process to be let go", p.Stopped)
 		}
 		exits(p)
 		waitFor(t, "the retry to be over", func() bool { return strings.Contains(logs.String(), "send the refused message again: ") })
-		if now, _ := n.state.get(id); strings.Contains(logs.String(), "stopped on primary-model") || now.StopCause != stop.StopCause || now.StopCauseAt != stop.StopCauseAt {
+		if now, _ := recordtest.Get(n.state, id); strings.Contains(logs.String(), "stopped on primary-model") || now.StopCause != stop.StopCause || now.StopCauseAt != stop.StopCauseAt {
 			t.Errorf("%s: the refused message went again, stop %q@%d: %s", name, now.StopCause, now.StopCauseAt, logs.String())
 		}
 	}

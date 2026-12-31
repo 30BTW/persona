@@ -165,7 +165,7 @@ func (n *Node) updatePersonaTabOnSessionMove(ctx context.Context, hh *herdrHost,
 		n.mu.Unlock()
 	}
 	if !owned && validID(prevID) {
-		if st, ok := n.state.get(prevID); ok && st.PersonaTab && st.Pane == pane {
+		if st, ok := n.state.Get(prevID); ok && st.PersonaTab() && st.Pane() == pane {
 			owned = true
 		}
 	}
@@ -174,7 +174,7 @@ func (n *Node) updatePersonaTabOnSessionMove(ctx context.Context, hh *herdrHost,
 	}
 	n.restorePersonaTab(ctx, hh, pane, newID)
 	if n.state != nil {
-		n.state.markHerdrTab(newID, pane)
+		n.state.MarkHerdrTab(newID, pane)
 	}
 }
 
@@ -218,7 +218,7 @@ func (n *Node) namePersonaTab(ctx context.Context, pane, id string) {
 	if host.ParsePane(pane).Kind == host.Orca {
 		if h, ok := n.hosts.Get(host.Orca).(*orcaHost); ok {
 			if owner := h.claimTerminalOwner(pane, id); owner != nil {
-				n.state.markOrcaTab(id, pane, *owner)
+				n.state.MarkOrcaTab(id, pane, *owner)
 			}
 		}
 		return
@@ -249,7 +249,7 @@ func (n *Node) namePersonaTab(ctx context.Context, pane, id string) {
 				}
 			}
 			if !repair {
-				if st, ok := n.state.get(id); ok && st.PersonaTab && st.Pane == pane {
+				if st, ok := n.state.Get(id); ok && st.PersonaTab() && st.Pane() == pane {
 					repair = true
 				}
 			}

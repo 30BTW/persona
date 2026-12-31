@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -124,7 +125,7 @@ func TestAgyAssistantCommandGateUsesModeAtPermissionRequest(t *testing.T) {
 		ask(t, proto.ModeBypass, screenshot, 1)
 	})
 	setMode(proto.ModeBypass)
-	n.state.update(sid, func(st *sessionState) bool {
+	recordtest.Edit(n.state, sid, func(st *recordtest.Row) bool {
 		st.Guest = []string{"ask_user"}
 		return true
 	})
@@ -510,9 +511,9 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 		n.mu.Lock()
 		n.settings.Delete(sid)
 		n.mu.Unlock()
-		if st, ok := n.state.get(sid); ok {
+		if st, ok := recordtest.Get(n.state, sid); ok {
 			st.AppMode = ""
-			n.state.put(sid, st)
+			recordtest.Put(n.state, sid, st)
 		}
 		resetAsked()
 		res, err = askBash(sid, "Bash", "call-row-bypass-ls", "ls -la", "")

@@ -18,7 +18,7 @@ func (n *Node) ownedAssistantSource(id string) bool {
 		return true
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && identity.IsAssistantDir(st.Cwd) {
+		if st, ok := n.state.Get(id); ok && identity.IsAssistantDir(st.Cwd()) {
 			return true
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -26,7 +27,7 @@ func TestCompanionSessionWhileCompanionConnecting(t *testing.T) {
 			} else {
 				n.runtimeHost.autoCompanions = true // set after Listen: no real companion is started
 			}
-			n.state.put(sid, sessionState{Cwd: identity.AssistantDir(n.home)}) // the assistant's conversation
+			recordtest.Put(n.state, sid, recordtest.Row{Cwd: identity.AssistantDir(n.home)}) // the assistant's conversation
 			item := map[string]any{"session_id": sid, "item_id": "1"}
 			away := func(what string, err error) {
 				t.Helper()

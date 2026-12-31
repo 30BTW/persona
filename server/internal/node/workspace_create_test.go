@@ -41,7 +41,7 @@ func TestWorkspaceProjectCreatesOnlyRequestedDirectory(t *testing.T) {
 
 func TestWorkspaceProjectAlreadyBoundHasNoEffects(t *testing.T) {
 	home := t.TempDir()
-	n := &Node{home: home, state: newState()}
+	n := &Node{home: home, state: newRecords()}
 	assertUnchanged := watchWorkspaceNativeProjectEffects(t, n)
 	for _, existing := range []bool{false, true} {
 		dir := filepath.Join(home, "Project with spaces")
@@ -140,7 +140,7 @@ func TestWorkspaceNativeProjectSyncRefusesBeforeEffects(t *testing.T) {
 	for _, app := range []string{"codex_app", "claude_desktop"} {
 		t.Run(app, func(t *testing.T) {
 			home := t.TempDir()
-			n := &Node{home: home, state: newState()}
+			n := &Node{home: home, state: newRecords()}
 			assertUnchanged := watchWorkspaceNativeProjectEffects(t, n)
 			for _, existing := range []bool{false, true} {
 				for _, createDirectory := range []bool{false, true} {
@@ -183,7 +183,7 @@ func TestWorkspaceNativeProjectDuplicatePrecedesSyncRefusal(t *testing.T) {
 	for _, app := range []string{"codex_app", "claude_desktop"} {
 		t.Run(app, func(t *testing.T) {
 			home := t.TempDir()
-			n := &Node{home: home, state: newState()}
+			n := &Node{home: home, state: newRecords()}
 			assertUnchanged := watchWorkspaceNativeProjectEffects(t, n)
 			for _, existing := range []bool{false, true} {
 				dir := filepath.Join(home, fmt.Sprintf("bound-%t", existing))
@@ -246,8 +246,8 @@ func watchWorkspaceNativeProjectEffects(t *testing.T, n *Node) func() {
 				t.Fatalf("native metadata %q changed: %q %v", name, b, err)
 			}
 		}
-		if len(n.state.Sessions) != 0 {
-			t.Fatalf("refused project request created session state: %+v", n.state.Sessions)
+		if len(n.state.SessionIDs()) != 0 {
+			t.Fatalf("refused project request created session state: %+v", n.state.SessionIDs())
 		}
 	}
 }

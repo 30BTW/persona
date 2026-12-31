@@ -355,15 +355,15 @@ func (n *Node) noteRoundFork(forkID, baseID string) {
 	p := n.processes.Session(baseID)
 	n.mu.Unlock()
 	if n.state != nil {
-		cur, hasCur := n.state.get(forkID)
-		if !hasCur || cur.RoundForkOf != baseID {
-			st, _ := n.state.get(baseID)
-			from := st.forkSource()
+		cur, hasCur := n.state.Get(forkID)
+		if !hasCur || cur.RoundForkOf() != baseID {
+			st, _ := n.state.Get(baseID)
+			from := st.ForkSource()
 			if p != nil {
-				from.cwd = cmp.Or(from.cwd, p.StartedWith().Cwd)
-				from.launcher = cmp.Or(from.launcher, p.StartedWith().Launcher)
+				from.Cwd = cmp.Or(from.Cwd, p.StartedWith().Cwd)
+				from.Launcher = cmp.Or(from.Launcher, p.StartedWith().Launcher)
 			}
-			n.state.forkRound(forkID, baseID, from, st.Opening, time.Now().UTC())
+			n.state.ForkRound(forkID, baseID, from, st.Opening(), time.Now().UTC())
 		}
 	}
 	if !already {
@@ -384,8 +384,8 @@ func (n *Node) roundForkParent(id string) string {
 		return base
 	}
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok && st.RoundForkOf != "" {
-			return st.RoundForkOf
+		if st, ok := n.state.Get(id); ok && st.RoundForkOf() != "" {
+			return st.RoundForkOf()
 		}
 	}
 	return ""

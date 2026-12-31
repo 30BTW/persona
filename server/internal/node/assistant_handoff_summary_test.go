@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -59,7 +60,7 @@ func TestAssistantHandoffPreservesMixedLanguageSummaryAboveRuneGate(t *testing.T
 	const id = "11111111-2222-3333-4444-555555555555"
 	path := writeClaudeCompactTranscript(t, id, summary)
 	n := assistantNode(t)
-	n.state.put(id, sessionState{IsMain: true})
+	recordtest.Put(n.state, id, recordtest.Row{IsMain: true})
 	n.localTranscripts.Paths().SetNow(id, path)
 	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{id: time.Now()})
 	n.localTranscripts.Files().Put(id, transcript.NewFile(path))
@@ -103,7 +104,7 @@ func TestAssistantHandoffReferenceOnly(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n := assistantNode(t)
 	path := writeClaudeCompactTranscript(t, id, "Not requested")
-	n.state.put(id, sessionState{IsMain: true})
+	recordtest.Put(n.state, id, recordtest.Row{IsMain: true})
 	n.localTranscripts.Paths().SetNow(id, path)
 	n.localTranscripts.Paths().ReplaceTimestamps(map[string]time.Time{id: time.Now()})
 	check := func(want string) {

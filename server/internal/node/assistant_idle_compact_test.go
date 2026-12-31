@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -79,7 +80,7 @@ func idleCompactFixture(t *testing.T, started ...func(*procNow)) (*Node, *nodeas
 		v.Fingerprint = n.executionFingerprint(v.Launcher, v.Model)
 	})
 	in.p = p
-	n.state.update(p.ID(), func(st *sessionState) bool {
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 		st.Launcher, st.ConfigDir = p.StartedWith().Launcher, nowOf(p).Model.ConfigDir
 		st.IsMain = true
 		st.OriginKnown = true
@@ -124,15 +125,15 @@ func idleAnHour(v *procNow) { v.LastActive, v.CompactIdleAt = time.Now().Add(-ti
 
 func TestMainIdleReleaseCompactionReportsEmptySummary(t *testing.T) {
 	n, p, sink := idleCompactFixture(t, idleAnHour)
-	previous, _ := n.state.get(p.ID())
+	previous, _ := recordtest.Get(n.state, p.ID())
 	n.sweepAssistants()
-	st, _ := n.state.get(p.ID())
+	st, _ := recordtest.Get(n.state, p.ID())
 	if st.Compaction == nil || st.Compaction.State != proto.CompactionRunning || !strings.Contains(sink.String(), `"/compact"`) {
 		t.Fatalf("release did not report its compaction: %+v", st.Compaction)
 	}
 	idleCompactStream(n, p, emptyCompactionResult)
-	n.state.put(p.ID(), previous)
-	st, _ = n.state.get(p.ID())
+	recordtest.Put(n.state, p.ID(), previous)
+	st, _ = recordtest.Get(n.state, p.ID())
 	if st.Compaction == nil || st.Compaction.State != proto.CompactionFailed || !strings.Contains(st.Compaction.Error, "summarization produced empty response") {
 		t.Fatalf("release lost the provider's reason: %+v", st.Compaction)
 	}
@@ -163,7 +164,7 @@ func TestFailedIdleCompactionRetriesOnceOnALaterDelivery(t *testing.T) {
 	}
 	ageAndRestore := func() {
 		t.Helper()
-		st, _ := n.state.get(p.ID())
+		st, _ := recordtest.Get(n.state, p.ID())
 		if st.Compaction == nil || st.Compaction.State != proto.CompactionFailed {
 			t.Fatalf("compaction outcome was not saved: %+v", st.Compaction)
 		}
@@ -176,11 +177,11 @@ func TestFailedIdleCompactionRetriesOnceOnALaterDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var restored sessionState
+		var restored recordtest.Row
 		if err := json.Unmarshal(raw, &restored); err != nil {
 			t.Fatal(err)
 		}
-		n.state.update(p.ID(), func(st *sessionState) bool {
+		recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 			*st = restored
 			return true
 		})
@@ -222,7 +223,7 @@ func TestIdleCompactionBeforeUnattendedDelivery(t *testing.T) {
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			n, p, sink := idleCompactFixture(t, func(v *procNow) { v.Context = tc.policy.ContextTokens })
-			n.state.update(p.ID(), func(st *sessionState) bool {
+			recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 				a := *st.IdleCompaction
 				a.Policy, a.Tokens = tc.policy, nowOf(p).Context
 				st.IdleCompaction = &a
@@ -251,7 +252,7 @@ func TestIdleCompactionBeforeUnattendedDelivery(t *testing.T) {
 			if got := sink.String(); strings.Count(got, `"/compact"`) != 1 || !strings.Contains(got, "background wake") {
 				t.Fatalf("expected one compaction followed by the original message: %s", got)
 			}
-			st, _ := n.state.get(p.ID())
+			st, _ := recordtest.Get(n.state, p.ID())
 			if st.Compaction == nil || st.Compaction.State != proto.CompactionDone || st.IdleCompaction.Tokens != 90000 {
 				t.Fatalf("compaction result not recorded: %+v", st)
 			}
@@ -284,16 +285,16 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 	idleCompactStream(n, p, `{"type":"result","subtype":"success","result":"Not enough messages to compact."}`)
 	idleCompactAwait(t, done)
 	idleCompactStream(n, p, `{"type":"result","subtype":"success"}`)
-	st, _ := n.state.get(p.ID())
+	st, _ := recordtest.Get(n.state, p.ID())
 	raw, _ := json.Marshal(st)
-	var restored sessionState
+	var restored recordtest.Row
 	if err := json.Unmarshal(raw, &restored); err != nil {
 		t.Fatal(err)
 	}
 	beforeRestart := sink.String()
 	n, p, sink = idleCompactFixture(t, func(v *procNow) { v.Context = 0 }) // a resumed process has no current usage yet
 	restored.Cwd = p.StartedWith().Cwd
-	n.state.update(p.ID(), func(st *sessionState) bool { *st = restored; return true })
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool { *st = restored; return true })
 	if err := idleCompactCall(ctx, n, p, idleCompactPolicy, source); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +307,7 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 	idleCompactStream(n, p,
 		`{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":80000,"cache_creation_input_tokens":9000}}}}`,
 		`{"type":"result","subtype":"success","modelUsage":{"test-model":{"inputTokens":9000000}}}`)
-	st, _ = n.state.get(p.ID())
+	st, _ = recordtest.Get(n.state, p.ID())
 	if st.IdleCompaction.Tokens != 90000 || st.IdleCompaction.Attempted || time.Since(st.IdleCompaction.Since) > time.Minute {
 		t.Fatalf("small actual context did not rearm from now: %+v", st.IdleCompaction)
 	}
@@ -319,7 +320,7 @@ func TestIdleCompactionLatchSurvivesRestartAndRearmsAfterDrop(t *testing.T) {
 		t.Fatal("context regrowth compacted before the new idle interval elapsed")
 	}
 	idleCompactStream(n, p, `{"type":"result","subtype":"success"}`)
-	n.state.update(p.ID(), func(st *sessionState) bool {
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 		a := *st.IdleCompaction
 		a.Since = time.Now().Add(-31 * time.Minute)
 		st.IdleCompaction = &a
@@ -346,7 +347,7 @@ func TestIdleCompactionUserReceiptResetsBeforeSendLock(t *testing.T) {
 	before := time.Now()
 	go func() { done <- idleCompactCall(ctx, n, p, idleCompactPolicy, nil) }()
 	waitFor(t, "user receipt while typing is locked", func() bool {
-		st, _ := n.state.get(p.ID())
+		st, _ := recordtest.Get(n.state, p.ID())
 		return !st.IdleCompaction.Since.Before(before)
 	})
 	unlock()
@@ -583,7 +584,7 @@ func TestIdleAttemptOneOwner(t *testing.T) {
 	n := assistantNode(t)
 	now := time.Now().UTC()
 	policy := &assistantwire.IdleCompaction{Enabled: true, IdleMinutes: 30, ContextTokens: 300000}
-	n.state.put(id, sessionState{
+	recordtest.Put(n.state, id, recordtest.Row{
 		IsMain: true,
 		IdleCompaction: &recordwire.IdleCompactionState{
 			Policy: *policy, Since: now.Add(-time.Hour), Tokens: 400000,
@@ -609,7 +610,7 @@ func TestIdleAttemptOneOwner(t *testing.T) {
 	if wins.Load() != 1 {
 		t.Fatalf("concurrent idle claims = %d, want exactly 1", wins.Load())
 	}
-	st, ok := n.state.get(id)
+	st, ok := recordtest.Get(n.state, id)
 	if !ok || st.IdleCompaction == nil || !st.IdleCompaction.Attempted || st.IdleCompaction.Retried {
 		t.Fatalf("attempt latch = %+v", st.IdleCompaction)
 	}

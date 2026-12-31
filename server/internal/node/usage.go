@@ -58,8 +58,8 @@ func (n *Node) meterUsage(ctx context.Context, stateLoaded <-chan struct{}) {
 	}
 	m := usageledger.NewLiveMeter()
 	m.LauncherOf = func(session string) string {
-		st, _ := n.state.get(session)
-		return st.Launcher
+		st, _ := n.state.Get(session)
+		return st.Launcher()
 	}
 	if keeps, temps, sessions := n.usageKeepsDirs(ctx); keeps {
 		dirs := usageledger.NewDirBook(n.home)

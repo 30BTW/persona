@@ -10,6 +10,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -76,7 +77,7 @@ func (n *Node) claudeResultKinds(id string) []string {
 	taskExecution := false
 	if f.kind == proto.TurnErrorUsageLimit && f.text != "" && assistantwire.GatewayQuotaText(f.text) {
 		gatewayQuota = true
-		if st, _ := n.state.get(id); st.TaskExecution {
+		if st, _ := n.state.Get(id); st.TaskExecution() {
 			taskExecution = true // only strict tasks own a bounded same-model retry
 		}
 	}
@@ -350,7 +351,7 @@ func (n *Node) finishAssistantRecovery(p *nodeassistant.Process, r *nodeassistan
 	n.notifySessions()
 }
 
-// handleModelRouteFailure clears a stale persisted/recovery-selected model from sessionState on model_not_found/route so
+// handleModelRouteFailure clears a stale persisted/recovery-selected model from session record on model_not_found/route so
 // later turns fall back to the launcher default instead of repeating the failure (#15622); an explicit per-turn pick stays.
 func (n *Node) handleModelRouteFailure(p *nodeassistant.Process, result string) {
 	n.handleModelRouteFailureForced(p, result, false)
@@ -371,11 +372,11 @@ func (n *Node) handleModelRouteFailureForced(p *nodeassistant.Process, result st
 	}
 }
 
-// sanitizePersistedModel resets a persisted sessionState.Model to the launcher default when reuse would trap the
+// sanitizePersistedModel resets a persisted record.View.Model to the launcher default when reuse would trap the
 // conversation on a stale/unavailable/recovery-selected model (#15622). Explicit per-turn choices never reach it.
-func (n *Node) sanitizePersistedModel(ctx context.Context, id, launcher string, st sessionState, execution *modelExecution, crossEngine, followsSetting bool, callerEffort string) {
+func (n *Node) sanitizePersistedModel(ctx context.Context, id, launcher string, st record.View, execution *modelExecution, crossEngine, followsSetting bool, callerEffort string) {
 	nodeassistant.W122SanitizePersistedModel(w122RecoveryDeps{n}, ctx, id, launcher,
-		st.ModelFromRecovery, st.ModelRecovery, &execution.Execution, crossEngine, followsSetting, callerEffort)
+		st.ModelFromRecovery(), st.ModelRecovery(), &execution.Execution, crossEngine, followsSetting, callerEffort)
 }
 
 // persistedModelAvailableOnLauncher reports whether a persisted model is valid for launcher without spawning a CLI

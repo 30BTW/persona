@@ -1,4 +1,3 @@
-//persona:layer library
 package record
 
 import (
@@ -7,7 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 )
 
-// RemoteReconcileDeps supplies the store-side operations for one manager reconciliation. The rule owns ordering:
+// remoteReconcileDeps supplies the store-side operations for one manager reconciliation. The rule owns ordering:
 // seed unacknowledged writes, merge the manager copy, then resend only records still missing or divergent.
 type remoteReconcileDeps[T any] struct {
 	pending    []recordwire.PendingWrite
@@ -20,16 +19,8 @@ type remoteReconcileDeps[T any] struct {
 	send       func(id string, value T, version, epoch uint64)
 }
 
-// NewRemoteReconcileDeps assembles the store operations for reconciliation.
-func NewRemoteReconcileDeps[T any](pending []recordwire.PendingWrite, epoch uint64,
-	merge func(map[string]T), inspect func(id string) (T, bool, bool), isRevoked func(T) bool,
-	matches func(T, T) bool, clearClean func(id string, version uint64),
-	send func(id string, value T, version uint64, epoch uint64)) remoteReconcileDeps[T] {
-	return remoteReconcileDeps[T]{pending, epoch, merge, inspect, isRevoked, matches, clearClean, send}
-}
-
-// ReconcileRemote runs the unconfirmed-write merge and resend order.
-func ReconcileRemote[T any](remote map[string]T, deps remoteReconcileDeps[T]) {
+// reconcileRemote runs the unconfirmed-write merge and resend order.
+func reconcileRemote[T any](remote map[string]T, deps remoteReconcileDeps[T]) {
 	type pendingItem struct {
 		write recordwire.PendingWrite
 		row   T

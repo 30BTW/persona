@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -110,7 +111,7 @@ func TestBoundWorkerReportSurvivesReconnect(t *testing.T) {
 	n, hub := runtimeNode(t)
 	const session = "50000000-0000-4000-8000-000000000001"
 	seedLiveAgents(n, map[string]host.Agent{session: {Agent: "codex", PaneID: "w1:p1"}})
-	n.state.Sessions[session] = sessionState{TodoCreationID: "todo_example"}
+	recordtest.Set(n.state, session, recordtest.Row{TodoCreationID: "todo_example"})
 	token := bindReadonlyReport(t, n, "w1:p1", session)
 	calls := make(chan json.RawMessage, 3)
 	bind := func(h *runtimeHub, offline bool) {
@@ -146,7 +147,7 @@ func TestBoundWorkerReportSurvivesReconnect(t *testing.T) {
 		t.Fatal("invalid transport record")
 	}
 	next, h := runtimeNode(t)
-	next.state.Sessions[session] = sessionState{TodoCreationID: "todo_example"}
+	recordtest.Set(next.state, session, recordtest.Row{TodoCreationID: "todo_example"})
 	bind(h, false)
 	for range 2 {
 		if err := nodeclient.ReplayReports(t.Context(), next.replayWorkerReport); err != nil {

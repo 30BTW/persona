@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -37,7 +38,7 @@ func TestRuntimeSessionModesLauncher(t *testing.T) {
 			cwd := n.home
 			if session.assistant {
 				cwd = identity.AssistantDir(n.home)
-				n.state.put(id, sessionState{Cwd: cwd, RuntimeAssistant: true, AppMode: proto.ModeDefault})
+				recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, RuntimeAssistant: true, AppMode: proto.ModeDefault})
 			}
 			if err := runtime.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{{
 				SessionID: id, Cwd: cwd, Launcher: launcher, Status: proto.StatusIdle, PaneID: session.pane,
@@ -63,7 +64,7 @@ func TestRuntimeSessionModesLauncher(t *testing.T) {
 				{name: "no launcher"},
 			} {
 				t.Run(req.name, func(t *testing.T) {
-					before, _ := n.state.get(id)
+					before, _ := recordtest.Get(n.state, id)
 					calls := len(runtime.got("session.modes"))
 					p := map[string]any{"session_id": id, "permission_mode": proto.ModeBypass, "effort": "high"}
 					if req.launcher != "" {
@@ -89,7 +90,7 @@ func TestRuntimeSessionModesLauncher(t *testing.T) {
 						} else if _, readonly := data["dispatch_readonly"]; readonly { // these sessions may write (#46122)
 							t.Errorf("the refusal calls a session that may write a read-only dispatch: %s", re.Data)
 						}
-						after, _ := n.state.get(id)
+						after, _ := recordtest.Get(n.state, id)
 						if len(forwarded) != 0 || after.AppMode != before.AppMode || after.AppEffort != before.AppEffort || n.pendingSwitch(id) != nil {
 							t.Errorf("refusal forwarded %s or changed session settings", forwarded)
 						}
@@ -99,7 +100,7 @@ func TestRuntimeSessionModesLauncher(t *testing.T) {
 						t.Fatalf("session.modes error = %v, runtime calls = %s, want one successful runtime call", err, forwarded)
 					}
 					if session.assistant {
-						st, _ := n.state.get(id)
+						st, _ := recordtest.Get(n.state, id)
 						if st.AppMode != proto.ModeBypass || st.AppEffort != "high" {
 							t.Fatalf("assistant settings = %q, %q, want bypassPermissions, high", st.AppMode, st.AppEffort)
 						}
@@ -152,13 +153,13 @@ func TestRuntimeInboxAssistantWithoutModes(t *testing.T) {
 	host, conn := dialBuiltinAgyForInbox(t, n, "inbox-without-modes", map[string]any{"modes": false})
 	const id = "inbox-without-modes"
 	cwd := identity.AssistantDir(n.home)
-	n.state.put(id, sessionState{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault})
+	recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, Launcher: agyAgent, Origin: originInbox, OriginKnown: true, RuntimeAssistant: true, AppMode: proto.ModeDefault})
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: id, Cwd: cwd, Launcher: agyAgent, Status: proto.StatusIdle}})
 
 	_, err := nodeCall(t, n, "session.modes", map[string]any{
 		"session_id": id, "launcher": agyAgent, "permission_mode": "acceptEdits", "effort": "high",
 	})
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if calls := host.got("session.modes"); err != nil || len(calls) != 1 || st.AppMode != "acceptEdits" || st.AppEffort != "high" {
 		t.Fatalf("session.modes error = %v, runtime calls = %s, saved settings = %q, %q", err, calls, st.AppMode, st.AppEffort)
 	}
@@ -180,7 +181,7 @@ func TestRuntimeInboxAssistantWithoutModes(t *testing.T) {
 	if !errors.As(err, &re) || re.Code != rejected {
 		t.Fatalf("session.modes error = %#v, want %s", err, rejected)
 	}
-	after, _ := n.state.get(id)
+	after, _ := recordtest.Get(n.state, id)
 	if calls := host.got("session.modes"); len(calls) != 2 || after.AppMode != st.AppMode || after.AppEffort != st.AppEffort {
 		t.Fatalf("runtime calls = %s, settings after refusal = %q, %q", calls, after.AppMode, after.AppEffort)
 	}

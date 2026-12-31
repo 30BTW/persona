@@ -75,7 +75,7 @@ func (n *Node) claudeAssistantHistory(q historywire.Query, ownedOnly bool) ([]se
 		if err != nil || (!q.Since.IsZero() && st.ModTime().Before(q.Since.Truncate(time.Millisecond))) {
 			continue
 		}
-		if ownedOnly && !n.state.ownsLaunch(id) {
+		if ownedOnly && !n.state.OwnsLaunch(id) {
 			continue
 		}
 		m := n.meta(p, st)
@@ -121,7 +121,7 @@ func (n *Node) codexAssistantHistory(q historywire.Query, ownedOnly bool) ([]ses
 	if n.state == nil || n.codices == nil {
 		return nil, state
 	}
-	cwds := n.state.codexAssistantCwds()
+	cwds := n.state.CodexAssistantCwds()
 	keep := n.listPolicy.KeepSnapshot()
 	pass := newListRound()
 	var out []sessionhistory.Item[historywire.Row]
@@ -145,7 +145,7 @@ func (n *Node) codexAssistantHistory(q historywire.Query, ownedOnly bool) ([]ses
 		if !q.In(updated) {
 			continue
 		}
-		if ownedOnly && !n.state.ownsLaunch(id) {
+		if ownedOnly && !n.state.OwnsLaunch(id) {
 			continue
 		}
 		if n.codexBlocked(id) || !n.sessionScopeAllows(cwd) || n.restBlocked(id, cwd, keep) {

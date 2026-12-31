@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -441,7 +442,7 @@ func TestCursorStartRecordsNoSeparateEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, ok := n.state.get(s.SessionID)
+	st, ok := recordtest.Get(n.state, s.SessionID)
 	if !ok || st.ModelEffort != "" {
 		t.Fatalf("recorded %v, effort %q, want none", ok, st.ModelEffort)
 	}

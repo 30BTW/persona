@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -111,9 +112,9 @@ func TestFullAccessAutoApproveOnlyInLocalFullAccess(t *testing.T) {
 	wantCard(t, "remote runtime", n, fh, work)
 
 	n, fh, _, work = newBypassScriptPolicyTestNode(t, autoApprovePolicy, proto.ModeBypass, false)
-	st, _ := n.state.get(testThread)
+	st, _ := recordtest.Get(n.state, testThread)
 	st.Guest = []string{"kb_search"}
-	n.state.put(testThread, st)
+	recordtest.Put(n.state, testThread, st)
 	wantCard(t, "guest", n, fh, work)
 
 	n, fh, _, work = newBypassScriptPolicyTestNode(t, autoApprovePolicy, proto.ModeBypass, false)

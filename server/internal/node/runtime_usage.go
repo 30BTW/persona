@@ -50,10 +50,10 @@ func (n *Node) runtimeUsageReport(h *runtimeConn, params json.RawMessage, now ti
 	if !runtimeIDRe.MatchString(agent) || usagemeter.FileMetered(agent) {
 		return
 	}
-	st, _ := n.state.get(p.SessionID)
+	st, _ := n.state.Get(p.SessionID)
 	dir := ""
 	if dirs := n.usageDirs.p.Load(); dirs != nil { // a manager that keeps directories (usage_dirs.go)
-		cwd := st.Cwd
+		cwd := st.Cwd()
 		if cwd == "" && n.runtimes != nil {
 			if row, _, ok := n.runtimes.rowOf(p.SessionID); ok {
 				cwd = row.Cwd
@@ -63,7 +63,7 @@ func (n *Node) runtimeUsageReport(h *runtimeConn, params json.RawMessage, now ti
 		dirs.Want(dir)
 	}
 	n.runtimeUsage.Record(h.serial, p.SessionID, p.RequestID, now, p.TS, proto.UsageBucket{
-		Minute: minute.Unix(), Model: p.Model, Launcher: st.Launcher, Agent: agent, Dir: dir,
+		Minute: minute.Unix(), Model: p.Model, Launcher: st.Launcher(), Agent: agent, Dir: dir,
 		Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, Requests: 1,
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -438,7 +439,7 @@ esac
 		raw, _ := os.ReadFile(filepath.Join(dir, "stdin.jsonl"))
 		return strings.Count(string(raw), `"type":"user"`) == 1
 	})
-	st, _ := n.state.get(roundConversation)
+	st, _ := recordtest.Get(n.state, roundConversation)
 	if st.AppMode != "acceptEdits" || st.AppEffort != "high" {
 		t.Fatalf("fallback saved settings: %q %q", st.AppMode, st.AppEffort)
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -245,7 +246,7 @@ func TestAssistantCodexLiveChecklist(t *testing.T) {
 	n := codexTestNode(t)
 	p, conn, _ := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: "turn-1"}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: p.StartedWith().Cwd, OriginKnown: true})
 
 	notify := func(thread, plan string) {
 		n.codexNotified(conn, "turn/plan/updated", json.RawMessage(fmt.Sprintf(`{"threadId":%q,"turnId":"turn-1","plan":%s}`, thread, plan)))
@@ -323,7 +324,7 @@ func TestCodexAssistantInterruptClearsPersistedTasks(t *testing.T) {
 				t.Fatal(err)
 			}
 			tasks, observed := nowOf(p).Tasks, nowOf(p).TasksObserved
-			state, exists := n.state.get(p.ID())
+			state, exists := recordtest.Get(n.state, p.ID())
 			hubState, hubExists := hub[p.ID()]
 			if !exists || !hubExists || codexTaskProcess(n, p.ID()) != p || !p.Alive() {
 				t.Fatal("successful Stop lost the session or its live process")
@@ -1177,7 +1178,7 @@ func TestAssistantCodexTurnError(t *testing.T) {
 	cwd := t.TempDir()
 	p, _, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{Thread: testThread}, func(s *procNow) { s.ID = testThread })
 	n.processes.Register(testThread, "", p)
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 
 	turn := func(id string) {
 		f.push(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": id, "status": "inProgress"}}})
@@ -1475,7 +1476,7 @@ func TestVisitorCodexExcludesOwnerMemory(t *testing.T) {
 	if !strings.Contains(raw, `"mcp_servers.persona.tools.larkx_guest_reply.approval_mode":"approve"`) || strings.Count(raw, `approval_mode":"approve"`) != 1 {
 		t.Error("only the reviewed guest reply tool should be preapproved")
 	}
-	if st, ok := n.state.get(p.ID()); !ok || !st.Visitor {
+	if st, ok := recordtest.Get(n.state, p.ID()); !ok || !st.Visitor {
 		t.Error("thread published before its visitor mark")
 	}
 	n.noteModes(p.ID(), proto.ModeBypass, "")
@@ -1501,7 +1502,7 @@ func TestVisitorCodexRejectsUnsafeThread(t *testing.T) {
 			p, c, f := newFakeCodex(t, n, t.TempDir(), func(s *procNow) { s.Visitor = true })
 			id, method := "", "thread/start"
 			if reason == "owner" {
-				n.state.put(testThread, sessionState{Launcher: "codex", Cwd: "owner"})
+				recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: "owner"})
 			} else {
 				id, method = "other", "thread/resume"
 			}
@@ -1510,7 +1511,7 @@ func TestVisitorCodexRejectsUnsafeThread(t *testing.T) {
 			if err := n.openAssistantCodex(t.Context(), c, id, p.StartedWith().Cwd, id != ""); err == nil || p.ID() != "" {
 				t.Error("published unverified thread")
 			}
-			st, ok := n.state.get(testThread)
+			st, ok := recordtest.Get(n.state, testThread)
 			if st.Visitor || (reason == "owner" && (!ok || st.Cwd != "owner")) {
 				t.Error("overwrote existing ownership")
 			}

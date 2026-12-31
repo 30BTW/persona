@@ -184,7 +184,7 @@ func (n *Node) newDesktopSession(ctx context.Context, p runtimeStartParams) (*pr
 		return nil, desktop.NotSeeded(seedErr)
 	}
 	plan := p.PermissionMode == proto.ModePlan
-	n.state.recordDesktopStart(id, dir, s.UpdatedAt, plan, secgate.PlanThenOf(p.PermissionMode, p.PlanThen, proto.PermissionModes))
+	n.state.RecordDesktopStart(id, claudeDesktopLauncher, dir, s.UpdatedAt, plan, secgate.PlanThenOf(p.PermissionMode, p.PlanThen, proto.PermissionModes))
 	if launch != nil {
 		if err := launch.RecordLaunchSession(id); err != nil {
 			return nil, err
@@ -223,24 +223,24 @@ func (n *Node) resumeDesktopSession(ctx context.Context, p runtimeStartParams) (
 	if err != nil {
 		return nil, err
 	}
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return nil, err
 	}
-	st, known := n.state.get(id)
+	st, known := n.state.Get(id)
 	about := desktop.ReadIndex(n.home).About[id]
-	pending := known && st.Launcher == claudeDesktopLauncher && about.Local == ""
+	pending := known && st.Launcher() == claudeDesktopLauncher && about.Local == ""
 	if about.Local == "" && !pending {
 		return nil, desktop.UnknownSession()
 	}
-	s := desktop.NewSession(id, cmp.Or(about.Cwd, st.Cwd), about.Title, model, p.Effort, time.Now())
+	s := desktop.NewSession(id, cmp.Or(about.Cwd, st.Cwd()), about.Title, model, p.Effort, time.Now())
 	s.StartedByPersona, s.Capabilities = known, claudeDesktopCapabilities(claudeDesktopOpens)
 	if err := desktop.CheckProject(p.DesktopProjectID, s.Cwd, n.home); err != nil {
 		return nil, err
 	}
 	if pending { // a failed seed can leave its transcript before the start stamps the requested mode
 		if p.PermissionMode == proto.ModePlan {
-			n.state.confirmDesktopPlan(id, secgate.PlanThenOf(p.PermissionMode, p.PlanThen, proto.PermissionModes))
-		} else if path := n.transcriptPath(id); !st.DesktopImportPlan && path != "" {
+			n.state.ConfirmDesktopPlan(id, secgate.PlanThenOf(p.PermissionMode, p.PlanThen, proto.PermissionModes))
+		} else if path := n.transcriptPath(id); !st.DesktopImportPlan() && path != "" {
 			stampDesktopStart(p, id, path)
 		}
 	}
@@ -292,7 +292,7 @@ func (n *Node) ensureDesktopImport(ctx context.Context, id string) error {
 		return err
 	}
 	if n.state != nil {
-		if st, _ := n.state.get(id); st.DesktopImportPlan {
+		if st, _ := n.state.Get(id); st.DesktopImportPlan() {
 			if err := desktop.StampMode(n.transcriptPath(id), proto.ModePlan); err != nil {
 				return fmt.Errorf("could not set Claude Desktop plan mode: %w", err)
 			}

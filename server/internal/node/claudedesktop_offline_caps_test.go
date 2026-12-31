@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -150,7 +151,7 @@ func TestOfflineClaudeDesktopCapabilitiesRespectBoundaries(t *testing.T) {
 				n, home := testNode(t)
 				first, _ := useDesktopDirs(t)
 				cwd := mkdir(t, filepath.Join(home, "project"))
-				n.state.put(sidA, sessionState{Launcher: claudeDesktopLauncher, Cwd: cwd})
+				recordtest.Put(n.state, sidA, recordtest.Row{Launcher: claudeDesktopLauncher, Cwd: cwd})
 				tc.setup(t, home, first)
 				s := proto.Session{SessionID: sidA, Agent: "claude", Cwd: cwd, Status: proto.StatusOffline}
 				n.decorateClaudeDesktop(&s, desktop.ReadIndex(home), map[string]string{})

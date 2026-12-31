@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -58,7 +59,7 @@ func TestCodexAssistantStartSpeedPrecedesFirstTurn(t *testing.T) {
 				if registered || spare != nil {
 					t.Fatalf("refused start left a process: registered %t spare %p", registered, spare)
 				}
-				if _, known := n.state.get(testThread); known {
+				if _, known := recordtest.Get(n.state, testThread); known {
 					t.Fatal("refused start persisted a conversation")
 				}
 				for _, row := range n.assistantSessionsIn(nil) {
@@ -126,7 +127,7 @@ func TestAssistantServiceTierRefusesBeforeNormalization(t *testing.T) {
 			probedLaunchers(t, map[string]string{"claude": "claude"})
 			withFakeHub(t, n)
 			if tc.guest {
-				n.state.put(tc.id, sessionState{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
+				recordtest.Put(n.state, tc.id, recordtest.Row{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
 			}
 			id, err := n.admitAssistant(context.Background(), assistantMessage{id: tc.id, cwd: t.TempDir(), launcher: "claude", text: "hello", mode: proto.ModeBypass}, modelExecution{ServiceTier: "priority"})
 			if id != "" || refusalCode(err) != tc.code {

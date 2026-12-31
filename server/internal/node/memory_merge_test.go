@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
@@ -177,8 +178,8 @@ func TestOneMemoryLeavesGuestsAndHealthAlone(t *testing.T) {
 	n := newOneMemoryNode(t)
 	writeNote(t, n.private, "side.md", "from a side conversation\n", time.Time{})
 
-	n.state.put("guest-1", sessionState{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
-	n.state.put("room-1", sessionState{Launcher: "claude", Guest: []string{"meeting_lines"}, GuestKind: guestMeeting})
+	recordtest.Put(n.state, "guest-1", recordtest.Row{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
+	recordtest.Put(n.state, "room-1", recordtest.Row{Launcher: "claude", Guest: []string{"meeting_lines"}, GuestKind: guestMeeting})
 	for _, id := range []string{"guest-1", "room-1"} {
 		start, err := n.assistantCompactionSettings(id, n.cwd, "", assistantCompaction{profile: n.privateProfile})
 		if err != nil {
@@ -532,7 +533,7 @@ func BenchmarkMemoryMergeCheck(b *testing.B) {
 	home := b.TempDir()
 	b.Setenv("CLAUDE_CONFIG_DIR", "")
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
-	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: &stateFile{Sessions: map[string]sessionState{}}}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newRecords()}
 	cwd := filepath.Join(n.dir, "assistant")
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		b.Fatal(err)

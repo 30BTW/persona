@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -78,14 +81,14 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 	n, f, cwd, _ := codexWaitHerdr(t)
 	home := filepath.Dir(cwd)
 	s := startWaiting(t, n)
-	held := sessionState{DispatchReadonly: true, EnforceReadonlyRuntime: "r1", BoundaryConstraints: &proto.BoundaryConstraints{NoGitPushMerge: true}, RemoteAgent: true}
-	n.state.put(startThread, held) // the thread's record is there first: becoming the row's keeps what it restricts
+	held := recordtest.Row{DispatchReadonly: true, EnforceReadonlyRuntime: "r1", BoundaryConstraints: &proto.BoundaryConstraints{NoGitPushMerge: true}, RemoteAgent: true}
+	recordtest.Put(n.state, startThread, held) // the thread's record is there first: becoming the row's keeps what it restricts
 	var mu sync.Mutex
 	var pasted string
-	var saved sessionState
+	var saved recordtest.Row
 	var wrote []string // since the promotion
 	queued := make(chan struct{})
-	n.state.persist = func(id string, v sessionState) {
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) {
 		mu.Lock()
 		defer mu.Unlock()
 		if id == startThread {
@@ -96,15 +99,11 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 		}
 		if wrote = append(wrote, id); len(wrote) == 1 { // another writer comes while the promotion writes
 			go func() {
-				n.state.updateOrCreate("other", sessionState{}, func(v *sessionState) bool { v.Cwd = cwd; return true })
+				n.state.TakeOverCodex("other", "codex", cwd, "")
 				close(queued)
 			}()
 		}
-		if len(wrote) <= 2 && n.state.persistMu.TryLock() {
-			n.state.persistMu.Unlock()
-			t.Errorf("the write of %s lets others in", id)
-		}
-	}
+	})
 	f.after(func(c herdrCall) {
 		if str(c.Params["pane_id"]) != "w1:p2" {
 			return
@@ -142,12 +141,12 @@ func TestCodexFirstMessageFromTheApp(t *testing.T) {
 		t.Errorf("wrote %q, want the thread, its row, then the others", wrote)
 	}
 	mu.Unlock()
-	st, ok := n.state.get(startThread)
+	st, ok := recordtest.Get(n.state, startThread)
 	if !ok || st.Launcher != "codex" || st.Cwd != cwd || st.Pane != "w1:p2" {
 		t.Errorf("thread's record %+v", st)
 	}
 	mu.Lock()
-	for _, v := range []sessionState{st, saved} {
+	for _, v := range []recordtest.Row{st, saved} {
 		if !v.DispatchReadonly || v.EnforceReadonlyRuntime != "r1" || !v.BoundaryConstraints.Equal(held.BoundaryConstraints) || !v.RemoteAgent {
 			t.Errorf("the thread's record lost a restriction of %+v: stored %+v, sent %+v", held, st, saved)
 		}
@@ -403,7 +402,7 @@ func TestCodexWaitingRowAfterARestart(t *testing.T) {
 	n.openCodexWait(context.Background(), "w1:p2", cwd, "codex", "", modelExecution{}, time.Now(), "")
 	old := n.codexWaitOf("w1:p2")
 	n.mu.Lock()
-	n.panes = boundPanes(n.state.panes()) // what a new process has: the binding and the record only
+	n.panes = boundPanes(n.state.Panes()) // what a new process has: the binding and the record only
 	n.mu.Unlock()
 	rows := rowsIn(t, n, "w1:p2")
 	again := n.panes.View().WaitByID(old.ID())
@@ -453,7 +452,7 @@ func TestCodexWaitingRowGoesWithItsLostPane(t *testing.T) {
 	if _, err := request(t, n, "session.rename", map[string]any{"session_id": w.ID(), "title": "x"}); err == nil {
 		t.Fatal("renamed a row whose pane is gone")
 	}
-	st, _ := n.state.get(w.ID())
+	st, _ := recordtest.Get(n.state, w.ID())
 	if n.panes.View().WaitByID(w.ID()) != nil || boundTo(n, "w1:p2") != "" || n.readonlyReports.Make().Has(token) || st.Pane != "" {
 		t.Errorf("row waits %v, pane bound to %q, granted %v, saved as %q", n.panes.View().WaitByID(w.ID()) != nil, boundTo(n, "w1:p2"), n.readonlyReports.Make().Has(token), st.Pane)
 	}
@@ -589,15 +588,15 @@ func TestCodexWaitPromotionToARevokedGuest(t *testing.T) {
 	id := startWaiting(t, n).SessionID
 	w := n.panes.View().WaitByID(id)
 	n.state.RevokeGuest(startThread, guestMeeting, "")
-	saved := map[string]sessionState{}
-	n.state.persist = func(id string, v sessionState) { saved[id] = v }
+	saved := map[string]recordtest.Row{}
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) { saved[id] = v })
 	tok := bindReadonlyReport(t, n, "w1:p2", w.ID())
 	attached := n.attachCodexWait(t.Context(), w, startThread, "revoked target")
 	g, _ := n.readonlyReports.Make().Grant(tok)
 	if row, wrote := saved[w.ID()]; !attached || boundTo(n, "w1:p2") != startThread || g.Session() != startThread || len(saved) != 1 || !wrote || row.Pane != "" {
 		t.Errorf("attached %v, pane bound to %q, grant for %q, wrote %+v", attached, boundTo(n, "w1:p2"), g.Session(), saved)
 	}
-	if st, kept := n.state.get(startThread); kept {
+	if st, kept := recordtest.Get(n.state, startThread); kept {
 		t.Errorf("the revoked guest has a record again: %+v", st)
 	}
 }
@@ -606,10 +605,10 @@ func TestCodexWaitPromotionPreservesExistingTargetAndGrant(t *testing.T) {
 	n, _, _, _ := codexWaitHerdr(t)
 	id := startWaiting(t, n).SessionID
 	w := n.panes.View().WaitByID(id)
-	target := sessionState{Pane: "old", Launcher: "old", Cwd: "/old", SegmentRetired: true, RetiredAtEpoch: 7, MinSegmentEpoch: 5, SegmentOperation: "op", SegmentInputs: []string{"in"}, Compaction: &proto.Compaction{State: proto.CompactionDone}, IdleCompaction: &recordwire.IdleCompactionState{Tokens: 7}, AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 2}}, DiscussionLedger: "ledger", CodexGoalPause: &codexGoalPauseOwnership{Turn: "turn"}, AgyIdleUncompactable: &recordwire.AgyIdleMarker{}, AgyIdleCompacted: &recordwire.AgyIdleMarker{}, CreationID: "creation", Incarnation: "inc", TodoCreationID: "todo", StopCause: proto.StopUser, StopCauseAt: 11, RemoteAgent: true, Guest: []string{"kb_search"}, GuestKind: "meeting", GuestWebRead: new(bool), GuestRoomID: "room", RevokedGuestRoomID: "revoked", ExternalResume: true, LaunchTranscript: "transcript", StartOpID: "start", IsSubagent: true, ParentSessionID: "parent", ParentMachineID: "machine", SubagentOrigin: "origin"}
-	n.state.put(startThread, target)
-	saved := map[string]sessionState{}
-	n.state.persist = func(id string, v sessionState) { saved[id] = v }
+	target := recordtest.Row{Pane: "old", Launcher: "old", Cwd: "/old", SegmentRetired: true, RetiredAtEpoch: 7, MinSegmentEpoch: 5, SegmentOperation: "op", SegmentInputs: []string{"in"}, Compaction: &proto.Compaction{State: proto.CompactionDone}, IdleCompaction: &recordwire.IdleCompactionState{Tokens: 7}, AutomaticCompacts: []recordwire.AutomaticCompact{{AfterSeq: 2}}, DiscussionLedger: "ledger", CodexGoalPause: &recordwire.GoalPause{Turn: "turn"}, AgyIdleUncompactable: &recordwire.AgyIdleMarker{}, AgyIdleCompacted: &recordwire.AgyIdleMarker{}, CreationID: "creation", Incarnation: "inc", TodoCreationID: "todo", StopCause: proto.StopUser, StopCauseAt: 11, RemoteAgent: true, Guest: []string{"kb_search"}, GuestKind: "meeting", GuestWebRead: new(bool), GuestRoomID: "room", RevokedGuestRoomID: "revoked", ExternalResume: true, LaunchTranscript: "transcript", StartOpID: "start", IsSubagent: true, ParentSessionID: "parent", ParentMachineID: "machine", SubagentOrigin: "origin"}
+	recordtest.Put(n.state, startThread, target)
+	saved := map[string]recordtest.Row{}
+	recordtest.OnSave(n.state, func(id string, v recordtest.Row) { saved[id] = v })
 	tok := bindReadonlyReport(t, n, "w1:p2", w.ID())
 	listed := map[string]bool{w.ID(): true} // as a list being built holds it
 	seedLiveAgent(n, w.ID(), host.Agent{Agent: "codex", PaneID: w.Pane()})
@@ -617,14 +616,14 @@ func TestCodexWaitPromotionPreservesExistingTargetAndGrant(t *testing.T) {
 	if !n.attachCodexWait(t.Context(), w, startThread, "existing target") || !listed[w.ID()] || listed[startThread] {
 		t.Fatalf("waiting row did not promote, or the map a build holds was edited: %v", listed)
 	}
-	got, _ := n.state.get(startThread)
-	if got.SegmentRetired != target.SegmentRetired || got.RetiredAtEpoch != 7 || got.MinSegmentEpoch != 5 || got.SegmentOperation != "op" || !slices.Equal(got.SegmentInputs, target.SegmentInputs) || got.Compaction != target.Compaction || got.IdleCompaction != target.IdleCompaction || len(got.AutomaticCompacts) != 1 || got.DiscussionLedger != "ledger" || got.CodexGoalPause != target.CodexGoalPause || got.AgyIdleUncompactable != target.AgyIdleUncompactable || got.AgyIdleCompacted != target.AgyIdleCompacted || got.CreationID != "creation" || got.Incarnation != "inc" || got.TodoCreationID != "todo" || got.StopCause != proto.StopUser || got.StopCauseAt != 11 || !got.RemoteAgent || !slices.Equal(got.Guest, target.Guest) || got.GuestKind != "meeting" || got.GuestWebRead == nil || got.GuestRoomID != "room" || got.RevokedGuestRoomID != "revoked" || !got.ExternalResume || got.LaunchTranscript != "transcript" || got.StartOpID != "start" || !got.IsSubagent || got.ParentSessionID != "parent" || got.ParentMachineID != "machine" || got.SubagentOrigin != "origin" || got.Pane != "w1:p2" {
+	got, _ := recordtest.Get(n.state, startThread)
+	if got.SegmentRetired != target.SegmentRetired || got.RetiredAtEpoch != 7 || got.MinSegmentEpoch != 5 || got.SegmentOperation != "op" || !slices.Equal(got.SegmentInputs, target.SegmentInputs) || !reflect.DeepEqual(got.Compaction, target.Compaction) || !reflect.DeepEqual(got.IdleCompaction, target.IdleCompaction) || len(got.AutomaticCompacts) != 1 || got.DiscussionLedger != "ledger" || !reflect.DeepEqual(got.CodexGoalPause, target.CodexGoalPause) || !reflect.DeepEqual(got.AgyIdleUncompactable, target.AgyIdleUncompactable) || !reflect.DeepEqual(got.AgyIdleCompacted, target.AgyIdleCompacted) || got.CreationID != "creation" || got.Incarnation != "inc" || got.TodoCreationID != "todo" || got.StopCause != proto.StopUser || got.StopCauseAt != 11 || !got.RemoteAgent || !slices.Equal(got.Guest, target.Guest) || got.GuestKind != "meeting" || got.GuestWebRead == nil || got.GuestRoomID != "room" || got.RevokedGuestRoomID != "revoked" || !got.ExternalResume || got.LaunchTranscript != "transcript" || got.StartOpID != "start" || !got.IsSubagent || got.ParentSessionID != "parent" || got.ParentMachineID != "machine" || got.SubagentOrigin != "origin" || got.Pane != "w1:p2" {
 		t.Fatalf("promotion lost target state: %+v", got)
 	}
 	g, gok := n.readonlyReports.Make().Grant(tok)
 	pt, pok := saved[startThread]
 	pw, wok := saved[w.ID()]
-	if !gok || g.Session() != startThread || g.Pane() != "w1:p2" || !pok || !wok || pw.Pane != "" || pt.CreationID != "creation" || pt.TodoCreationID != "todo" || pt.StopCauseAt != 11 || pt.GuestKind != "meeting" || !pt.SegmentRetired || !pt.RemoteAgent || pt.Compaction != target.Compaction || !slices.Equal(pt.Guest, target.Guest) {
+	if !gok || g.Session() != startThread || g.Pane() != "w1:p2" || !pok || !wok || pw.Pane != "" || pt.CreationID != "creation" || pt.TodoCreationID != "todo" || pt.StopCauseAt != 11 || pt.GuestKind != "meeting" || !pt.SegmentRetired || !pt.RemoteAgent || !reflect.DeepEqual(pt.Compaction, target.Compaction) || !slices.Equal(pt.Guest, target.Guest) {
 		t.Fatalf("promotion grant=%+v ok=%v persistence target=%+v row=%+v", g, gok, pt, pw)
 	}
 }
@@ -687,7 +686,7 @@ func TestALookOfAnEndedConnectionEndsNoGrant(t *testing.T) {
 			old, f, w := waitingRow(t)
 			life, end := context.WithCancel(t.Context())
 			old.serveCtx = life
-			next := &Node{state: newState(), bin: old.bin}
+			next := &Node{state: newRecords(), bin: old.bin}
 			next.readonlyReports.Set(old.readonlyReports.Make())
 			end()
 			session := cmp.Or(tc.next, w.ID())
@@ -706,29 +705,12 @@ func TestALookOfAnEndedConnectionEndsNoGrant(t *testing.T) {
 	}
 }
 
-// Who finds the thread in the pane finds what its record allows: the two change under one lock.
-func TestAThreadIsNotInItsPaneBeforeItsRecord(t *testing.T) {
-	n, _, w := waitingRow(t)
-	n.state.update(w.ID(), func(v *sessionState) bool { v.DispatchReadonly = true; return true })
-	n.state.mu.Lock() // a reader of the records, with the promotion between its two changes if it lets anybody in
-	done := crossing(func() { n.attachCodexWait(t.Context(), w, startThread, "test") })
-	bound, recorded := n.panes.View().Session(w.Pane()), n.state.Sessions[startThread].DispatchReadonly
-	n.state.mu.Unlock()
-	<-done
-	if bound == startThread && !recorded {
-		t.Error("the pane was the thread's while its record had no restriction")
-	}
-	if st, _ := n.state.get(startThread); n.panes.View().Session(w.Pane()) != startThread || !st.DispatchReadonly {
-		t.Errorf("the pane is %q's, readonly %v", n.panes.View().Session(w.Pane()), st.DispatchReadonly)
-	}
-}
-
 func TestWaitPromotionWriteOrder(t *testing.T) {
 	const pane = "w1:p2"
 	waitID, thread := "wait-row", startThread
-	setup := func(t *testing.T, manual bool, seedRow bool, replaceWith *panes.Wait) (*stateFile, *panes.PaneBook, panes.GrantStore, *panes.Wait, *[]string) {
+	setup := func(t *testing.T, manual bool, seedRow bool, replaceWith *panes.Wait) (*record.Store, *panes.PaneBook, panes.GrantStore, *panes.Wait, *[]string) {
 		t.Helper()
-		s := newState()
+		s := newRecords()
 		var book panes.PaneBook
 		grants := new(Node).paneGrants()
 		w := panes.NewWait(waitID, pane, "", time.Time{}, manual, "")
@@ -737,14 +719,14 @@ func TestWaitPromotionWriteOrder(t *testing.T) {
 			book.AddWait(grants, replaceWith, "")
 		}
 		if seedRow {
-			s.Sessions[waitID] = sessionState{Launcher: "codex", Pane: pane, Cwd: "/w"}
+			recordtest.Set(s, waitID, recordtest.Row{Launcher: "codex", Pane: pane, Cwd: "/w"})
 		}
 		var order []string
-		s.persist = func(id string, _ sessionState) { order = append(order, id) }
+		recordtest.OnSave(s, func(id string, _ recordtest.Row) { order = append(order, id) })
 		return s, &book, grants, w, &order
 	}
-	run := func(s *stateFile, book *panes.PaneBook, grants panes.GrantStore, w *panes.Wait) bool {
-		return s.promoteWait(w, thread, func(promote func(*panes.PaneBook, panes.GrantStore, time.Time)) {
+	run := func(s *record.Store, book *panes.PaneBook, grants panes.GrantStore, w *panes.Wait) bool {
+		return s.PromoteWait(w, thread, func(promote func(*panes.PaneBook, panes.GrantStore, time.Time)) {
 			promote(book, grants, time.Now())
 		})
 	}
@@ -757,7 +739,7 @@ func TestWaitPromotionWriteOrder(t *testing.T) {
 		if got := *order; !slices.Equal(got, []string{thread, waitID}) {
 			t.Fatalf("writes = %v, want [%s %s]", got, thread, waitID)
 		}
-		if st, _ := s.get(waitID); st.Pane != "" {
+		if st, _ := recordtest.Get(s, waitID); st.Pane != "" {
 			t.Fatalf("wait row pane = %q, want cleared", st.Pane)
 		}
 	})

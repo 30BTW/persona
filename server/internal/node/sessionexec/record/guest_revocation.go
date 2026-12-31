@@ -32,10 +32,3 @@ func GuestRevocationCwd(explicit bool, explicitCwd, oldCwd, previousCwd string) 
 func GuestRevocationRoomKind(previousRoomKind, currentKind string) string {
 	return SpecificGuestKind(previousRoomKind, currentKind, "meeting")
 }
-
-// ShouldStampStartedAt reports whether a revocation must backfill a missing
-// start time. Only an explicit revocation of a zero-time row does so; ordinary
-// deletion never adds a time.
-func ShouldStampStartedAt(explicit bool, startedAtZero bool) bool {
-	return explicit && startedAtZero
-}

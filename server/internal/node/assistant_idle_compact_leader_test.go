@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,7 +22,7 @@ func TestIdleCompactionLeaderBeforeUnattendedDelivery(t *testing.T) {
 	n, p, sink := idleCompactFixture(t, func(v *procNow) { v.Model.IsMain, v.Model.IsLeader = false, true })
 	// An ongoing lead already has the manager-attested role and an aged idle clock from earlier
 	// deliveries (a brand-new lead cannot satisfy the idle gap on its first message, as with main).
-	n.state.update(p.ID(), func(st *sessionState) bool {
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool {
 		st.IsMain, st.IsLeader = false, true
 		a := *st.IdleCompaction
 		a.Policy, a.Tokens, a.Since = idleCompactPolicy, nowOf(p).Context, time.Now().Add(-time.Hour)
@@ -59,7 +60,7 @@ func TestIdleCompactionLeaderBeforeUnattendedDelivery(t *testing.T) {
 // leader gate: the role is manager-authoritative (Inbox and ordinary side chats stay out).
 func TestIdleCompactionPolicyAloneDoesNotAdmitSideChat(t *testing.T) {
 	n, p, sink := idleCompactFixture(t)
-	n.state.update(p.ID(), func(st *sessionState) bool { st.IsMain, st.IsLeader = false, false; return true })
+	recordtest.Edit(n.state, p.ID(), func(st *recordtest.Row) bool { st.IsMain, st.IsLeader = false, false; return true })
 	// Direct gate call with a policy but no leader attestation, mirroring the ctx value node.go builds.
 	ctx := context.WithValue(t.Context(), idleCompactionInputKey{}, idleCompactionInput{
 		At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceSupervision},
@@ -94,7 +95,7 @@ func TestLeaderCompactWindowRPC(t *testing.T) {
 	if envValue(nowOf(p).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "400000" || nowOf(p).CompactIdleAt != 300_000 {
 		t.Fatalf("leader start env/idle: env=%v idle=%d", nowOf(p).Cmd.Env, nowOf(p).CompactIdleAt)
 	}
-	st, _ := f.n.state.get(out.SessionID)
+	st, _ := recordtest.Get(f.n.state, out.SessionID)
 	if st.IsMain || !st.IsLeader || st.MainCompactWindow != 400_000 {
 		t.Fatalf("leader record: %+v", st)
 	}

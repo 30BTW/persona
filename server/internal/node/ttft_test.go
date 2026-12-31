@@ -109,7 +109,7 @@ func TestTurnTTFTTrackerRawRuntimeAnnotation(t *testing.T) {
 
 func TestLiveReplyHooksMeasureTTFT(t *testing.T) {
 	const sid = "11111111-0000-4000-8000-000000000011"
-	n := &Node{state: &stateFile{Sessions: map[string]sessionState{}}}
+	n := &Node{state: newRecords()}
 	n.liveTurnHook(hookInput{HookEventName: "UserPromptSubmit", SessionID: sid, PromptID: "prompt-1"})
 	displayRaw, _ := json.Marshal(displayInput{
 		HookEventName: "MessageDisplay",

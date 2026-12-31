@@ -57,7 +57,7 @@ func blobFixture(t *testing.T) (*Node, proto.GitBlobRequest) {
 	writeFile(t, filepath.Join(repo, "spec.pdf"), "%PDF-1.4 committed")
 	runPullGit(t, repo, "add", ".")
 	runPullGit(t, repo, "commit", "-m", "one")
-	return &Node{home: repo, state: newState()}, proto.GitBlobRequest{Cwd: repo, Path: "spec.pdf", Rev: "HEAD"}
+	return &Node{home: repo, state: newRecords()}, proto.GitBlobRequest{Cwd: repo, Path: "spec.pdf", Rev: "HEAD"}
 }
 
 // Without a user cache folder, converted copies and old versions go to folders of this process's own, never to the

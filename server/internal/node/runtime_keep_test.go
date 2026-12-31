@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -116,7 +117,7 @@ func TestBoundQuietAgyAssistantsKeepsActiveLogicalSegmentsAndStaysFailClosedForM
 	n, _ := runtimeNode(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	assistant := func(id string) {
-		n.state.put(id, sessionState{Launcher: agyAgent, Cwd: t.TempDir(), RuntimeAssistant: true})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: agyAgent, Cwd: t.TempDir(), RuntimeAssistant: true})
 	}
 	var rows []proto.Session
 	addRow := func(id string, age time.Duration) {

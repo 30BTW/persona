@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -18,7 +19,7 @@ import (
 func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	n, p, sink := idleCompactFixture(t)
 	n.idleCompactWait = 25 * time.Millisecond
-	st, _ := n.state.get(p.ID())
+	st, _ := recordtest.Get(n.state, p.ID())
 	since := st.IdleCompaction.Since
 	a, b := net.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -73,7 +74,7 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the refused relay retained the main-chat send locks")
 	}
-	st, _ = n.state.get(p.ID())
+	st, _ = recordtest.Get(n.state, p.ID())
 	if !st.IdleCompaction.Attempted || !st.IdleCompaction.Since.Equal(since) ||
 		st.Compaction == nil || st.Compaction.State != proto.CompactionRunning {
 		t.Fatalf("bounded delivery changed the idle interval or ended the real compaction: %+v", st)
@@ -96,7 +97,7 @@ func TestIdleCompactionRelayWaitIsBoundedAndRetryable(t *testing.T) {
 	if code := refusalCode(call()); code != "compacting" {
 		t.Fatalf("same once_id retry while compacting: %q", code)
 	}
-	st, _ = n.state.get(p.ID())
+	st, _ = recordtest.Get(n.state, p.ID())
 	if !st.IdleCompaction.Attempted || !st.IdleCompaction.Since.Equal(since) {
 		t.Fatal("a repeated relay consumed another attempt or reset the idle clock")
 	}

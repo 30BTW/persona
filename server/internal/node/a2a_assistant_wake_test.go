@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -73,7 +74,7 @@ func TestNodeA2AWakeIdleReleasedAssistantConversation(t *testing.T) {
 		}
 
 		// After an explicit user stop, A2A must refuse rather than auto-wake.
-		n.state.stopped(sid, proto.StopUser)
+		n.state.Stopped(sid, proto.StopUser)
 		if err := host.peer.Notify("runtime.sessions", map[string]any{
 			"sessions": []map[string]any{{
 				"session_id": sid,
@@ -104,7 +105,7 @@ func TestNodeA2AWakeIdleReleasedAssistantConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := "11111111-2222-4333-8444-555555555555"
-		n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd})
 		projDir := filepath.Join(n.home, ".claude", "projects", n.assistantProject())
 		if err := os.MkdirAll(projDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -122,11 +123,11 @@ func TestNodeA2AWakeIdleReleasedAssistantConversation(t *testing.T) {
 		}
 
 		// User-stopped headless assistant must be refused.
-		n.state.stopped(id, proto.StopUser)
+		n.state.Stopped(id, proto.StopUser)
 		if n.a2aIdleSession(context.Background(), id, true, false) {
 			t.Fatal("user-stopped headless assistant was accepted by a2aIdleSession(wake=true)")
 		}
-		n.state.stopped(id, proto.StopIdle)
+		n.state.Stopped(id, proto.StopIdle)
 		if !n.a2aIdleSession(context.Background(), id, true, false) {
 			t.Fatal("idle-stopped headless assistant was rejected by a2aIdleSession(wake=true)")
 		}

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -173,10 +174,9 @@ func TestToolVisibilityRuntimeDiscoveryAndHooks(t *testing.T) {
 		{session: "unknown"},
 		{session: sid},
 	} {
-		n.state.updateOrCreate(tc.session, sessionState{}, func(st *sessionState) bool {
-			st.ModelSource = modelhttp.Source{Role: tc.role, Routine: tc.routine}
-			return true
-		})
+		st := recordtest.Of(n.state, tc.session)
+		st.ModelSource = modelhttp.Source{Role: tc.role, Routine: tc.routine}
+		recordtest.Put(n.state, tc.session, st)
 		got := n.normalizeMCPQuery(assistantwire.MCPToolsQuery{SessionID: wireids.SessionID(tc.session), ModelSourceKnown: true, ModelSourceRoutine: "rt_from_model_arguments"})
 		if got.ModelSourceKnown != tc.known || got.ModelSourceRoutine != tc.want {
 			t.Fatalf("node-owned attestation for %+v = %+v", tc, got)
@@ -878,9 +878,7 @@ func TestOpeningToolsOfferedAgainstOldRevision(t *testing.T) {
 	// Replace the row directly: state.put merges an existing opening (keeping a captured list), not the frozen
 	// "still lacks tools" fixture this test needs.
 	setOpening := func(id string, opening *record.OpeningRecord) {
-		n.state.mu.Lock()
-		defer n.state.mu.Unlock()
-		n.state.Sessions[id] = sessionState{Launcher: "claude", Cwd: t.TempDir(), Opening: opening}
+		recordtest.Set(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), Opening: opening})
 	}
 	register := func(id string) {
 		n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude"}))
@@ -893,7 +891,7 @@ func TestOpeningToolsOfferedAgainstOldRevision(t *testing.T) {
 	if !pinned || list != "tools-v1" {
 		t.Fatalf("openingTools = %q, pinned=%v, want tools-v1 pinned", list, pinned)
 	}
-	if st, _ := n.state.get(firstID); st.Opening.ToolList() != "tools-v1" || st.Opening.Revision() != 1 {
+	if st, _ := recordtest.Get(n.state, firstID); st.Opening.ToolList() != "tools-v1" || st.Opening.Revision() != 1 {
 		t.Fatalf("opening record not recorded: %+v", st.Opening)
 	}
 
@@ -904,12 +902,12 @@ func TestOpeningToolsOfferedAgainstOldRevision(t *testing.T) {
 		t.Fatalf("setup revision=%d list=%q", current.Revision(), current.ToolList())
 	}
 	setOpening(staleID, current)
-	n.state.saveOpeningTools(staleID, 1, "stale-list", "stale-digest")
-	if st, _ := n.state.get(staleID); st.Opening.Revision() != 2 || st.Opening.ToolList() != "" {
+	n.state.SaveOpeningTools(staleID, 1, "stale-list", "stale-digest")
+	if st, _ := recordtest.Get(n.state, staleID); st.Opening.Revision() != 2 || st.Opening.ToolList() != "" {
 		t.Fatalf("stale offer changed refreshed record: rev=%d list=%q", st.Opening.Revision(), st.Opening.ToolList())
 	}
-	n.state.saveOpeningTools(staleID, 2, "current-list", "current-digest")
-	if st, _ := n.state.get(staleID); st.Opening.ToolList() != "current-list" || st.Opening.ListDigest("") != "current-digest" {
+	n.state.SaveOpeningTools(staleID, 2, "current-list", "current-digest")
+	if st, _ := recordtest.Get(n.state, staleID); st.Opening.ToolList() != "current-list" || st.Opening.ListDigest("") != "current-digest" {
 		t.Fatalf("current revision not recorded: %+v", st.Opening)
 	}
 }

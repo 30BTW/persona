@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -209,7 +210,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if leadDeclared != 400_000 || leadIdle != 300_000 || !leadCompactable {
 		t.Fatalf("leader after 1M turn (310k tokens): declared=%d idle=%d compactable=%v, want 400000 300000 true", leadDeclared, leadIdle, leadCompactable)
 	}
-	if st, _ := f.n.state.get(leadID); st.IsMain || st.MainCompactWindow != 400_000 {
+	if st, _ := recordtest.Get(f.n.state, leadID); st.IsMain || st.MainCompactWindow != 400_000 {
 		t.Fatalf("leader state: IsMain=%v MainCompactWindow=%d, want false 400000", st.IsMain, st.MainCompactWindow)
 	}
 	if got := f.n.sessionAutoCompactThreshold(leadID, "customcc", 1_000_000); got != 400_000 {
@@ -234,7 +235,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	if envValue(nowOf(afterLead).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW") != "" || afterIdle != 750_000 {
 		t.Fatalf("after removing window: AUTO=%q idle=%d, want empty and 750000", envValue(nowOf(afterLead).Cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"), afterIdle)
 	}
-	if st, _ := f.n.state.get(leadID); st.MainCompactWindow != 0 {
+	if st, _ := recordtest.Get(f.n.state, leadID); st.MainCompactWindow != 0 {
 		t.Fatalf("state MainCompactWindow = %d after removing window, want 0", st.MainCompactWindow)
 	}
 
@@ -305,7 +306,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 	coldPath := filepath.Join(coldCwd, coldID+".jsonl")
 	writeFile(t, coldPath, `{"type":"user","message":{"role":"user","content":"previous turn"}}`+"\n")
 	f.n.localTranscripts.Paths().SetNow(coldID, coldPath)
-	f.n.state.put(coldID, sessionState{Launcher: "customcc", Cwd: coldCwd, ConfigDir: "default", OriginKnown: true})
+	recordtest.Put(f.n.state, coldID, recordtest.Row{Launcher: "customcc", Cwd: coldCwd, ConfigDir: "default", OriginKnown: true})
 	if err := f.n.assistantCompact(context.Background(), coldID, false); err != nil {
 		t.Fatalf("cold assistantCompact on PATH launcher: %v", err)
 	}

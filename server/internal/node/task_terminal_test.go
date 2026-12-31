@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -37,7 +38,7 @@ func taskTerminalFixture(t *testing.T) (*Node, *fakeHerdr, devicewire.TaskTermin
 	if target.Process == "" {
 		t.Skip("the platform does not expose a process start identity")
 	}
-	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: target.PaneID})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, Pane: target.PaneID})
 	n.bindPaneSeen(target.PaneID, sidA, time.Now)
 	f.reply("session.snapshot", taskTerminalSnapshot(target, cwd, "eligible"))
 	taskTerminalForeground(f, target.PID)
@@ -96,7 +97,7 @@ func askTaskTerminalClose(t *testing.T, n *Node, target devicewire.TaskTerminal)
 // of a Herdr terminal ends them, after any other the next scan ends the grants.
 func staysBound(t *testing.T, n *Node, pane string, grants ...string) {
 	t.Helper()
-	if st, _ := n.state.get(sidA); boundTo(n, pane) != sidA || st.Pane != pane || st.ReclaimedHerdr {
+	if st, _ := recordtest.Get(n.state, sidA); boundTo(n, pane) != sidA || st.Pane != pane || st.ReclaimedHerdr {
 		t.Fatalf("%s is bound to %q, record in %q, reclaimed: %v", pane, boundTo(n, pane), st.Pane, st.ReclaimedHerdr)
 	}
 	if slices.ContainsFunc(grants, func(grant string) bool { return !n.readonlyReports.Make().Has(grant) }) {

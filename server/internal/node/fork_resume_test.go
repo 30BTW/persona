@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -60,7 +61,7 @@ func TestBranchOfAnOutsideSessionResumesOnItsLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, _ := n.state.get(newID)
+	st, _ := recordtest.Get(n.state, newID)
 	if st.Launcher != "own" || st.ConfigDir != profile || st.Cwd != cwd {
 		t.Fatalf("the branch keeps launcher %q, profile %q, directory %q; want own, %s, %s", st.Launcher, st.ConfigDir, st.Cwd, profile, cwd)
 	}
@@ -106,7 +107,7 @@ func TestBranchThatCannotResumeSaysWhy(t *testing.T) {
 	screen := "➜  project . /home/me/.persona/agent-start-1.sh && true " + branch[:24] + "\n" + branch[24:] + "\n" +
 		"No conversation found with session ID: " + branch + "\n➜  project "
 	n, f, _, cwd := handTypedSession(t, "own", screen)
-	n.state.put(branch, sessionState{Launcher: "own", Cwd: cwd})
+	recordtest.Put(n.state, branch, recordtest.Row{Launcher: "own", Cwd: cwd})
 	n.freshForks = map[string]bool{branch: true}
 	_, err := request(t, n, "session.send", map[string]any{"session_id": branch, "text": "go on"})
 	code, data := refusalOf(t, err)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -62,7 +63,7 @@ func missingPaneNode(t *testing.T) (*Node, *missingPaneHost, host.Agent) {
 		afterFailure: &host.Layout{}, failure: fmt.Errorf("terminal operation: %w", &herdr.Error{Code: "pane_not_found", Message: "pane w1:p1 not found"})}
 	n.hosts = host.NewRegistry(h)
 	provenanceHerdr(n)
-	n.state.put(sidA, sessionState{Launcher: "cc", Pane: a.PaneID})
+	recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "cc", Pane: a.PaneID})
 	seedLiveAgent(n, sidA, a)
 	return n, h, a
 }

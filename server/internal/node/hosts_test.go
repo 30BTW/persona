@@ -43,7 +43,7 @@ func (h *bareHost) PaneEnv() string                                            {
 func TestCloseOnHostThatCannotCloseSendsNothing(t *testing.T) {
 	h := &bareHost{kind: host.Orca}
 	n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "orca:t1:l1"}}, nil),
-		state: newState()}
+		state: newRecords()}
 	err := n.close(context.Background(), "s1")
 	if !errors.Is(err, host.ErrUnsupported) || !strings.HasPrefix(err.Error(), "unsupported") {
 		t.Fatalf("close = %v, want unsupported", err)

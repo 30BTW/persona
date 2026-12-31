@@ -154,7 +154,7 @@ func (s *StateDirty) MissingClaudeDirs(known []string) []string {
 	return missing
 }
 
-// transientNodeStateKeys are node-local sessionState fields not stored in db.NodeSession.
+// transientNodeStateKeys are node-local session record fields not stored in db.NodeSession.
 var transientNodeStateKeys = map[string]bool{
 	"is_leader": true, "main_compact_window": true,
 	"style_instructions": true, "supervision_instructions": true, "supervision_role": true,
@@ -166,7 +166,7 @@ var transientNodeStateKeys = map[string]bool{
 	"codex_start_tier":    true, "guest_web_read": true,
 }
 
-// StateMatchesRemote compares local vs remote sessionState JSON, ignoring transient fields and UTC/microsecond timestamp formatting.
+// StateMatchesRemote compares local vs remote session record JSON, ignoring transient fields and UTC/microsecond timestamp formatting.
 func StateMatchesRemote(localJSON, remoteJSON []byte) bool {
 	if bytes.Equal(localJSON, remoteJSON) {
 		return true

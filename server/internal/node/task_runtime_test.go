@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -28,7 +29,7 @@ func TestTaskExecutionResumesRuntimeOwnedConversation(t *testing.T) {
 		{"session_id": uuid, "cwd": dir, "started_by_persona": true, "status": "idle"},
 	}})
 	waitFor(t, "runtime task listed", func() bool { _, _, ok := n.runtimes.rowOf(id); return ok })
-	if _, ok := n.state.get(id); ok {
+	if _, ok := recordtest.Get(n.state, id); ok {
 		t.Fatal("fixture must exercise runtime-only state")
 	}
 	var sendError error
@@ -67,17 +68,17 @@ func TestTaskExecutionResumesRuntimeOwnedConversation(t *testing.T) {
 	hello := assistantRuntimeHello()
 	hello["runtime"], hello["name"], hello["launcher"] = "other-runtime", "Other", "other-agent"
 	other := dialRuntime(t, n, hello)
-	stored, _ := n.state.get(id)
+	stored, _ := recordtest.Get(n.state, id)
 	stale := stored
 	stale.Launcher = "other-agent"
-	n.state.put(id, stale)
+	recordtest.Put(n.state, id, stale)
 	if err := send(id, dir, ""); err == nil || !strings.Contains(err.Error(), "context differs") {
 		t.Fatalf("inherited stale runtime owner accepted: %v", err)
 	}
 	if len(host.got("session.send")) != 8 || len(other.got("session.send")) != 0 || len(other.got("session.start")) != 0 {
 		t.Fatal("owner mismatch delivered or replaced the conversation")
 	}
-	n.state.put(id, stored)
+	recordtest.Put(n.state, id, stored)
 	if err := send("session-gone", dir, "dsh"); err == nil || !strings.Contains(err.Error(), "is gone") {
 		t.Fatalf("missing runtime conversation was not refused before delivery: %v", err)
 	}
@@ -91,11 +92,7 @@ func TestTaskExecutionResumesRuntimeOwnedConversation(t *testing.T) {
 	// A known runtime without authoritative execution metadata is uncertain, not a confirmed missing session.
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{}})
 	waitFor(t, "runtime list cleared", func() bool { _, _, ok := n.runtimes.rowOf(id); return !ok })
-	n.state.persistMu.Lock()
-	n.state.mu.Lock()
-	delete(n.state.Sessions, id)
-	n.state.mu.Unlock()
-	n.state.persistMu.Unlock()
+	n.state.AbandonStart(id)
 	if err := send(id, dir, "dsh"); err == nil || strings.Contains(err.Error(), "is gone") || len(host.got("session.send")) != 9 {
 		t.Fatalf("uncertain runtime ownership was treated as gone or sent without validation: %v", err)
 	}

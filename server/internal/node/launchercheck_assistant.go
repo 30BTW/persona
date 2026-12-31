@@ -127,8 +127,8 @@ func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked s
 	}
 	selected := ""
 	if conversation != "" {
-		if st, ok := n.state.get(conversation); ok {
-			selected = st.ConfigDir
+		if st, ok := n.state.Get(conversation); ok {
+			selected = st.ConfigDir()
 		}
 		if selected == "" {
 			if ref, ok := n.Assistants().Current(conversation); ok {

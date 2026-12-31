@@ -23,6 +23,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit/tuisubmittest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -33,14 +34,14 @@ func TestTUIQueuedOwnerMessagesSurviveReplacement(t *testing.T) {
 		t.Skip("interactive Claude Code uses a Unix terminal")
 	}
 	policy := prompts.RenderSupervisionInstructions()
-	for name, st := range map[string]sessionState{
+	for name, st := range map[string]recordtest.Row{
 		"code mode": {SupervisionInstructions: prompts.RenderCodeModeGuidance()},
 		"main":      {SupervisionInstructions: policy, SupervisionRole: assistantwire.SupervisionRoleMain},
 		"leader":    {SupervisionInstructions: prompts.WithCodeModeGuidance(policy), SupervisionRole: assistantwire.SupervisionRoleLeader},
 		"side":      {SupervisionInstructions: policy, SupervisionRole: assistantwire.SupervisionRoleSide},
 	} {
 		t.Run(name, func(t *testing.T) {
-			n := &Node{state: &stateFile{Sessions: map[string]sessionState{sidA: st}}}
+			n := &Node{state: recordtest.New(map[string]recordtest.Row{sidA: st})}
 			tuisubmittest.CheckReplacement(t, func(ctx context.Context, owner, text string) string {
 				return n.tuiOwnerInput(context.WithValue(ctx, tuiOwnerInputKey{}, owner), testProc(agentexec.ProcessStart{ID: sidA}), text)
 			}, func(ctx context.Context, path string, j *tuisubmit.InputJournal, pane tuisubmit.InputPane, replay [][]byte, lines <-chan []byte, typeText func(string) error) {
@@ -63,7 +64,7 @@ func TestTUIQueuedOwnerMessagesSurviveReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer n.stopAssistant(id)
-		n.state.update(id, func(st *sessionState) bool { st.TaskID = map[bool]string{true: "task"}[task]; return task })
+		recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.TaskID = map[bool]string{true: "task"}[task]; return task })
 		params["session_id"], params["supervision_instructions"] = id, policy
 		raw, _ := json.Marshal(params)
 		if _, err := n.handleMethod(t.Context(), method, raw); err != nil {
@@ -82,7 +83,7 @@ func TestTUIOwnerInputsAcrossStopExitAndFallback(t *testing.T) {
 	setup := func(t *testing.T) (*Node, *tuisubmittest.Session, func(context.Context, *tuisubmittest.Bridge)) {
 		n, _ := testNode(t)
 		s := tuisubmittest.NewSession(t, sidA, n.tuiInputPath(sidA))
-		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: t.TempDir(), RuntimeAssistant: true})
+		recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: t.TempDir(), RuntimeAssistant: true})
 		return n, s, func(ctx context.Context, k *tuisubmittest.Bridge) {
 			b := &tuiBridge{spec: tuiSpec{Session: sidA, ConfigDirs: []string{k.Config}}, out: tuisubmit.NewStream(tuisubmittest.Notices(k)), stderr: io.Discard,
 				dir: t.TempDir(), tr: tuisubmit.NewTranslator(), inputJournal: k.Journal, inputPane: k.Pane, replayInputs: k.Replay, typeText: k.TypeText}
@@ -322,7 +323,7 @@ func TestCompactingAStoppedConversationKeepsInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	transcript := filepath.Join(n.assistantConfigPath(st.ConfigDir), "projects", nodeassistant.W122GuestClaudeProjectName(cwd), id+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
 		t.Fatal(err)
@@ -595,7 +596,7 @@ func checkStopBeforeWrite(t *testing.T, cooldown bool) {
 		if p.StartedWith().InputJournal != path {
 			t.Errorf("the bridge of an interactive start tracks %q, want %q", p.StartedWith().InputJournal, path)
 		}
-		at, _ := n.state.stopped(id, proto.StopUser)
+		at, _ := n.state.Stopped(id, proto.StopUser)
 		return at
 	}, func(method string, raw []byte) error {
 		if method == "session.send" && !cooldown {
@@ -607,13 +608,13 @@ func checkStopBeforeWrite(t *testing.T, cooldown bool) {
 			if cooldown {
 				tuiCooldown.Hold("no tmux", time.Now().Add(tuiRetryAfter))
 			}
-			n.state.update(id, func(st *sessionState) bool { st.RuntimeAssistant = true; return true })
+			recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.RuntimeAssistant = true; return true })
 		}
 		return err
 	}, func() string {
 		row := proto.Session{SessionID: id, Status: proto.StatusIdle}
 		n.decorateAssistantExitError(&row)
-		if st, _ := n.state.get(id); !st.StopCause.UserStopped() {
+		if st, _ := recordtest.Get(n.state, id); !st.StopCause.UserStopped() {
 			return "it no longer counts as stopped"
 		}
 		return row.TurnError

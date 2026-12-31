@@ -6,6 +6,7 @@ import (
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 )
 
 // A resident node keeps headless conversations across a hub restart/reconnect (docs/operations/hub-restart.md "Chats
@@ -145,7 +146,7 @@ func (n *Node) persistAdoptedTasks(adopted []*nodeassistant.Process) {
 
 // takeStoppedTasks are the conversations stopped while no record of theirs was at hand. Nothing is taken once n handed its
 // conversations over: the next connection reads it.
-func (n *Node) takeStoppedTasks() (stopped []assistantLaunch) {
+func (n *Node) takeStoppedTasks() (stopped []recordwire.AssistantLaunch) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.assistantState.recoveryClosed {

@@ -20,15 +20,15 @@ func (n *Node) beginAutomaticCompact(id string) {
 		return
 	}
 	end := f.End()
-	n.state.beginAutomaticCompact(id, end.To, end.History)
+	n.state.BeginAutomaticCompact(id, end.To, end.History)
 }
 
 func (n *Node) finishAutomaticCompact(id string, success bool) {
 	if n.state == nil {
 		return
 	}
-	st, _ := n.state.get(id)
-	if !record.PendingAutomaticCompacts(st.AutomaticCompacts) {
+	st, _ := n.state.Get(id)
+	if !record.PendingAutomaticCompacts(st.AutomaticCompacts()) {
 		return
 	}
 	if success {
@@ -38,7 +38,7 @@ func (n *Node) finishAutomaticCompact(id string, success bool) {
 			n.automaticCompactItems(id, f, nil)
 		}
 	}
-	n.state.finishAutomaticCompact(id)
+	n.state.FinishAutomaticCompact(id)
 }
 
 // automaticCompactItems projects the existing auto trigger for every transcript
@@ -48,8 +48,8 @@ func (n *Node) automaticCompactItems(id string, f *transcript.File, items []prot
 		return items
 	}
 	history := f.End().History
-	st, _ := n.state.get(id)
-	for _, r := range st.AutomaticCompacts {
+	st, _ := n.state.Get(id)
+	for _, r := range st.AutomaticCompacts() {
 		if r.Boundary != "" || r.History != history {
 			continue
 		}
@@ -58,9 +58,9 @@ func (n *Node) automaticCompactItems(id string, f *transcript.File, items []prot
 			return page, more
 		}
 		if boundary := nodeassistant.FindCompactBoundary(r.AfterSeq, fetchPage); boundary != "" {
-			n.state.bindAutomaticCompact(id, r.AfterSeq, history, boundary)
+			n.state.BindAutomaticCompact(id, r.AfterSeq, history, boundary)
 		}
 	}
-	st, _ = n.state.get(id)
-	return assistant.TagAutomaticCompactItems(items, st.AutomaticCompacts, history)
+	st, _ = n.state.Get(id)
+	return assistant.TagAutomaticCompactItems(items, st.AutomaticCompacts(), history)
 }

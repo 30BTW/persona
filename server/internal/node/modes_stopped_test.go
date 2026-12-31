@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -53,7 +54,7 @@ func TestStaleSessionFileDoesNotHijackAnotherSessionsPane(t *testing.T) {
 	}
 	writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
-	n.state.put(sidA, sessionState{
+	recordtest.Put(n.state, sidA, recordtest.Row{
 		Launcher:        "claude",
 		Cwd:             cwd,
 		StartedAt:       time.Now().Add(-time.Hour),
@@ -336,7 +337,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		mustNoErr(t, os.MkdirAll(cwd, 0o755))
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
-		n.state.put(sidA, sessionState{
+		recordtest.Put(n.state, sidA, recordtest.Row{
 			Launcher:        "claude",
 			Cwd:             cwd,
 			StartedAt:       time.Now().Add(-time.Hour),
@@ -345,8 +346,8 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		})
 
 		// A pick of all three is one write: no saved record holds only a part of it.
-		var saved []sessionState
-		n.state.persist = func(_ string, st sessionState) { saved = append(saved, st) }
+		var saved []recordtest.Row
+		recordtest.OnSave(n.state, func(_ string, st recordtest.Row) { saved = append(saved, st) })
 		_, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "model": "claude-sonnet-4-5", "effort": "low", "permission_mode": "acceptEdits"})
 		mustNoErr(t, err)
 		if len(saved) != 1 || saved[0].AppMode != "acceptEdits" || saved[0].AppEffort != "low" || saved[0].Model != "claude-sonnet-4-5" {
@@ -416,7 +417,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		mustNoErr(t, os.MkdirAll(cwd, 0o755))
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
-		n.state.put(sidA, sessionState{
+		recordtest.Put(n.state, sidA, recordtest.Row{
 			Launcher:  "claude",
 			Cwd:       cwd,
 			Model:     "claude-opus-4-6",
@@ -428,7 +429,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		if str(ans["applied"]) != "resume" || ans["changed"] != true {
 			t.Fatalf("answer = %+v, want applied=resume changed=true", ans)
 		}
-		if st, _ := n.state.get(sidA); st.Model != "" {
+		if st, _ := recordtest.Get(n.state, sidA); st.Model != "" {
 			t.Fatalf("st.Model = %q after picking default on plain claude launcher, want empty", st.Model)
 		}
 		if r := n.fillResume(sidA, resumed{}); r.execution.Model != "" {
@@ -447,7 +448,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 			BaseURL:     "https://gateway.example.com/v1",
 			SonnetModel: "route/sonnet",
 		}})
-		n.state.put(sidA, sessionState{
+		recordtest.Put(n.state, sidA, recordtest.Row{
 			Launcher:  "gw",
 			Cwd:       cwd,
 			Model:     "route/prev",
@@ -462,7 +463,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		if code, _ := refusalOf(t, err); code != "assistant_model_unresolved" {
 			t.Fatalf("refusal code = %q (err=%v), want assistant_model_unresolved", code, err)
 		}
-		if st, _ := n.state.get(sidA); st.Model != "route/prev" {
+		if st, _ := recordtest.Get(n.state, sidA); st.Model != "route/prev" {
 			t.Fatalf("st.Model = %q after refusal, want unchanged route/prev", st.Model)
 		}
 
@@ -471,7 +472,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		if err != nil || str(ansMapped["applied"]) != "resume" {
 			t.Fatalf("mapped sonnet = %+v, %v; want applied=resume", ansMapped, err)
 		}
-		if st, _ := n.state.get(sidA); st.Model != "route/sonnet" {
+		if st, _ := recordtest.Get(n.state, sidA); st.Model != "route/sonnet" {
 			t.Fatalf("st.Model = %q after mapped sonnet, want route/sonnet", st.Model)
 		}
 
@@ -480,7 +481,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		if err != nil || str(ans["applied"]) != "resume" {
 			t.Fatalf("explicit default = %+v, %v; want applied=resume", ans, err)
 		}
-		if st, _ := n.state.get(sidA); st.Model != "" {
+		if st, _ := recordtest.Get(n.state, sidA); st.Model != "" {
 			t.Fatalf("st.Model = %q after explicit default, want empty", st.Model)
 		}
 	})
@@ -494,7 +495,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		}
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
-		n.state.put(sidA, sessionState{
+		recordtest.Put(n.state, sidA, recordtest.Row{
 			Launcher:  "claude",
 			Cwd:       cwd,
 			FreshFork: true,
@@ -539,7 +540,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		}
 		writeTranscript(t, home, cwd, sidA, time.Now().Add(-time.Hour),
 			`{"type":"user","timestamp":"2026-01-01T00:00:00Z","permissionMode":"default","message":{"role":"user","content":"hi"}}`)
-		n.state.put(sidA, sessionState{
+		recordtest.Put(n.state, sidA, recordtest.Row{
 			Launcher:  "claude",
 			Cwd:       cwd,
 			Pane:      "w1:p1",
@@ -592,10 +593,10 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 		if str(ans["applied"]) != "resume" {
 			t.Fatalf("applied = %q, want resume", str(ans["applied"]))
 		}
-		if n.state.ownsLaunch(sidA) {
+		if n.state.OwnsLaunch(sidA) {
 			t.Fatalf("external stopped transcript was marked as Persona-owned")
 		}
-		if _, isPersona := n.state.personaStart(sidA); isPersona {
+		if _, isPersona := n.state.PersonaStart(sidA); isPersona {
 			t.Fatalf("external stopped transcript appeared as personaStart")
 		}
 		r := n.fillResume(sidA, resumed{})

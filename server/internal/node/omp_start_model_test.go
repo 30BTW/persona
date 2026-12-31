@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -45,7 +46,7 @@ func TestOmpStartUsesSelectedModel(t *testing.T) {
 				t.Fatalf("launch: %v, want %s", got, want)
 			}
 			s := result["session"].(map[string]any)
-			st, ok := n.state.get(s["session_id"].(string))
+			st, ok := recordtest.Get(n.state, s["session_id"].(string))
 			if !ok || st.Launcher != "omp" || st.Model != tc.model || s["requested_model"] != tc.model {
 				t.Fatalf("model in start record %q and response %v, want %q", st.Model, s["requested_model"], tc.model)
 			}
@@ -192,7 +193,7 @@ func TestOmpRuntimeKeepsItsOwnModelCatalog(t *testing.T) {
 func TestOmpResumeKeepsRecordedModel(t *testing.T) {
 	const id = "01b10000-0000-7000-8000-000000000034"
 	n, f, _, cwd, _ := stoppedOmpForStart(t, id)
-	n.state.put(id, sessionState{Launcher: "omp", Model: "vendor/saved", Cwd: cwd})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "omp", Model: "vendor/saved", Cwd: cwd})
 	got, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "resume_session_id": id})
 	if err != nil {
 		t.Fatal(err)
@@ -243,7 +244,7 @@ func TestOmpStartUsesSelectedModelOnOrca(t *testing.T) {
 				t.Fatalf("orca start command = %q, want %q", captured, want)
 			}
 			s := result["session"].(map[string]any)
-			st, ok := n.state.get(s["session_id"].(string))
+			st, ok := recordtest.Get(n.state, s["session_id"].(string))
 			if !ok || st.Launcher != "omp" || st.Model != tc.model || s["requested_model"] != tc.model {
 				t.Fatalf("model in start record %q and response %v, want %q", st.Model, s["requested_model"], tc.model)
 			}

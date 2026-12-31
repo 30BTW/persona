@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -35,7 +36,7 @@ func TestGuestDeleteWaitsForTheRoomsProcess(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.state.put(room, sessionState{Launcher: "claude", Cwd: dir, Guest: []string{"meeting_lines"}, GuestKind: guestMeeting})
+	recordtest.Put(n.state, room, recordtest.Row{Launcher: "claude", Cwd: dir, Guest: []string{"meeting_lines"}, GuestKind: guestMeeting})
 
 	// The room's process: on SIGTERM it takes a moment, then appends its last line, as Claude Code does.
 	cmd := exec.Command("/bin/sh", "-c", `trap 'sleep 0.3; printf "{\"type\":\"last-prompt\"}\n" >> "$F"; exit 0' TERM; echo ready; while :; do sleep 0.05; done`)

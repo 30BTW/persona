@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -108,7 +109,7 @@ func TestANewClaudeTurnGetsItsOwnStaleWindow(t *testing.T) {
 	})
 	stdin.p = p
 	n.processes.Register(p.ID(), "", p)
-	n.state.put(p.ID(), sessionState{Launcher: p.StartedWith().Launcher, Cwd: cwd})
+	recordtest.Put(n.state, p.ID(), recordtest.Row{Launcher: p.StartedWith().Launcher, Cwd: cwd})
 
 	const message = "a new question"
 	if _, err := n.admitAssistant(t.Context(), assistantMessage{id: p.ID(), cwd: cwd, launcher: p.StartedWith().Launcher, text: message, mode: nowOf(p).Mode}); err != nil {

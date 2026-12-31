@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -212,7 +213,7 @@ func (n *Node) cursorAssistantRoute(id, launcher string) (*runtimeConn, bool) {
 		if n.isCursorACPSession(id) {
 			isSession = true
 		} else if n.state != nil {
-			if st, ok := n.state.get(id); ok && st.Launcher == cursorAgent {
+			if st, ok := n.state.Get(id); ok && st.Launcher() == cursorAgent {
 				isSession = true
 			}
 		}
@@ -267,8 +268,8 @@ func (h nodeCursorBridgeHost) IsSessionDispatchReadonly(sessionID string) bool {
 	if h.n.state == nil || sessionID == "" {
 		return false
 	}
-	st, ok := h.n.state.get(sessionID)
-	return ok && st.DispatchReadonly
+	st, ok := h.n.state.Get(sessionID)
+	return ok && st.DispatchReadonly()
 }
 func (h nodeCursorBridgeHost) VerifyMCPAssistantLineage(workerPID int, assistantSessionID string) bool {
 	boundID, rt, ok := h.n.mcpAssistantOf(workerPID, nil, parentPID, assistantSessionID)
@@ -285,17 +286,17 @@ func (h nodeCursorBridgeHost) CursorAssistantSessionCwd(sessionID string) string
 	if h.n.state == nil {
 		return ""
 	}
-	st, _ := h.n.state.get(sessionID)
-	return st.Cwd
+	st, _ := h.n.state.Get(sessionID)
+	return st.Cwd()
 }
 func (h nodeCursorBridgeHost) IsAuthoritativeCursorAssistantSession(sessionID string) bool {
 	if !h.n.cursorACPEnabled() || h.n.state == nil || !cursor.IsAuthoritativeAssistantID(sessionID) {
 		return false
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	st, ok := h.n.state.get(sessionID)
-	return ok && st.RuntimeAssistant && (st.Launcher == "" || st.Launcher == cursorAgent) &&
-		strings.TrimSpace(st.Pane) == "" && st.Origin != originInbox && len(st.Guest) == 0 && st.GuestKind == "" && st.GuestRoomID == ""
+	st, ok := h.n.state.Get(sessionID)
+	return ok && st.RuntimeAssistant() && (st.Launcher() == "" || st.Launcher() == cursorAgent) &&
+		strings.TrimSpace(st.Pane()) == "" && st.Origin() != originInbox && len(st.Guest()) == 0 && st.GuestKind() == "" && st.GuestRoomID() == ""
 }
 
 func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *runtimeConn, id, cwd, launcher, text string, images []proto.Image, mode, effort string, execution modelExecution, isMain, callerModeExplicit bool, origin string, originKnown bool, selected []assistantskills.Entry) (string, error) {
@@ -308,13 +309,13 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 	}); err != nil {
 		return "", err
 	}
-	var st sessionState
+	var st record.View
 	if id != "" && n.state != nil {
-		if st, _ = n.state.get(id); !st.RuntimeAssistant {
+		if st, _ = n.state.Get(id); !st.RuntimeAssistant() {
 			return "", fmt.Errorf("session %s is not a Cursor assistant conversation", id)
 		}
 	}
-	if cwd == "" && st.Cwd == "" {
+	if cwd == "" && st.Cwd() == "" {
 		if id != "" {
 			if row, _, ok := n.runtimes.rowOf(id); ok && row.Cwd != "" {
 				cwd = row.Cwd
@@ -344,7 +345,7 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 	}
 	startedNew := false
 	fixed, _ := nodeassistant.ReadPreparedInstructions(cwd, true)
-	effOpening, nextOpening, _ := nodeassistant.ResolveExecutionOpening(id != "", st.Opening, false, record.NewOpeningInputs(fixed, "", "", "", ""))
+	effOpening, nextOpening, _ := nodeassistant.ResolveExecutionOpening(id != "", st.Opening(), false, record.NewOpeningInputs(fixed, "", "", "", ""))
 	effFixed, _, _, _, _ := effOpening.Parts()
 	if id == "" {
 		startParams := map[string]any{"cwd": cwd, "assistant_bind_self": true}
@@ -368,7 +369,7 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 		t.Opened(id)
 		defer n.execution().Writes().Take(id)()
 		if n.state != nil {
-			n.state.startCursor(id, cmp.Or(launcher, cursorAgent), cwd, model, eff, mode, callerModeExplicit, isMain, sendOrigin{origin: origin, known: originKnown}, execution, nextOpening)
+			n.state.StartCursor(id, cmp.Or(launcher, cursorAgent), cwd, model, eff, mode, callerModeExplicit, isMain, recordwire.SendOrigin{Origin: origin, Known: originKnown}, execution.Source, execution.FollowsSetting, nextOpening)
 		}
 		if mode != "" || eff != "" {
 			n.noteModes(id, mode, eff)
@@ -386,7 +387,7 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 		return "", err
 	}
 	live = nodeassistant.JoinInstructionRemainderAndPolicy(prompts.RenderRuntimeInstructionRemainder(remainder), live)
-	if startedNew || st.AwaitingFirstMessage {
+	if startedNew || st.AwaitingFirstMessage() {
 		if inst := n.runtimeInstructionsWithTools(cwd, n.memoryForUse(cwd), false); inst != "" {
 			live = strings.TrimSpace(inst + "\n" + live)
 		}
@@ -406,7 +407,7 @@ func (n *Node) sendCursorInput(ctx context.Context, t nodeassistant.Target, h *r
 	}
 	commit()
 	if n.state != nil {
-		n.state.cursorDelivered(id, cmp.Or(launcher, cursorAgent), cwd, mode, callerModeExplicit, isMain, nextOpening)
+		n.state.CursorDelivered(id, cmp.Or(launcher, cursorAgent), cwd, mode, callerModeExplicit, isMain, nextOpening)
 	}
 	if res.Queued() {
 		markSendQueued(ctx)

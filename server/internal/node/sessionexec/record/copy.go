@@ -1,4 +1,3 @@
-//persona:layer library
 package record
 
 import (

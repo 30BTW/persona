@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -27,15 +28,14 @@ func (n *Node) recordRunning(id string) {
 	n.mu.Lock()
 	delete(n.freshForks, id) // a branch seen running has run, whichever way it started (a Resume as well as a message)
 	n.mu.Unlock()
-	n.state.observeRunning(id, now)
+	n.state.ObserveRunning(id, now)
 }
 
-// ranAtEvery: how often a running Agent's RanAt is written; restartWindow: how long before this node started an Agent
+// restartWindow: how long before this node started an Agent
 // may last have been seen running for its end to count as the restart's (markInterruptedIn). A quick restart or upgrade
 // falls inside it; a machine that was off for longer leaves the cause unknown.
 const (
-	ranAtEvery    = 5 * time.Minute
-	restartWindow = 2 * ranAtEvery
+	restartWindow = 2 * record.RanAtEvery
 )
 
 // Verify the exact revision sent by state.put before changing the terminal or consuming a resume. wrote gets it before that check.
@@ -43,38 +43,41 @@ func (n *Node) saveStopCause(ctx context.Context, id string, cause proto.StopCau
 	if cause == proto.StopUser {
 		n.noteAgyStopped(id) // an agy pane's conversation is listed as stopped next (agystopped.go)
 	}
-	at, was := n.state.stopped(id, cause)
+	at, was := n.state.Stopped(id, cause)
 	for _, f := range wrote {
 		f(at, was)
 	}
-	if _, _, known := n.state.stopStamp(id); (at == 0 && !known) || n.peer == nil {
+	if _, _, known := n.state.StopStamp(id); (at == 0 && !known) || n.peer == nil {
 		return nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, stateLoadTimeout)
 	defer cancel()
-	saved := stopReadback{id: id}
+	var saved struct {
+		Sessions record.StateBatch `json:"sessions"`
+	}
 	err := n.peer.Call(cctx, "state.load", map[string]string{"stop_session_id": id}, &saved)
-	localCause, localAt, localFound := n.state.stopStamp(id)
-	if err != nil || !saved.found || at == 0 || saved.cause != cause || saved.at != at ||
+	savedCause, savedAt, found := saved.Sessions.StopStamp(id)
+	localCause, localAt, localFound := n.state.StopStamp(id)
+	if err != nil || !found || at == 0 || savedCause != cause || savedAt != at ||
 		!localFound || localCause != cause || localAt != at {
 		n.logf("session %s: stop_not_saved err=%v found=%t saved=%s@%d want=%s@%d local=%s@%d",
-			short(id), err, saved.found, saved.cause, saved.at, cause, at, localCause, localAt)
+			short(id), err, found, savedCause, savedAt, cause, at, localCause, localAt)
 		return refusal("stop_not_saved", "The stop state could not be saved. Nothing was started, stopped or closed; try again.", nil)
 	}
 	return nil
 }
 
 func (n *Node) stopCause(id string) proto.StopCause {
-	st, _ := n.state.get(id)
-	return st.StopCause
+	st, _ := n.state.Get(id)
+	return st.StopCause()
 }
 
 // codexHistoryStopCause reports the stop provenance for a resumable Codex history row. Any saved state (including an
 // explicit user stop or a previously consumed resume) is authoritative; only an idle, unowned Codex App thread Persona
 // never owned before whose rollout ended its turn cleanly is eligible for supervised resume (#13772).
 func (n *Node) codexHistoryStopCause(id string, src codexSource, m quickMeta, resumable bool) proto.StopCause {
-	if st, ok := n.state.get(id); ok {
-		return st.StopCause
+	if st, ok := n.state.Get(id); ok {
+		return st.StopCause()
 	}
 	if resumable && codexAppOriginIn(src, nil) && src.path != "" && m.turnClosed && !m.turnOpen {
 		return proto.StopTaskCompleted
@@ -85,8 +88,8 @@ func (n *Node) codexHistoryStopCause(id string, src codexSource, m quickMeta, re
 // effectiveStopCause returns stopCause, or StopTaskCompleted for an idle, unowned Codex App thread that Persona has
 // never owned before and that is eligible for terminal recovery right now.
 func (n *Node) effectiveStopCause(id string) proto.StopCause {
-	if st, ok := n.state.get(id); ok {
-		return st.StopCause
+	if st, ok := n.state.Get(id); ok {
+		return st.StopCause()
 	}
 	src, ok := n.codexSource(id)
 	if !ok || src.path == "" || !codexAppOriginIn(src, nil) {
@@ -112,7 +115,7 @@ func (n *Node) noteGatewayRunning(s *proto.Session) {
 		return
 	}
 	defer release()
-	n.state.observeGatewayRun(s.SessionID, s.PaneID, s.UpdatedAt)
+	n.state.ObserveGatewayRun(s.SessionID, s.PaneID, s.UpdatedAt)
 }
 
 // noteGatewayStop requires both a live observation after the recognized error and the original, retained Persona
@@ -143,7 +146,7 @@ func (n *Node) noteGatewayStop(s *proto.Session) {
 	if !kept {
 		return
 	}
-	n.state.stopAfterGateway(s.SessionID, pane.PaneID, s.UpdatedAt, cause)
+	n.state.StopAfterGateway(s.SessionID, pane.PaneID, s.UpdatedAt, cause)
 }
 
 // Called again under the session's recovery lock: a cached assistant row must not
@@ -174,9 +177,9 @@ func (n *Node) supervisorResumeAllowed(id, mode, launcher string) error {
 			"look again in %s, or check its terminal.", sessionexec.ResumeSettle), map[string]any{"retryable": true})
 	}
 	if cause == proto.StopUsageLimit || cause == proto.StopTransientError {
-		st, _ := n.state.get(id)
+		st, _ := n.state.Get(id)
 		pane, kept := n.keptPane(id)
-		if !kept || st.Pane != pane.PaneID {
+		if !kept || st.Pane() != pane.PaneID {
 			return refusal("resume_not_allowed", "The original terminal was closed or changed; use the owner's Resume.", nil)
 		}
 	}
@@ -193,6 +196,6 @@ func (n *Node) noteResumeFailed(id string, err error) {
 	if _, live := n.agent(id); live {
 		return
 	}
-	n.state.stopped(id, proto.StopResumeFailed)
+	n.state.Stopped(id, proto.StopResumeFailed)
 	n.logf("session %s: the assistant's resume failed: %v", short(id), err)
 }

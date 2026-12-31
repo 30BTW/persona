@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -274,17 +274,9 @@ func TestWindowsSeedRetryWithoutFollower(t *testing.T) {
 			count("thread/queue/add", 0)
 			restart := func() {
 				t.Helper()
-				saved, _ := n.state.get(s.SessionID)
-				data, err := json.Marshal(saved)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var restored sessionState
-				if err := json.Unmarshal(data, &restored); err != nil {
-					t.Fatal(err)
-				}
-				n.state = newState()
-				n.state.merge(map[string]sessionState{s.SessionID: restored})
+				saved, _ := recordtest.Get(n.state, s.SessionID)
+				n.state = newRecords()
+				recordtest.Put(n.state, s.SessionID, saved)
 			}
 			restart()
 			retry := func() error { return n.send(t.Context(), s.SessionID, "hello", nil, sendOpts{}) }
@@ -315,7 +307,7 @@ func TestWindowsSeedRetryWithoutFollower(t *testing.T) {
 			if err := retry(); err == nil {
 				t.Fatal("sent with unconfirmed settings after restart")
 			}
-			if got, _ := n.state.get(s.SessionID); got.DesktopSeedRetry == nil || *got.DesktopSeedRetry {
+			if got, _ := recordtest.Get(n.state, s.SessionID); got.DesktopSeedRetry == nil || *got.DesktopSeedRetry {
 				t.Fatal("acknowledged write lost its verification-only state")
 			}
 			count("thread/queue/add", 0)
@@ -335,7 +327,7 @@ func TestWindowsSeedRetryWithoutFollower(t *testing.T) {
 			}
 			count("thread/start", 1)
 			count("thread/queue/add", 1)
-			if got, _ := n.state.get(s.SessionID); got.DesktopSeedRetry != nil || got.DesktopPendingModel != "" || got.DesktopPendingEffort != "" {
+			if got, _ := recordtest.Get(n.state, s.SessionID); got.DesktopSeedRetry != nil || got.DesktopPendingModel != "" || got.DesktopPendingEffort != "" {
 				t.Fatal("verified settings still pending")
 			}
 		})

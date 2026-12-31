@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -38,7 +39,7 @@ func TestAssistantResumeUsesCurrentDefaultUnlessModeExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != "auto" {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != "auto" {
 		t.Fatalf("legacy manager lost its previous mode; state=%+v", st)
 	}
 	f.n.stopAssistantProcess(started.SessionID)
@@ -49,7 +50,7 @@ func TestAssistantResumeUsesCurrentDefaultUnlessModeExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != proto.ModeBypass || st.AppModeExplicit {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != proto.ModeBypass || st.AppModeExplicit {
 		t.Fatalf("legacy mode %q overrode the current default; state=%+v", st.AppMode, st)
 	}
 
@@ -60,7 +61,7 @@ func TestAssistantResumeUsesCurrentDefaultUnlessModeExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != proto.ModeBypass {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != proto.ModeBypass {
 		t.Fatalf("live process changed with the default; state=%+v", st)
 	}
 
@@ -74,7 +75,7 @@ func TestAssistantResumeUsesCurrentDefaultUnlessModeExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != "plan" || !st.AppModeExplicit {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != "plan" || !st.AppModeExplicit {
 		t.Fatalf("current default overrode the explicit conversation mode; state=%+v", st)
 	}
 }
@@ -103,7 +104,7 @@ func TestSessionSendDoesNotMarkFallbackModeExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppModeExplicit {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppModeExplicit {
 		t.Fatalf("fallback mode %q was pinned as an explicit choice; state=%+v", st.AppMode, st)
 	}
 }
@@ -132,7 +133,7 @@ func TestAssistantExplicitStartModeSurvivesDefaultResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, started.SessionID)
-	if st, _ := f.n.state.get(started.SessionID); st.AppMode != "plan" || !st.AppModeExplicit {
+	if st, _ := recordtest.Get(f.n.state, started.SessionID); st.AppMode != "plan" || !st.AppModeExplicit {
 		t.Fatalf("explicit start did not survive resume; state=%+v", st)
 	}
 }
@@ -160,7 +161,7 @@ func TestNonClaudeStoppedResumeKeepsLegacyMode(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := n.state.get("session-paseo-default"); st.AppMode != proto.ModeDefault || st.AppModeExplicit {
+	if st, _ := recordtest.Get(n.state, "session-paseo-default"); st.AppMode != proto.ModeDefault || st.AppModeExplicit {
 		t.Fatalf("start did not retain the legacy inherited mode: %+v", st)
 	}
 	if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
@@ -189,7 +190,7 @@ func TestNonClaudeStoppedResumeKeepsLegacyMode(t *testing.T) {
 	if resumed.Mode != proto.ModeDefault {
 		t.Fatalf("stopped non-Claude resume mode = %q, want saved %q; send=%s", resumed.Mode, proto.ModeDefault, sends[1])
 	}
-	if st, _ := n.state.get("session-paseo-default"); st.AppMode != proto.ModeDefault {
+	if st, _ := recordtest.Get(n.state, "session-paseo-default"); st.AppMode != proto.ModeDefault {
 		t.Fatalf("manager default replaced the saved non-Claude mode: %+v", st)
 	}
 }
@@ -337,7 +338,7 @@ func TestClaudeRuntimeExplicitModeSurvivesStoppedResume(t *testing.T) {
 	if resumed.Mode != proto.ModePlan {
 		t.Fatalf("explicit runtime mode = %q, want %q; send=%s", resumed.Mode, proto.ModePlan, sends[1])
 	}
-	if st, _ := n.state.get(id); !st.AppModeExplicit {
+	if st, _ := recordtest.Get(n.state, id); !st.AppModeExplicit {
 		t.Fatalf("explicit runtime choice was not persisted: %+v", st)
 	}
 }
@@ -351,7 +352,7 @@ func TestClaudeNewConversationPermissionModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.idle(t, id)
-			st, ok := f.n.state.get(id)
+			st, ok := recordtest.Get(f.n.state, id)
 			if !ok || st.AppMode != mode {
 				t.Fatalf("persisted mode: %+v", st)
 			}

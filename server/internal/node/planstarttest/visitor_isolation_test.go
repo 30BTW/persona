@@ -627,7 +627,7 @@ func TestVisitorAssistantIsolationReloadAndOwnerParity(t *testing.T) {
 		Visitor bool `json:"visitor"`
 	}
 	if json.Unmarshal(rawSaved, &persisted) != nil || !persisted.Visitor {
-		t.Fatalf("persisted sessionState for %s missing visitor=true: %s", visID, rawSaved)
+		t.Fatalf("persisted session record for %s missing visitor=true: %s", visID, rawSaved)
 	}
 
 	// 3. Owner assistant start on the exact same node adopts/runs with owner built-ins and auto-memory intact.

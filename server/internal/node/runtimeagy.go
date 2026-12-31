@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -319,7 +320,7 @@ func (agyRuntime) limitTurn(ctx context.Context, n *Node, h *runtimeConn, sid, l
 }
 
 // recordStart persists an explicit Antigravity mode because the companion keeps it in memory only.
-func (agyRuntime) recordStart(n *Node, h *runtimeConn, s *proto.Session, p runtimeStartParams, start acceptedStart) {
+func (agyRuntime) recordStart(n *Node, h *runtimeConn, s *proto.Session, p runtimeStartParams, start recordwire.AcceptedStart) {
 	if s == nil || s.SessionID == "" || n.state == nil {
 		return
 	}
@@ -328,21 +329,21 @@ func (agyRuntime) recordStart(n *Node, h *runtimeConn, s *proto.Session, p runti
 	if src.Role != "" {
 		src = sourceSession(src, s.SessionID)
 	}
-	if p.Resume == "" && p.PermissionMode == "" && !managedAgy && !start.dispatch && src.Role == "" && !start.hasTaskInstructions {
+	if p.Resume == "" && p.PermissionMode == "" && !managedAgy && !start.Dispatch && src.Role == "" && !start.HasTaskInstructions {
 		return
 	}
-	start.launcher, start.cwd, start.dispatch = cmp.Or(p.Launcher, s.Launcher, agyAgent), cmp.Or(s.Cwd, p.Cwd), start.dispatch || p.EnforceReadonly
+	start.Launcher, start.Cwd, start.Dispatch = cmp.Or(p.Launcher, s.Launcher, agyAgent), cmp.Or(s.Cwd, p.Cwd), start.Dispatch || p.EnforceReadonly
 	if p.Resume != "" {
-		n.state.acceptAgyResume(s.SessionID, start, src)
+		n.state.AcceptAgyResume(s.SessionID, start, src)
 		return
 	}
-	mode, degraded, asked := runtimeextras.AgyStartModeDecision(start.runtime != "", p.PermissionMode, s.PermissionMode)
+	mode, degraded, asked := runtimeextras.AgyStartModeDecision(start.Runtime != "", p.PermissionMode, s.PermissionMode)
 	if asked {
 		s.AutoDegraded = s.AutoDegraded || degraded
 		n.setAutoDegraded(s.SessionID, degraded)
 	}
-	start.model, start.effort, start.remote = modelswitch.RuntimeStartModel(h.agent(), p.Model, s.Model, start.insteadModel, start.keepDefaultModel), cmp.Or(s.Effort, p.Effort), h.remoteAgent()
-	n.state.acceptAgyStart(s.SessionID, start, mode, asked, degraded, src, managedAgy)
+	start.Model, start.Effort, start.Remote = modelswitch.RuntimeStartModel(h.agent(), p.Model, s.Model, start.InsteadModel, start.KeepDefaultModel), cmp.Or(s.Effort, p.Effort), h.remoteAgent()
+	n.state.AcceptAgyStart(s.SessionID, start, mode, asked, degraded, src, managedAgy)
 }
 
 // listed: a session whose turn was cut sends its queue once the companion lists it again.

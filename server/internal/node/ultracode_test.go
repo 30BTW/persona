@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -297,7 +299,7 @@ func TestHerdrUltracodeRunsQueuedRequestAfterTheTurn(t *testing.T) {
 	for time.Now().Before(until) {
 		n.mu.Lock()
 		u := n.ultracodeLocked(sidA)
-		done := u.Value != nil && *u.Value && u.pending == nil && !u.applying
+		done := u.Value != nil && bool(*u.Value) && u.pending == nil && !u.applying
 		n.mu.Unlock()
 		if done {
 			return
@@ -309,7 +311,7 @@ func TestHerdrUltracodeRunsQueuedRequestAfterTheTurn(t *testing.T) {
 
 func TestUltracodeRefusesAssistantAndOtherAgents(t *testing.T) {
 	n, f, home := herdrNode(t)
-	n.state.put(sidA, sessionState{Cwd: filepath.Join(home, ".persona", "assistant")})
+	recordtest.Put(n.state, sidA, recordtest.Row{Cwd: filepath.Join(home, ".persona", "assistant")})
 	if err := requestUltra(t, n, true); err == nil {
 		t.Fatal("assistant accepted ultracode")
 	}
@@ -327,7 +329,7 @@ func TestUltracodeOwnStartupDoesNotSwallowExternalResume(t *testing.T) {
 	n.beginUltracodeProcess(sidA, false, true, time.Now().Add(-time.Second))
 	n.mu.Lock()
 	u := n.ultracodeLocked(sidA)
-	u.Value, u.At = ultraBool(true), time.Now()
+	u.Value, u.At = new(recordwire.UltracodeSwitch(true)), time.Now()
 	n.mu.Unlock()
 	n.ultracodeHook(sockRequest{}, hookInput{SessionID: sidA, HookEventName: "SessionStart", Source: "resume"})
 	n.mu.Lock()
@@ -417,7 +419,7 @@ func TestUltracodeDismissLostWithBlockedToggleReturnsPartial(t *testing.T) {
 	lostAt := time.Now().UTC()
 	n.mu.Lock()
 	u := n.ultracodeLocked(sidA)
-	u.LostAt = &lostAt
+	u.LostAt = &recordwire.UltracodeLoss{Time: lostAt}
 	u.LostDismissed = false
 	n.mu.Unlock()
 	_, err := request(t, n, "session.ultracode", map[string]any{"session_id": sidA, "ultracode": true, "dismiss_lost": true})

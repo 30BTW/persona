@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -588,9 +589,9 @@ type codexCLI struct{ plainCLI }
 func (c codexCLI) owner(m paneSend) paneOwner {
 	return codexSend{paneSend: m, waitsForPaste: c.n.codexPaste.Waits}
 }
-func (codexCLI) live(r *listedPane) liveRow                 { return &codexPaneRow{listedPane: r} }
-func (codexCLI) resumable() bool                            { return true }
-func (codexCLI) restored(s *proto.Session, st sessionState) { showReadonlyAsPlan(s, st) }
+func (codexCLI) live(r *listedPane) liveRow                { return &codexPaneRow{listedPane: r} }
+func (codexCLI) resumable() bool                           { return true }
+func (codexCLI) restored(s *proto.Session, st record.View) { showReadonlyAsPlan(s, st) }
 func (c codexCLI) toolLoop(s *proto.Session, pass *listRound) {
 	s.ToolLoop = c.n.toolLoopOfIn(s.SessionID, pass)
 }
@@ -724,7 +725,7 @@ func (r *codexPaneRow) decorated() {
 	// terminal's rollout can supersede its launch choice, never a reply's model.
 	if s, at := &r.s, r.meta.codexModelSwitchAt; s.CodexRoute == codexdaemon.RouteTerminal && s.RequestedModel != nil &&
 		!at.IsZero() && s.Model == r.meta.model && s.Model != *s.RequestedModel {
-		if st, ok := r.n.state.personaStart(r.id); ok && !at.Before(st.StartedAt) {
+		if st, ok := r.n.state.PersonaStart(r.id); ok && !at.Before(st.StartedAt()) {
 			model := r.meta.model
 			s.RequestedModel = &model
 		}

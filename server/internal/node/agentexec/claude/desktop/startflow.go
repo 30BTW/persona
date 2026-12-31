@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,16 +85,6 @@ func CheckProject(projectID, cwd, home string) error {
 		return refusal("claude_desktop_project_mismatch", "The session directory is outside the selected Claude Desktop directory project.")
 	}
 	return nil
-}
-
-// PlanTransition is the pure resume plan-state transition. The asked-then is
-// already resolved through the node's permission table. It returns the new
-// plan flag, the merged PlanThen and whether the persisted row changed. The
-// node record operation applies it under the record lock.
-func DesktopNewPlanTransition(currentPlan bool, currentThen, askedThen string) (plan bool, then string, changed bool) {
-	then = cmp.Or(askedThen, currentThen)
-	changed = !currentPlan || currentThen != then
-	return true, then, changed
 }
 
 // KeepsSessions reports whether the desktop app keeps Claude Code sessions on

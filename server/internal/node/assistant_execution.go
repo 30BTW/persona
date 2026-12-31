@@ -52,7 +52,7 @@ func (n *Node) assistantExecution(ctx context.Context, id string) proto.Assistan
 				out.State = proto.ExecutionOffline
 			}
 		} else {
-			if n.state.isLoading() {
+			if n.state.IsLoading() {
 				return out
 			}
 			out.State, out.Source, out.StopCause = proto.ExecutionStopped, "native", n.stopCause(id)

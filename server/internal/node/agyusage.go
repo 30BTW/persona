@@ -120,8 +120,8 @@ func (n *Node) usageMetaDeps(pass *agyRound) agy.UsageMetaDeps {
 			if n == nil || n.state == nil || sessionID == "" {
 				return ""
 			}
-			if st, ok := n.state.get(sessionID); ok {
-				return st.Model
+			if st, ok := n.state.Get(sessionID); ok {
+				return st.Model()
 			}
 			return ""
 		},

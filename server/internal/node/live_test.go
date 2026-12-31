@@ -158,7 +158,7 @@ func TestLiveRewind(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("PERSONA_LIVE_AFTER")); err == nil {
 		o.PromptsAfter = &v
 	}
-	n := &Node{hosts: herdrHosts(herdr.New()), state: newState(),
+	n := &Node{hosts: herdrHosts(herdr.New()), state: newRecords(),
 		panes: panes.SeededForTest(nil, map[string]host.Agent{"live": {PaneID: pane, Agent: "claude", AgentStatus: "idle"}}, nil)}
 	res, err := n.rewind(context.Background(), "live", o)
 	t.Logf("result %v, error %v", res, err)
@@ -193,7 +193,7 @@ func TestLiveTerminalRewind(t *testing.T) {
 	paneDialogEvery = time.Second
 	t.Cleanup(func() { paneDialogEvery = old })
 	ctx := context.Background()
-	n := &Node{hosts: herdrHosts(herdr.New()), state: newState(),
+	n := &Node{hosts: herdrHosts(herdr.New()), state: newRecords(),
 		panes: panes.SeededForTest(nil, map[string]host.Agent{id: {PaneID: pane, Agent: "claude", AgentStatus: "done"}}, nil)}
 	n.localTranscripts.Paths().Replace(map[string]string{id: path}, nil)
 	row := func() proto.Session {

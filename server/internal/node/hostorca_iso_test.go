@@ -208,7 +208,7 @@ func TestOrcaIsolatedWorktreeCreateRemove(t *testing.T) {
 		t.Fatalf("Orca does not list the new worktree at %s as one Persona may remove", created.Path)
 	}
 	n := &Node{home: o.Home, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState()}
+		panePIDs: map[string]panePID{}, state: newRecords()}
 	n.hosts = host.NewRegistry(o.h)
 	res, done, err := n.orcaAgentWorktreeRemove(ctx, o.h, w, false, false)
 	if err != nil || !done || !res.Removed || res.BranchDeleted {
@@ -287,7 +287,7 @@ func TestOrcaIsolatedFitAndGiveBack(t *testing.T) {
 	}
 
 	// Through the node: a drive fits it and keeps the record; letting go gives the size back and drops the record.
-	n := &Node{home: o.Home, dir: filepath.Join(o.Root, "node"), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: newState()}
+	n := &Node{home: o.Home, dir: filepath.Join(o.Root, "node"), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), state: newRecords()}
 	n.hosts = host.NewRegistry(o.h)
 	id := "pane:" + shell.Pane.String()
 	out, err := n.termManager().Fit(ctx, id, o.h, shell.Pane, termhost.NewControlRequest(60, 20, false, true))
@@ -409,7 +409,7 @@ func TestOrcaIsolatedFolderProjectWorktree(t *testing.T) {
 	o.terminalGone(t, "the task's terminal closed", func(term orcart.Terminal) bool { return term.PaneKey() == tab.Pane.ID })
 
 	n := &Node{home: o.Home, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState()}
+		panePIDs: map[string]panePID{}, state: newRecords()}
 	n.hosts = host.NewRegistry(o.h)
 	res, err := n.worktreeRemove(ctx, "orca", created.Path, false, false)
 	if err != nil || !res.Removed || res.BranchDeleted {

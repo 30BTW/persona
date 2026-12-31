@@ -141,9 +141,9 @@ func (n *Node) codexRoute(id string) (route, note string) {
 		return codexdaemon.RouteDecision(codexdaemon.NewRouteFacts(t.joined, t.parent, n.cx.joinNote(id), false, "", "", ""))
 	case errors.Is(err, errCodexNoOwner):
 		launcher, flag := "", ""
-		if st, ok := n.state.get(id); ok && st.Launcher != "" {
-			launcher = st.Launcher
-			if argv, ok := n.codexArgv(st.Launcher); ok {
+		if st, ok := n.state.Get(id); ok && st.Launcher() != "" {
+			launcher = st.Launcher()
+			if argv, ok := n.codexArgv(st.Launcher()); ok {
 				flag = codexstart.OwnProcess(argv)
 			}
 		}

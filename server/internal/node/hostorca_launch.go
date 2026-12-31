@@ -59,7 +59,7 @@ func (n *Node) backendAgentCwd(ctx context.Context, a host.Agent, fresh bool) st
 
 func (n *Node) reportedAgentCwd(ctx context.Context, id string, a host.Agent) string {
 	if host.ParsePane(a.PaneID).Kind == host.Orca {
-		if st, ok := n.state.get(id); ok && st.OrcaBackendWorkspace {
+		if st, ok := n.state.Get(id); ok && st.OrcaBackendWorkspace() {
 			return n.backendAgentCwd(ctx, a, false)
 		}
 	}

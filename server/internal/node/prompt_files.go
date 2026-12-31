@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/promptcontent"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -139,9 +140,9 @@ func (n *Node) isManagedAgyLauncher(launcher string) bool {
 	return ok && m.AgentType() == agyAgent
 }
 
-func (n *Node) sessionKnownCwd(id string, st sessionState) string {
-	if st.Cwd != "" {
-		return st.Cwd
+func (n *Node) sessionKnownCwd(id string, st record.View) string {
+	if st.Cwd() != "" {
+		return st.Cwd()
 	}
 	if id != "" && n.runtimes != nil {
 		if row, _, ok := n.runtimes.rowOf(id); ok && row.Cwd != "" {
@@ -153,7 +154,7 @@ func (n *Node) sessionKnownCwd(id string, st sessionState) string {
 
 // checkSessionFileCwd verifies that a resumed conversation with file references does not drift from its known
 // working directory when the caller passes an explicit cwd (including non-strict RPCs).
-func (n *Node) checkSessionFileCwd(ctx context.Context, id, cwd, text string, st sessionState) error {
+func (n *Node) checkSessionFileCwd(ctx context.Context, id, cwd, text string, st record.View) error {
 	if id == "" || cwd == "" {
 		return nil
 	}
@@ -180,9 +181,9 @@ func (n *Node) checkSessionFileCwd(ctx context.Context, id, cwd, text string, st
 }
 
 func (n *Node) validatePromptContent(ctx context.Context, id, cwd, launcher, text string, execution modelExecution) error {
-	var st sessionState
+	var st record.View
 	if n.state != nil && id != "" {
-		st, _ = n.state.get(id)
+		st, _ = n.state.Get(id)
 	}
 	isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
 	origin, _ := assistantInputOrigin(st, execution, id != "")
@@ -190,7 +191,7 @@ func (n *Node) validatePromptContent(ctx context.Context, id, cwd, launcher, tex
 		return err
 	}
 	strictRuntime := n.strictRuntimeSession(id, execution.Strict)
-	rl := launcherOr(launcher, st.Launcher)
+	rl := launcherOr(launcher, st.Launcher())
 	fileLauncher := launcher
 	fileCwd := cwd
 	if onRuntime, runs := n.assistantRuntimeRoute(id, rl, strictRuntime); onRuntime != nil || runs {

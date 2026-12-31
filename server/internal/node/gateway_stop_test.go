@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -28,7 +29,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 				`{"type":"user","uuid":"u1","timestamp":"`+at.Format(time.RFC3339)+`","cwd":"`+cwd+`","message":{"role":"user","content":"continue"}}`,
 				`{"type":"assistant","uuid":"a1","timestamp":"`+at.Format(time.RFC3339)+`","message":{"role":"assistant","model":"example-model","content":[{"type":"text","text":"`+strings.Repeat("Working. ", 300)+`"}]}}`,
 				`{"type":"assistant","uuid":"e1","timestamp":"`+at.Format(time.RFC3339)+`","isApiErrorMessage":true,"error":"rate_limit","apiErrorStatus":429,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: `+tc.text+`"}]}}`)
-			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "plan", Pane: "w1:p1",
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: cwd, AppMode: "plan", Pane: "w1:p1",
 				RanAt: at.Add(-time.Minute).Unix()})
 			pane := shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)
 			f.reply("session.snapshot", snapshot(nil, nil, nil, []any{pane}))
@@ -45,7 +46,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 				claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""),
 			}, []any{pane}))
 			listSessions(t, n)
-			if st, _ := n.state.get(sidA); st.RanAt < at.Unix() {
+			if st, _ := recordtest.Get(n.state, sidA); st.RanAt < at.Unix() {
 				t.Fatal("live gateway observation was not recorded")
 			}
 			f.reply("session.snapshot", snapshot(nil, nil, nil, []any{pane}))
@@ -77,7 +78,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			// and the old error does not authorize a second start while the last one is uncertain.
 			n.uncertainResumes.BeginResume(sidA, time.Now())
 			for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit, proto.StopUnknown} {
-				n.state.stopped(sidA, cause)
+				n.state.Stopped(sidA, cause)
 				row.Capabilities = nil
 				n.markStoppedIn(&row, nil)
 				if n.stopCause(sidA) != cause || n.supervisorResumeAllowed(sidA, "", "") == nil {
@@ -93,7 +94,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			n, _, home := herdrNode(t)
 			provenanceHerdr(n)
 			at := time.Now().Add(-time.Minute)
-			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: home, Pane: "w1:p1", RanAt: time.Now().Unix()})
+			recordtest.Put(n.state, sidA, recordtest.Row{Launcher: "claude", Cwd: home, Pane: "w1:p1", RanAt: time.Now().Unix()})
 			row := proto.Session{SessionID: sidA, Agent: "claude", Status: proto.StatusOffline, TurnError: tc.text, UpdatedAt: at}
 			n.markStoppedIn(&row, nil)
 			if row.Capabilities == nil || row.Capabilities.StopCause != proto.StopUnknown || n.stopCause(sidA) != proto.StopUnknown {

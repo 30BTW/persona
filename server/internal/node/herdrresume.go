@@ -352,7 +352,7 @@ func (n *Node) followClaudeResumeMode(id, mode string, pick bool) {
 func (n *Node) noteAgyConversationMode(paneSessionID, conversation, mode string) {
 	st, _ := n.resumeState(paneSessionID)
 	if id, ok := herdr.AgyCompanion(st, conversation, mode, func(id string) bool { _, known := n.resumeState(id); return known }); ok {
-		n.state.startAgyCompanion(id, st, mode)
+		n.state.StartAgyCompanion(id, st.Launcher, st.Cwd, st.Model, st.ModelEffort, mode, st.StartedAt)
 	}
 }
 
@@ -361,16 +361,16 @@ func (n *Node) resumeState(id string) (view herdr.BackfillState, known bool) {
 	if n.state == nil {
 		return herdr.BackfillState{}, false
 	}
-	st, ok := n.state.get(id)
+	st, ok := n.state.Get(id)
 	if !ok {
 		return herdr.BackfillState{}, false
 	}
 	return herdr.BackfillState{
-		PersonaTab: st.PersonaTab, Pane: st.Pane, Launcher: st.Launcher, Model: st.Model,
-		ModelEffort: st.ModelEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, AppModeValid: validModes(st.AppMode, "") == nil,
-		DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor, SkipLiveReplies: st.SkipLiveReplies, PlanThen: st.PlanThen, ConfigDir: st.ConfigDir,
-		Cwd: st.Cwd, TaskInstructionFile: st.TaskInstructionFile, TaskInstructions: st.TaskInstructions,
-		TaskInstructionChannel: st.TaskInstructionChannel, MCPPolicy: st.MCPPolicy, StartedAt: st.StartedAt,
+		PersonaTab: st.PersonaTab(), Pane: st.Pane(), Launcher: st.Launcher(), Model: st.Model(),
+		ModelEffort: st.ModelEffort(), AppMode: st.AppMode(), AppModeExplicit: st.AppModeExplicit(), AppModeValid: validModes(st.AppMode(), "") == nil,
+		DispatchReadonly: st.DispatchReadonly(), Visitor: st.Visitor(), SkipLiveReplies: st.SkipLiveReplies(), PlanThen: st.PlanThen(), ConfigDir: st.ConfigDir(),
+		Cwd: st.Cwd(), TaskInstructionFile: st.TaskInstructionFile(), TaskInstructions: st.TaskInstructions(),
+		TaskInstructionChannel: st.TaskInstructionChannel(), MCPPolicy: st.MCPPolicy(), StartedAt: st.StartedAt(),
 	}, true
 }
 

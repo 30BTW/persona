@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,9 +23,9 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 		payload map[string]any
 		alter   func(*testing.T, *Node, string)
 	}{
-		{name: "bare rollout", alter: func(_ *testing.T, n *Node, _ string) { n.state.abandonStart(id) }},
+		{name: "bare rollout", alter: func(_ *testing.T, n *Node, _ string) { n.state.AbandonStart(id) }},
 		{name: "stored pane", alter: func(_ *testing.T, n *Node, _ string) {
-			n.state.update(id, func(st *sessionState) bool { st.Pane = "pane"; return true })
+			recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.Pane = "pane"; return true })
 		}},
 		{name: "live agent", alter: func(_ *testing.T, n *Node, _ string) { seedLiveAgent(n, id, host.Agent{PaneID: "pane"}) }},
 		{name: "live rollout", alter: func(_ *testing.T, n *Node, path string) {
@@ -38,20 +39,20 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 			}
 		}},
 		{name: "external resume", alter: func(_ *testing.T, n *Node, _ string) {
-			n.state.update(id, func(st *sessionState) bool { st.ExternalResume = true; return true })
+			recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.ExternalResume = true; return true })
 		}},
 		{name: "runtime owner", alter: func(_ *testing.T, n *Node, _ string) {
 			n.runtimes = newRuntimeRegistry()
 			n.runtimes.owner[id] = n.runtimes.add(nil)
 		}},
 		{name: "stored runtime owner", alter: func(_ *testing.T, n *Node, _ string) {
-			n.state.update(id, func(st *sessionState) bool { st.EngineRuntime = proto.EnginePaseo; return true })
+			recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.EngineRuntime = proto.EnginePaseo; return true })
 		}},
 		{name: "stored companion transcript", alter: func(_ *testing.T, n *Node, _ string) {
-			n.state.update(id, func(st *sessionState) bool { st.LaunchTranscript = id; return true })
+			recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.LaunchTranscript = id; return true })
 		}},
 		{name: "stored round fork", alter: func(_ *testing.T, n *Node, _ string) {
-			n.state.update(id, func(st *sessionState) bool { st.RoundForkOf = "parent"; return true })
+			recordtest.Edit(n.state, id, func(st *recordtest.Row) bool { st.RoundForkOf = "parent"; return true })
 		}},
 		{name: "ordinary directory", payload: map[string]any{"cwd": "/project"}},
 		{name: "other manager", alter: func(t *testing.T, n *Node, path string) {
@@ -94,7 +95,7 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 				n := remoteAssistantTestNode(t)
 				path := writeOfflineAssistantHeader(t, n.home, id, identity.HealthDir(n.home), tc.payload)
 				n.registerCodex(n.codexHome(), id, path)
-				n.state.put(id, sessionState{Launcher: "codex", Tasks: []string{"should stay untouched"}})
+				recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex", Tasks: []string{"should stay untouched"}})
 				if tc.alter != nil {
 					tc.alter(t, n, path)
 				}
@@ -108,7 +109,7 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 					t.Fatal("recovered tasks for an unverified assistant")
 					return nil
 				})
-				got, _ := n.state.get(id)
+				got, _ := recordtest.Get(n.state, id)
 				if got.Cwd != "" {
 					t.Fatalf("unverified directory was persisted: %+v", got)
 				}
@@ -122,7 +123,7 @@ func TestOfflineCodexAssistantArchivedAfterBackfill(t *testing.T) {
 	n := remoteAssistantTestNode(t)
 	cwd := identity.HealthDir(n.home)
 	path := writeOfflineAssistantHeader(t, n.home, id, cwd, nil)
-	n.state.put(id, sessionState{Launcher: "codex"})
+	recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex"})
 	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 1 || rows[0].Cwd != cwd {
 		t.Fatalf("rows before archive = %+v", rows)
 	}
@@ -151,7 +152,7 @@ func TestOfflineCodexAssistantRetentionAndDeduplication(t *testing.T) {
 	for index := range maxAssistantOffline {
 		id := fmt.Sprintf("019a0000-2000-7000-8000-%012x", index)
 		writeRollout(t, n.home, id, cwd, now, now.Add(-time.Minute))
-		n.state.put(id, sessionState{Cwd: cwd, Launcher: "codex"})
+		recordtest.Put(n.state, id, recordtest.Row{Cwd: cwd, Launcher: "codex"})
 	}
 	for id, modified := range map[string]time.Time{
 		kept: now.Add(-2 * offlineWindow), old: now.Add(-2 * offlineWindow),
@@ -161,7 +162,7 @@ func TestOfflineCodexAssistantRetentionAndDeduplication(t *testing.T) {
 		if err := os.Chtimes(path, modified, modified); err != nil {
 			t.Fatal(err)
 		}
-		n.state.put(id, sessionState{Launcher: "codex"})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex"})
 	}
 	n.setKept([]string{kept})
 	rows := n.codexAssistantsAtRestIn(map[string]bool{seen: true}, newListRound())
@@ -200,7 +201,7 @@ func TestOfflineCodexAssistantScopedManager(t *testing.T) {
 		} {
 			path := filepath.Join(day, "rollout-"+now.Format("2006-01-02T15-04-05")+"-"+id+".jsonl")
 			writeOfflineAssistantHeaderAt(t, path, id, cwd, nil)
-			n.state.put(id, sessionState{Launcher: "codex"})
+			recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex"})
 		}
 		if got := n.resolvedCodexAssistantDir(other, "", pass.codexFacts()); got != "" {
 			t.Fatalf("claimed another manager's directory %q with pass=%t", got, pass != nil)
@@ -221,7 +222,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 	cwd := filepath.Join(n.dir, identity.HealthDirName(manager))
 	for id, dir := range map[string]string{own: cwd, builtin: identity.HealthDir(n.home)} {
 		writeOfflineAssistantHeader(t, n.home, id, dir, nil)
-		n.state.put(id, sessionState{Launcher: "codex"})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "codex"})
 	}
 	if got := n.resolvedCodexAssistantDir(builtin, "", nil); got != "" {
 		t.Fatalf("claimed %q before node.configure", got)
@@ -253,7 +254,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 	if got := n.resolvedCodexAssistantDir(builtin, "", nil); got != "" {
 		t.Fatalf("claimed the built-in manager's directory after handoff: %q", got)
 	}
-	n.state.update(own, func(st *sessionState) bool {
+	recordtest.Edit(n.state, own, func(st *recordtest.Row) bool {
 		st.Tasks = []string{"keep this task after revocation"}
 		return true
 	})
@@ -274,7 +275,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 		t.Fatalf("attempted startup recovery for %s after ownership revocation", id)
 		return nil
 	})
-	if st, _ := n.state.get(own); st.Cwd != cwd || len(st.Tasks) != 1 {
+	if st, _ := recordtest.Get(n.state, own); st.Cwd != cwd || len(st.Tasks) != 1 {
 		t.Fatalf("revocation changed persisted state: %+v", st)
 	}
 }
@@ -295,7 +296,7 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 		filepath.Join(t.TempDir(), ".persona", identity.HealthDirName("")),
 	} {
 		t.Run(filepath.Base(cwd), func(t *testing.T) {
-			n.state.put(testThread, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
+			recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: cwd, OriginKnown: true})
 			if got := n.resolvedCodexAssistantDir(testThread, cwd, nil); got != "" {
 				t.Fatalf("omitted manager_id accepted stored directory %q", got)
 			}
@@ -306,11 +307,11 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 		})
 	}
 	writeOfflineAssistantHeader(t, n.home, testThread, owned, nil)
-	n.state.put(testThread, sessionState{Launcher: "codex", OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", OriginKnown: true})
 	if got := n.resolvedCodexAssistantDir(testThread, "", nil); got != "" {
 		t.Fatalf("a legacy connection without a manager attestation backfilled missing cwd %q", got)
 	}
-	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: owned, OriginKnown: true})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "codex", Cwd: owned, OriginKnown: true})
 	if _, err := request(t, n, "session.send", map[string]any{"session_id": testThread, "text": "continue in the built-in directory"}); err != nil {
 		t.Fatal(err)
 	}

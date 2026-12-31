@@ -538,7 +538,7 @@ func (n *Node) takeOverInTab(ctx context.Context, id string, src codexSource, cw
 		return nil, err
 	}
 	argv = codextakeover.HomeArgv(argv, src.home, canonicalCodexHome(n.codexHome(), n.home))
-	st := sessionState{Launcher: "codex", Cwd: cwd}
+	st := codexResume{launcher: "codex", cwd: cwd}
 	if err := n.resumeCodex(ctx, launch, id, st, argv, "", ws, n.resumeTabName(id)); err != nil {
 		return nil, err
 	}
@@ -551,7 +551,7 @@ func (n *Node) takeOverInTab(ctx context.Context, id string, src codexSource, cw
 	if err := n.waitCodexTakeover(ctx, id, a.PaneID); err != nil {
 		return nil, err
 	}
-	n.state.takeOverCodex(id, st.Launcher, st.Cwd, a.PaneID)
+	n.state.TakeOverCodex(id, st.launcher, st.cwd, a.PaneID)
 	if a, ok = n.agent(id); !ok {
 		return nil, nil
 	}

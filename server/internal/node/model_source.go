@@ -33,8 +33,8 @@ func (n *Node) existingSourceProxy() *sourceproxy.Lazy {
 }
 func (n *Node) withSessionAgySource(ctx context.Context, id string) context.Context {
 	if sourceproxy.SourceFrom(ctx).Role == "" && id != "" && n.state != nil {
-		if st, ok := n.state.get(id); ok && st.ModelSource.Role != "" {
-			return sourceproxy.WithSource(ctx, modelswitch.SourceSession(st.ModelSource, id))
+		if st, ok := n.state.Get(id); ok && st.ModelSource().Role != "" {
+			return sourceproxy.WithSource(ctx, modelswitch.SourceSession(st.ModelSource(), id))
 		}
 	}
 	return ctx

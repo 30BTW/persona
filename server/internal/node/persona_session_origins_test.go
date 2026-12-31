@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,7 +19,7 @@ func TestPersonaStartedSessionsHideExternalCodexResume(t *testing.T) {
 	if _, ok := byID(listSessions(t, n))[startThread]; !ok {
 		t.Fatal("fixture lacks the external terminal thread")
 	}
-	if _, ok := n.state.get(startThread); ok {
+	if _, ok := recordtest.Get(n.state, startThread); ok {
 		t.Fatal("external thread already had Persona state")
 	}
 	f.reset()
@@ -50,7 +51,7 @@ func TestPersonaStartedSessionsHaveSeparateOfflineQuota(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	writeHistoryTranscript(t, dir, owned, "Persona work", now.Add(-time.Hour))
-	n.state.put(owned, sessionState{Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
+	recordtest.Put(n.state, owned, recordtest.Row{Launcher: "claude", Cwd: "/src/app", StartedAt: now.Add(-time.Hour)})
 	if _, err := nodeCall(t, n, "node.configure", map[string]any{"machine_id": "m1", "persona_started_sessions_only": true}); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestPersonaStartedSessionsKeepShortForkAfterReconnect(t *testing.T) {
 	if prior := historyCall(t, n, query).Rows; len(prior) != 1 || prior[0].Session.SessionID != fork.ID {
 		t.Fatalf("unexpected initial history rows=%d", len(prior))
 	}
-	st, ok := n.state.get(fork.ID)
+	st, ok := recordtest.Get(n.state, fork.ID)
 	if !ok {
 		t.Fatal("missing saved fork state")
 	}
@@ -163,7 +164,7 @@ func TestPersonaStartedSessionsKeepShortForkAfterReconnect(t *testing.T) {
 	hub.mu.Lock()
 	hub.answer = func(m string, _ json.RawMessage) (any, error, bool) {
 		if m == "state.load" {
-			return map[string]any{"sessions": map[string]sessionState{fork.ID: st}}, nil, true
+			return map[string]any{"sessions": map[string]recordtest.Row{fork.ID: st}}, nil, true
 		}
 		return nil, nil, false
 	}
@@ -251,19 +252,19 @@ func TestPersonaStartedSessionsKeepRuntimeTranscriptHistory(t *testing.T) {
 	r.mu.Unlock()
 	waitFor(t, "companion launcher", func() bool { return n.runtimes.launcherRuntime("dsh") != nil })
 	recorded := 0
-	n.state.persist = func(string, sessionState) {
+	recordtest.OnSave(n.state, func(string, recordtest.Row) {
 		if recorded++; n.runtimes.mu.TryLock() {
 			n.runtimes.mu.Unlock()
 			t.Error("the start was recorded after the registry let go of the session")
 		}
-		if !n.state.ownsLaunch(transcriptID) {
+		if !n.state.OwnsLaunch(transcriptID) {
 			t.Error("the record is sent before its transcript names it")
 		}
-	}
+	})
 	if _, err := nodeCall(t, n, "session.start", map[string]any{"launcher": "dsh", "cwd": "/src/app"}); err != nil || recorded != 1 {
 		t.Fatalf("start: %v, recorded %d times", err, recorded)
 	}
-	n.state.persist = nil
+	recordtest.OnSave(n.state, nil)
 	query := map[string]any{"source": "claude", "since": now.Add(-time.Hour).Format(time.RFC3339Nano)}
 	before := historyCall(t, n, query)
 	t.Logf("unfiltered source=claude history rows=%d", len(before.Rows))

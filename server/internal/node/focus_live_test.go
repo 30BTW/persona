@@ -61,7 +61,7 @@ func TestLiveFocusSync(t *testing.T) {
 	}
 
 	client := &herdr.Client{Bin: "herdr", Socket: socket}
-	n := &Node{agents: nil, state: newState(), hosts: herdrHosts(client)}
+	n := &Node{agents: nil, state: newRecords(), hosts: herdrHosts(client)}
 	ctx, cancel := context.WithCancel(context.Background())
 	n2hR, n2hW := io.Pipe()
 	h2nR, h2nW := io.Pipe()

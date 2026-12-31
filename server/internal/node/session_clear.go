@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -27,13 +28,13 @@ type sessionClearLaunch struct {
 	id, launcher, engine, cwd, mode, effort, agyConversation string
 	agyCleared                                               []string
 	execution                                                modelExecution
-	previous                                                 sessionState
+	previous                                                 record.View
 	title                                                    string
 	// freshID is the id a Claude fresh start preallocates; "" for the other families and the restored starts.
 	freshID string
 	// sameID says the fresh start is expected to bind the session id (Antigravity reuses its id).
-	sameID   bool
-	identity *recordIdentity
+	sameID bool
+	before *record.Snapshot // the record previous shows, for the start that takes its place and for putting it back
 }
 
 // terminalSite is the verified terminal a clear operation acts on.
@@ -46,6 +47,23 @@ type terminalSite struct {
 }
 
 type sessionClearKey struct{}
+
+// retryStartKey carries the credential of a same-id clear start and its rollback.
+type retryStartKey struct{}
+
+func retryStartFrom(ctx context.Context) *record.RetryStart {
+	r, _ := ctx.Value(retryStartKey{}).(*record.RetryStart)
+	return r
+}
+
+// clearedBy is what a start under ctx takes over from the conversation Clear Context replaces, nil for none.
+func clearedBy(ctx context.Context) *record.Cleared {
+	p := clearingSession(ctx)
+	if p == nil {
+		return nil
+	}
+	return p.before.Clear(p.title)
+}
 
 func clearingSession(ctx context.Context) *sessionClearLaunch {
 	p, _ := ctx.Value(sessionClearKey{}).(*sessionClearLaunch)
@@ -84,7 +102,7 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, switchProbeWait)
 	defer cancel()
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.state.Loaded(ctx); err != nil {
 		return result, err
 	}
 	if n.isVisitorSession(id) {
@@ -179,10 +197,11 @@ func (n *Node) planClear(ctx context.Context, site terminalSite, owner clearOwne
 	if !known || n.offLauncher(id) {
 		return nil, refusal(proto.CodeSwitchLauncherMissing, "the Agent's current launcher could not be resolved", nil)
 	}
-	prev, identity, _ := n.state.clearSnapshot(id)
-	p := &sessionClearLaunch{id: id, launcher: launcher, engine: engine, previous: prev, identity: identity, title: cmp.Or(title, prev.InheritedTitle)}
-	p.execution = n.ranExecution(id, launchRestoreOf(prev))
-	p.execution.TaskInstructions = prev.TaskInstructions
+	before, _ := n.state.Snapshot(id)
+	prev := before.View()
+	p := &sessionClearLaunch{id: id, launcher: launcher, engine: engine, previous: prev, before: before, title: cmp.Or(title, prev.InheritedTitle())}
+	p.execution = n.ranExecution(id, prev.LaunchRestore())
+	p.execution.TaskInstructions = prev.TaskInstructions()
 
 	if err := owner.prepareClear(ctx, site, p); err != nil {
 		return nil, err
@@ -220,8 +239,7 @@ func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, own
 	// grants with it (fold_grants.go).
 	n.foldGrants.ClearSession(p.id)
 
-	retry := &retryStart{id: p.id, previous: p.previous, identity: p.identity}
-	retryCtx := withRetryStart(ctx, retry)
+	retryCtx := context.WithValue(ctx, retryStartKey{}, p.before.Retry())
 	freshCtx := context.WithValue(retryCtx, sessionClearKey{}, p)
 	start, cancel := switchStartCtx(freshCtx, site.a, site.h, site.ref, shells, dir, p.cwd)
 	fresh, startErr := owner.openEmpty(start, site, p)
@@ -237,7 +255,7 @@ func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, own
 		}
 
 		if p.freshID != "" {
-			n.state.detachPane(p.freshID)
+			n.state.DetachPane(p.freshID)
 		}
 		shells, dir, err = n.clearPane(ctx, p.id, owner.stillOpen, site.a, site.h, site.ref)
 
@@ -252,14 +270,14 @@ func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, own
 		return "", refusal(proto.CodeClearFailed, "the fresh start failed and the previous session resumed in its terminal", nil)
 	}
 	if fresh.SessionID != p.id {
-		n.state.detachPane(p.id)
+		n.state.DetachPane(p.id)
 		owner.clearOldIdentity(site, p, fresh.SessionID)
 		n.carryTodo(ctx, site.h, site.ref, site.a)
 		if launch, ok := site.h.(host.Launcher); ok && mark == p.id {
 			n.markPersonaTab(ctx, launch, site.ref, fresh.SessionID)
 		}
 	} else {
-		n.state.clearContext(p.id, p.previous, p.identity)
+		n.state.ClearContext(p.before)
 		n.mu.Lock()
 		n.settings.Delete(p.id)
 		delete(n.ultracodes, p.id)
@@ -281,7 +299,7 @@ func (c claudeCLI) prepareClear(ctx context.Context, site terminalSite, p *sessi
 	n := c.n
 	p.cwd = n.switchCwd(p.id, site.a)
 	r := n.resumeWith(p.id, sendOpts{})
-	p.mode, p.effort = r.mode, cmp.Or(r.effort, p.previous.ModelEffort)
+	p.mode, p.effort = r.mode, cmp.Or(r.effort, p.previous.ModelEffort())
 	p.execution.ConfigDir = r.execution.ConfigDir
 	_, _, err := n.checkSwitchLauncher(ctx, p.id, p.launcher, p.execution.Model)
 	if p.execution.ConfigDir != "" {
@@ -330,7 +348,7 @@ func (c claudeCLI) restoreClear(ctx context.Context, site terminalSite, p *sessi
 	start, cancel := switchStartCtx(ctx, site.a, site.h, site.ref, shells, dir, p.cwd)
 	defer cancel()
 	_, err := c.n.startOnce(start, p.cwd, p.launcher, "", p.id, site.a.WorkspaceID, p.mode, p.effort, "", "", p.engine, p.execution)
-	c.n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "", retryStartFrom(ctx))
+	c.n.state.UndoEngineSwitch(p.before, p.previous.Launcher() != "", retryStartFrom(ctx))
 	return err
 }
 
@@ -350,9 +368,9 @@ func (c codexCLI) clearBusy(id string, current host.Agent) bool {
 
 func (c codexCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionClearLaunch) error {
 	n := c.n
-	p.cwd = cmp.Or(p.previous.Cwd, n.codexCwd(p.id), site.a.ForegroundCwd, site.a.Cwd)
+	p.cwd = cmp.Or(p.previous.Cwd(), n.codexCwd(p.id), site.a.ForegroundCwd, site.a.Cwd)
 	p.mode = n.codexPermissionMode(p.id)
-	p.execution.Effort = p.previous.ModelEffort
+	p.execution.Effort = p.previous.ModelEffort()
 	if !isCodexWaitID(p.id) {
 		codexPath := n.codexPath(p.id)
 		if codexPath == "" {
@@ -389,7 +407,7 @@ func (c codexCLI) prepareClear(ctx context.Context, site terminalSite, p *sessio
 		}
 		newModel, newEffort, resetFingerprint := codex.ClearModelEffort(
 			p.execution.Model, p.execution.Effort, pendingModel, pendingEffort,
-			threadModel, threadEffort, p.previous.Model, levels, haveLevels)
+			threadModel, threadEffort, p.previous.Model(), levels, haveLevels)
 		p.execution.Model, p.execution.Effort = newModel, newEffort
 		if resetFingerprint {
 			p.execution.Fingerprint = ""
@@ -453,8 +471,8 @@ func (c codexCLI) restoreClear(ctx context.Context, site terminalSite, p *sessio
 		return err
 	}
 	argv = codexTaskArgs(argv, codexKeptTaskInstructions(p.previous))
-	st := p.previous
-	st.Cwd = p.cwd
+	st := codexResumeOf(p.previous)
+	st.cwd = p.cwd
 	return n.resumeCodex(start, launch, p.id, st, argv, "", site.a.WorkspaceID, "")
 }
 
@@ -486,7 +504,7 @@ func (c agyCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionC
 	view, _ := n.settings.View(p.id)
 	n.mu.Unlock()
 	modes := view.Agy()
-	p.mode = cmp.Or(modes.Mode, p.previous.AppMode, proto.ModeDefault)
+	p.mode = cmp.Or(modes.Mode, p.previous.AppMode(), proto.ModeDefault)
 	if p.mode == "auto" && n.agyAutoModeUnavailable(p.launcher) {
 		return clearUnsupported("the launcher cannot restart Antigravity in its current permission mode")
 	}
@@ -502,7 +520,7 @@ func (c agyCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionC
 	if p.execution.Model == "" {
 		p.execution.Model = n.agyTranscriptModel(p.id, site.a.PaneID)
 	}
-	p.execution.Effort = c.clearAgyEffort(p.launcher, p.execution.Model, p.previous.ModelEffort, modes)
+	p.execution.Effort = c.clearAgyEffort(p.launcher, p.execution.Model, p.previous.ModelEffort(), modes)
 	if err := n.cli(p.engine).(switchTarget).checkLauncher(ctx, p.launcher, ""); err != nil {
 		return modelswitch.AsSwitchError(err, clearUnsupported)
 	}
@@ -562,7 +580,7 @@ func (c agyCLI) restoreClear(ctx context.Context, site terminalSite, p *sessionC
 	}
 	_, err = n.startWorkAgentWithResume(start, launch, p.cwd, p.launcher, agyAgent, p.execution.Model,
 		p.execution.Effort, p.mode, "", site.a.WorkspaceID, "", p.agyConversation)
-	n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "", retryStartFrom(ctx))
+	n.state.UndoEngineSwitch(p.before, p.previous.Launcher() != "", retryStartFrom(ctx))
 	return err
 }
 
@@ -573,8 +591,8 @@ func (c agyCLI) finishSameID(site terminalSite, p *sessionClearLaunch) {
 		return
 	}
 	n := c.n
-	st, _ := n.state.get(p.id)
-	n.noteAgySwitch(p.id, "", "", cmp.Or(st.Model, p.execution.Model), p.execution.Effort, true)
+	st, _ := n.state.Get(p.id)
+	n.noteAgySwitch(p.id, "", "", cmp.Or(st.Model(), p.execution.Model), p.execution.Effort, true)
 }
 
 func (c agyCLI) withdrawExclusions(site terminalSite, p *sessionClearLaunch) {

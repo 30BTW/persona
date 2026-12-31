@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -166,9 +167,9 @@ func TestVerifySwitchIdleRestartGone(t *testing.T) {
 	}{{"agent", false, false, true}, {"assistant", true, false, true}, {"corrupt fail-closed", false, true, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, home := idleRestartNode(t)
-			st := n.state.Sessions[sidA]
+			st := recordtest.Of(n.state, sidA)
 			st.RuntimeAssistant = tc.asst
-			n.state.Sessions[sidA] = st
+			recordtest.Set(n.state, sidA, st)
 			if tc.corrupt {
 				writeFile(t, filepath.Join(mkdir(t, filepath.Join(home, ".claude", "sessions")), "23456.json"), "{corrupt")
 			}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -23,13 +24,13 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 
 	// The record says a compaction is running; the registered process is the replacement: alive, but with none of
 	// the compaction flags (the restarted process never ran /compact).
-	n.state.put(id, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: oldStart}})
+	recordtest.Put(n.state, id, recordtest.Row{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: oldStart}})
 	replacement := testProc(agentexec.ProcessStart{ID: id, Agent: "claude"})
 	n.processes.Register(id, "", replacement)
 
 	n.sweepCompactions()
 
-	st, _ := n.state.get(id)
+	st, _ := recordtest.Get(n.state, id)
 	if st.Compaction == nil || st.Compaction.State != proto.CompactionFailed {
 		t.Fatalf("orphaned running record = %+v, want CompactionFailed", st.Compaction)
 	}
@@ -40,11 +41,11 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	// A live process that still owns the compaction keeps the record running.
 	const id2 = "22222222-3333-4444-5555-666666666666"
 	liveStart := time.Now().Add(-5 * time.Second).UTC()
-	n.state.put(id2, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: liveStart}})
+	recordtest.Put(n.state, id2, recordtest.Row{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: liveStart}})
 	owning := testProc(agentexec.ProcessStart{ID: id2, Agent: "claude"}, func(p *nodeassistant.Process) { p.CompactionAsked("", liveStart) })
 	n.processes.Register(id2, "", owning)
 	n.sweepCompactions()
-	st2, _ := n.state.get(id2)
+	st2, _ := recordtest.Get(n.state, id2)
 	if st2.Compaction == nil || st2.Compaction.State != proto.CompactionRunning {
 		t.Fatalf("owned compaction = %+v, want still running", st2.Compaction)
 	}
@@ -52,12 +53,12 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	// A sweep observation of an old generation must not end a newer compaction that replaced the record.
 	const id3 = "33333333-4444-5555-6666-777777777777"
 	newStart := time.Now().UTC()
-	n.state.put(id3, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: newStart}})
+	recordtest.Put(n.state, id3, recordtest.Row{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: newStart}})
 	// The current process owns the NEW compaction even though a stale sweep snapshot remembered the old one.
 	newOwner := testProc(agentexec.ProcessStart{ID: id3, Agent: "claude"}, func(p *nodeassistant.Process) { p.CompactionAsked("", newStart) })
 	n.processes.Register(id3, "", newOwner)
 	n.sweepCompactions()
-	st3, _ := n.state.get(id3)
+	st3, _ := recordtest.Get(n.state, id3)
 	if st3.Compaction == nil || !st3.Compaction.StartedAt.Equal(newStart) || st3.Compaction.State != proto.CompactionRunning {
 		t.Fatalf("newer compaction disturbed: %+v", st3.Compaction)
 	}
@@ -67,14 +68,14 @@ func TestSweepCompactionsEndsOrphanedRecordFromReplacedProcess(t *testing.T) {
 	// must NOT fail the compaction: the live process is the same generation that owns the record's StartedAt.
 	const id4 = "44444444-5555-6666-7777-888888888888"
 	finishStart := time.Now().Add(-30 * time.Second).UTC()
-	n.state.put(id4, sessionState{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: finishStart}})
+	recordtest.Put(n.state, id4, recordtest.Row{Compaction: &proto.Compaction{State: proto.CompactionRunning, StartedAt: finishStart}})
 	finishing := testProc(agentexec.ProcessStart{ID: id4, Agent: "claude"}, func(p *nodeassistant.Process) {
 		p.CompactionAsked("", finishStart)
 		p.ResultRead(agentexec.TurnResult{}, nil, nil) // the result reader cleared the flags already
 	})
 	n.processes.Register(id4, "", finishing)
 	n.sweepCompactions()
-	st4, _ := n.state.get(id4)
+	st4, _ := recordtest.Get(n.state, id4)
 	if st4.Compaction == nil || st4.Compaction.State != proto.CompactionRunning {
 		t.Fatalf("completion-window compaction was falsely failed: %+v", st4.Compaction)
 	}
@@ -92,7 +93,7 @@ func TestCompactionTerminalCommit(t *testing.T) {
 
 	t.Run("revoked guest writes nothing", func(t *testing.T) {
 		n, w, _ := dedupeNode(t)
-		n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir()})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Cwd: t.TempDir()})
 		n.state.RevokeGuest(id, "meeting", "")
 		writes := countingPersist(n)
 		before := len(w.changed())
@@ -107,7 +108,7 @@ func TestCompactionTerminalCommit(t *testing.T) {
 
 	t.Run("two concurrent endings", func(t *testing.T) {
 		n, w, _ := dedupeNode(t)
-		n.state.put(id, sessionState{Launcher: "claude", Compaction: running()})
+		recordtest.Put(n.state, id, recordtest.Row{Launcher: "claude", Compaction: running()})
 		writes := countingPersist(n)
 
 		before := len(w.changed())
@@ -130,7 +131,7 @@ func TestCompactionTerminalCommit(t *testing.T) {
 		if got := len(w.changed()) - before; got != 1 {
 			t.Fatalf("concurrent notifications = %d, want exactly 1", got)
 		}
-		st, ok := n.state.get(id)
+		st, ok := recordtest.Get(n.state, id)
 		if !ok || st.Compaction == nil {
 			t.Fatalf("missing compaction: %+v", st)
 		}
@@ -150,6 +151,6 @@ func TestCompactionTerminalCommit(t *testing.T) {
 // countingPersist replaces the persist callback with an atomic call counter.
 func countingPersist(n *Node) *atomic.Int32 {
 	var writes atomic.Int32
-	n.state.persist = func(string, sessionState) { writes.Add(1) }
+	recordtest.OnSave(n.state, func(string, recordtest.Row) { writes.Add(1) })
 	return &writes
 }

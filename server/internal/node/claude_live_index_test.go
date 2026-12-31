@@ -25,7 +25,7 @@ func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
 	usageTempRootsAre(t, home)
 	n := &Node{
 		home: home, dir: t.TempDir(), panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil), panePIDs: map[string]panePID{},
-		hooks: newHookTurns(), runtimes: newRuntimeRegistry(), state: &stateFile{Sessions: map[string]sessionState{}},
+		hooks: newHookTurns(), runtimes: newRuntimeRegistry(), state: newRecords(),
 	}
 	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	var roots []string

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +33,7 @@ func TestAssistantResumesTranscriptInItsUndiscoveredProfile(t *testing.T) {
 	f.idle(t, id)
 	n.stopAllAssistants()
 	profile := filepath.Join(n.dir, "profiles", "gateway")
-	if st, _ := n.state.get(id); st.ConfigDir != profile {
+	if st, _ := recordtest.Get(n.state, id); st.ConfigDir != profile {
 		t.Fatalf("saved profile = %q, want %q", st.ConfigDir, profile)
 	}
 	blockDirProbeFor(t, n, profile)
@@ -89,7 +90,7 @@ func TestAssistantSessionIDRefusal(t *testing.T) {
 				f.n.sessionScope = &nodeSessionScope{dir: cwd, claude: profile}
 			}
 			if tc.idParam == "session_id" {
-				f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, ConfigDir: profile})
+				recordtest.Put(f.n.state, id, recordtest.Row{Launcher: "claude", Cwd: cwd, ConfigDir: profile})
 			}
 			if tc.profile != "" {
 				writeProfileTranscript(t, profile, recordedCwd, id)
@@ -204,7 +205,7 @@ func TestAssistantIgnoresARuntimeFromAnOlderHub(t *testing.T) {
 				t.Fatalf("a runtime package was unpacked: %v", err)
 			}
 			for _, sid := range []string{id, guest, room} {
-				st, _ := f.n.state.get(sid)
+				st, _ := recordtest.Get(f.n.state, sid)
 				if raw, _ := json.Marshal(st); strings.Contains(string(raw), `"runtime"`) {
 					t.Fatalf("the state records a runtime: %s", raw)
 				}
@@ -231,12 +232,12 @@ func TestAssistantResumesAConversationAnOlderNodeRanOnAnotherRuntime(t *testing.
 				`"model_fingerprint":"fp-main","config_dir":` + jsonString(t, profile) + `,` +
 				`"is_main":true,"started_at":"2026-11-01T00:00:00Z"}}}`)
 			var res struct {
-				Sessions map[string]sessionState `json:"sessions"`
+				Sessions map[string]recordtest.Row `json:"sessions"`
 			}
 			if err := json.Unmarshal(load, &res); err != nil {
 				t.Fatal(err)
 			}
-			n.state.merge(res.Sessions)
+			recordtest.Load(n.state, res.Sessions)
 
 			params := map[string]any{"session_id": id, "launcher": "claude", "cwd": cwd, "text": "hello", "model_fingerprint": "fp-main", "is_main": true}
 			if hub == "older hub" {
@@ -268,7 +269,7 @@ func TestAssistantResumesAConversationAnOlderNodeRanOnAnotherRuntime(t *testing.
 			if got := strings.TrimSuffix(f.file("cli-profile"), "\n"); !sameScopePath(strings.TrimPrefix(got, "set:"), profile) {
 				t.Fatalf("claude ran in profile %q, want %q", got, profile)
 			}
-			st, _ := n.state.get(id)
+			st, _ := recordtest.Get(n.state, id)
 			if !sameScopePath(st.ConfigDir, profile) || st.Launcher != "claude" {
 				t.Fatalf("state %+v", st)
 			}
@@ -343,7 +344,7 @@ func TestAssistantResumesAnAgentSDKConversationPastAClaudeWrapper(t *testing.T) 
 				if got := strings.TrimSuffix(f.file("cli-profile"), "\n"); !sameScopePath(strings.TrimPrefix(got, "set:"), profile) {
 					t.Fatalf("round %d: claude ran in profile %q, want %q", round, got, profile)
 				}
-				if st, _ := n.state.get(id); !sameScopePath(st.ConfigDir, profile) {
+				if st, _ := recordtest.Get(n.state, id); !sameScopePath(st.ConfigDir, profile) {
 					t.Fatalf("round %d: recorded profile %q", round, st.ConfigDir)
 				}
 				// The CLI's lines after the SDK's: the conversation is still the one the SDK started.

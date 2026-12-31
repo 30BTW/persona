@@ -70,7 +70,7 @@ func pacingLifecycleWire(t *testing.T) (*pacingLifecycleHost, *rpc.Peer, <-chan 
 		streams:  make(chan func(host.Frame), 2),
 		released: make(chan termhost.Size, 2),
 	}
-	n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {PaneID: "w1:p1"}}, nil), state: newState()}
+	n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {PaneID: "w1:p1"}}, nil), state: newRecords()}
 	nodeReads, hubWrites := io.Pipe()
 	hubReads, nodeWrites := io.Pipe()
 	n.peer = rpc.New("node", nodeWrites)

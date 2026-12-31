@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -33,7 +34,7 @@ const snapA = `**这是主对话**：示例用户平时都在这里找你，接�
 func TestAssistantIdleCompaction(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
-	n.state.put(id, sessionState{IsMain: true})
+	recordtest.Put(n.state, id, recordtest.Row{IsMain: true})
 	in := &stdinBuf{}
 	p := testProc(agentexec.ProcessStart{ID: id, Agent: "claude", Stdin: in})
 	n.processes.Register(id, "", p)
@@ -122,7 +123,7 @@ func TestAssistantContextSendsCwd(t *testing.T) {
 
 	// Existing session state supplies cwd to assistantContext(id).
 	const spaceDir = "/home/u/.persona/tracks/qa-plain"
-	n.state.put("sess-known", sessionState{Launcher: "claude", Cwd: spaceDir})
+	recordtest.Put(n.state, "sess-known", recordtest.Row{Launcher: "claude", Cwd: spaceDir})
 	_ = n.assistantContext("sess-known")
 
 	// A new session has no id yet. Only the source kind travels with the query.
@@ -137,7 +138,7 @@ func TestAssistantContextSendsCwd(t *testing.T) {
 
 	// Real admitAssistant supplies cwd on assistant.context during a send even when session state has none.
 	viewErrorsClaude(t, n, &stdinBuf{}, func(s *procNow) { s.Cwd = spaceDir })
-	n.state.put(testThread, sessionState{Launcher: "claude", StartedAt: time.Now().UTC()})
+	recordtest.Put(n.state, testThread, recordtest.Row{Launcher: "claude", StartedAt: time.Now().UTC()})
 	if _, err := n.admitAssistant(sessionassistant.WithInterject(ctx, true), assistantMessage{id: testThread, cwd: spaceDir, launcher: "claude", text: "hello space"}); err != nil {
 		t.Fatal(err)
 	}

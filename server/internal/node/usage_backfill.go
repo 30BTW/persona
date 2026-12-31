@@ -126,8 +126,8 @@ func (n *Node) backfillFilesFor(ctx context.Context, since time.Time, lim *usage
 func (n *Node) usageScanHorizon(ctx context.Context, files []usageledger.BackfillFile, queries []usageledger.Query, start, end, horizon time.Time, lim *usageledger.Limiter) ([]proto.UsageBucket, error) {
 	m := usageledger.NewMeter()
 	m.LauncherOf = func(session string) string {
-		st, _ := n.state.get(session)
-		return st.Launcher
+		st, _ := n.state.Get(session)
+		return st.Launcher()
 	}
 	if dirs := n.usageDirs.p.Load(); dirs != nil {
 		m.FileDir = n.usageFileDirs(dirs.Temps)

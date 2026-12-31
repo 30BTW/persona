@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
 func (n *Node) taskInstructionFile(text string) (string, error) {
@@ -54,9 +55,9 @@ func codexTaskArgs(argv []string, instructions string) []string {
 	return codexstart.InsertBeforeDashDash(argv, []string{"-c", codexTaskConfig(instructions)})
 }
 
-func codexKeptTaskInstructions(st sessionState) string {
-	if st.TaskInstructionChannel == "codex" {
-		return st.TaskInstructions
+func codexKeptTaskInstructions(st record.View) string {
+	if st.TaskInstructionChannel() == "codex" {
+		return st.TaskInstructions()
 	}
 	return ""
 }

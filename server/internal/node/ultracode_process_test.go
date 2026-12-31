@@ -10,6 +10,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -77,20 +79,20 @@ func TestUltracodeProcessResumeAndStateReload(t *testing.T) {
 	n, _ := ultracodeProcessNode(t)
 	before := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	started := before.Add(time.Hour)
-	n.state.put(ultraProcessTestID, sessionState{Launcher: "claude", Cwd: "/work/project", Model: "opus", StartedAt: before}) // Persona's
+	recordtest.Put(n.state, ultraProcessTestID, recordtest.Row{Launcher: "claude", Cwd: "/work/project", Model: "opus", StartedAt: before}) // Persona's
 	n.mu.Lock()
 	u := n.ultracodeLocked(ultraProcessTestID)
-	u.Value, u.At = ultraBool(true), before
+	u.Value, u.At = new(recordwire.UltracodeSwitch(true)), before
 	u.pending, u.note, u.rejectedModel = ultraBool(true), "old refusal", "old-model"
 	n.mu.Unlock()
 	n.beginUltracodeProcess(ultraProcessTestID, true, true, started)
-	if u.Value == nil || *u.Value || !u.Since.Equal(started) || !u.At.Equal(started) || u.LostAt == nil || !u.LostAt.Equal(started) {
+	if u.Value == nil || bool(*u.Value) || !u.Since.Equal(started) || !u.At.Equal(started) || u.LostAt == nil || !u.LostAt.Equal(started) {
 		t.Fatalf("resume must be off with a loss marker: %+v", u)
 	}
 	if u.pending != nil || u.note != "" || u.rejectedModel != "" {
 		t.Fatalf("resume kept a requested value or rejection: %+v", u)
 	}
-	st, ok := n.state.get(ultraProcessTestID)
+	st, ok := recordtest.Get(n.state, ultraProcessTestID)
 	if !ok || st.Ultracode == nil {
 		t.Fatal("resume boundary was not persisted")
 	}
@@ -101,17 +103,17 @@ func TestUltracodeProcessResumeAndStateReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var loaded sessionState
+	var loaded recordtest.Row
 	if err := json.Unmarshal(encoded, &loaded); err != nil {
 		t.Fatal(err)
 	}
 	restarted, _ := ultracodeProcessNode(t)
-	restarted.state.merge(map[string]sessionState{ultraProcessTestID: loaded})
+	recordtest.Load(restarted.state, map[string]recordtest.Row{ultraProcessTestID: loaded})
 	restarted.mu.Lock()
 	after := restarted.ultracodeLocked(ultraProcessTestID)
 	restarted.mu.Unlock()
 	after.observe(quickMeta{ultracode: ultraBool(true), ultracodeAt: before})
-	if after.Value == nil || *after.Value || !after.Since.Equal(started) || after.LostAt == nil || !after.LostAt.Equal(started) {
+	if after.Value == nil || bool(*after.Value) || !after.Since.Equal(started) || after.LostAt == nil || !after.LostAt.Equal(started) {
 		t.Fatalf("node reload let old history re-enable ultracode: %+v", after)
 	}
 	after.observe(quickMeta{ultracode: ultraBool(true), ultracodeAt: started.Add(time.Minute)})
@@ -136,11 +138,11 @@ func TestUltracodeHookProcessBoundaries(t *testing.T) {
 			started := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 			n.mu.Lock()
 			u := n.ultracodeLocked(ultraProcessTestID)
-			u.Value, u.At, u.Since = ultraBool(true), started, started
+			u.Value, u.At, u.Since = new(recordwire.UltracodeSwitch(true)), started, started
 			n.mu.Unlock()
 			n.ultracodeHook(sockRequest{Resume: tt.reconnect}, hookInput{SessionID: ultraProcessTestID, TranscriptPath: path,
 				HookEventName: tt.event, Source: tt.source, AgentID: hookwire.AgentID(tt.agentID)})
-			if u.Value == nil || !*u.Value || !u.Since.Equal(started) || u.LostAt != nil {
+			if u.Value == nil || !bool(*u.Value) || !u.Since.Equal(started) || u.LostAt != nil {
 				t.Fatalf("non-process hook reset ultracode: %+v", u)
 			}
 		})
@@ -150,7 +152,7 @@ func TestUltracodeHookProcessBoundaries(t *testing.T) {
 			n, path := ultracodeProcessNode(t)
 			n.mu.Lock()
 			u := n.ultracodeLocked(ultraProcessTestID)
-			u.Value, u.At = ultraBool(true), time.Now().Add(-time.Hour)
+			u.Value, u.At = new(recordwire.UltracodeSwitch(true)), time.Now().Add(-time.Hour)
 			n.mu.Unlock()
 			before := time.Now()
 			n.ultracodeHook(sockRequest{}, hookInput{SessionID: ultraProcessTestID, TranscriptPath: path, HookEventName: "SessionStart", Source: source})
@@ -173,10 +175,10 @@ func TestUltracodeOwnStartHookKeepsConfirmedChoice(t *testing.T) {
 	n.beginUltracodeProcess(ultraProcessTestID, false, true, started)
 	n.mu.Lock()
 	u := n.ultracodeLocked(ultraProcessTestID)
-	u.Value, u.At = ultraBool(true), started.Add(time.Millisecond)
+	u.Value, u.At = new(recordwire.UltracodeSwitch(true)), started.Add(time.Millisecond)
 	n.mu.Unlock()
 	n.ultracodeHook(sockRequest{}, hookInput{SessionID: ultraProcessTestID, TranscriptPath: path, HookEventName: "SessionStart", Source: "startup"})
-	if u.Value == nil || !*u.Value || !u.Since.Equal(started) || u.LostAt != nil || u.awaitingHook {
+	if u.Value == nil || !bool(*u.Value) || !u.Since.Equal(started) || u.LostAt != nil || u.awaitingHook {
 		t.Fatalf("late own-start hook erased its command verdict: %+v", u)
 	}
 }

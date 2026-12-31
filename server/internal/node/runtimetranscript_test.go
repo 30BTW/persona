@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -609,7 +610,7 @@ func TestRuntimeSessionForksFromItsTranscript(t *testing.T) {
 	if !strings.Contains(string(b), "分支 · Fix the build") {
 		t.Fatalf("named after the session:\n%s", b)
 	}
-	if st, ok := n.state.get(id); !ok || st.Cwd != "/w/app" || st.Model != "claude-opus-5-5" {
+	if st, ok := recordtest.Get(n.state, id); !ok || st.Cwd != "/w/app" || st.Model != "claude-opus-5-5" {
 		t.Fatalf("its state: %+v %v", st, ok)
 	}
 	waitFor(t, "the branch listed", func() bool { s, ok := listed(t, n)[id]; return ok && s.Status == proto.StatusOffline })
@@ -632,7 +633,7 @@ func TestRuntimeNativeForkListsAgentAndAssistantBranches(t *testing.T) {
 	const reply = "4@identity#1"
 	work := t.TempDir()
 	assistantDir := filepath.Join(work, ".persona", "health")
-	n.state.put(assistant, sessionState{Cwd: assistantDir, Launcher: "agy", Model: "test-model", AppMode: "plan", IsMain: true, TaskID: "source-task"})
+	recordtest.Put(n.state, assistant, recordtest.Row{Cwd: assistantDir, Launcher: "agy", Model: "test-model", AppMode: "plan", IsMain: true, TaskID: "source-task"})
 	rt.mu.Lock()
 	rt.answer = func(method string, params json.RawMessage) (any, error) {
 		var input struct {
@@ -692,7 +693,7 @@ func TestRuntimeNativeForkListsAgentAndAssistantBranches(t *testing.T) {
 			})
 		})
 	}
-	if st, ok := n.state.get(assistant + "-fork"); !ok || !n.runtimeAssistant(assistant+"-fork") ||
+	if st, ok := recordtest.Get(n.state, assistant+"-fork"); !ok || !n.runtimeAssistant(assistant+"-fork") ||
 		st.Launcher != "agy" || st.Model != "test-model" || st.AppMode != "plan" || st.IsMain || st.TaskID != "" {
 		t.Fatalf("assistant branch state: %+v", st)
 	}
@@ -718,7 +719,7 @@ func TestRuntimeNativeForkListsAgentAndAssistantBranches(t *testing.T) {
 
 func TestRuntimeForkCapabilitiesHideNonForkableGuestAndInboxRows(t *testing.T) {
 	n, _ := runtimeNode(t)
-	n.state = newState()
+	n.state = newRecords()
 	work := t.TempDir()
 	assistantDir := filepath.Join(t.TempDir(), "persona-assistant")
 	guestDir := filepath.Join(t.TempDir(), "persona-guest")
@@ -734,8 +735,8 @@ func TestRuntimeForkCapabilitiesHideNonForkableGuestAndInboxRows(t *testing.T) {
 		inboxID    = "agy-inbox-fork"
 		archivedID = "agy-archived-fork"
 	)
-	n.state.put(guestID, sessionState{Cwd: guestDir, Launcher: agyAgent, RuntimeAssistant: true, GuestKind: "guest"})
-	n.state.put(inboxID, sessionState{Cwd: assistantDir, Launcher: agyAgent, RuntimeAssistant: true, Origin: originInbox, OriginKnown: true})
+	recordtest.Put(n.state, guestID, recordtest.Row{Cwd: guestDir, Launcher: agyAgent, RuntimeAssistant: true, GuestKind: "guest"})
+	recordtest.Put(n.state, inboxID, recordtest.Row{Cwd: assistantDir, Launcher: agyAgent, RuntimeAssistant: true, Origin: originInbox, OriginKnown: true})
 
 	hello := dshHello()
 	hello["runtime"], hello["agent"], hello["name"] = agyRuntimeID, agyAgent, "Antigravity"

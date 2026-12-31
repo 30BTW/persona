@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -51,7 +52,7 @@ func closeoutHookNode(t *testing.T, answer func(string, json.RawMessage) (any, e
 func TestDispatchedReportFormSkipsSecondSessionStart(t *testing.T) {
 	n, asked := closeoutStartNode(t, func() (string, error) { return "duplicate", nil })
 	for _, form := range []string{closeout.Example, closeout.MarkdownExample("English")} {
-		n.state.put("s1", sessionState{TaskInstructions: "Review the samples.\n" + form, TaskInstructionChannel: "claude"})
+		recordtest.Put(n.state, "s1", recordtest.Row{TaskInstructions: "Review the samples.\n" + form, TaskInstructionChannel: "claude"})
 		if got := n.closeoutStart(t.Context(), sockRequest{Pane: "w1:p1"}, startHook("s1")); got != nil || asked.Load() != 0 {
 			t.Fatalf("supplied form shown twice: %v (%d calls)", got, asked.Load())
 		}
@@ -61,7 +62,7 @@ func TestDispatchedReportFormSkipsSecondSessionStart(t *testing.T) {
 func TestFallbackReportFormSkipsStartupAndReturnsAfterContextReset(t *testing.T) {
 	n, asked := closeoutStartNode(t, func() (string, error) { return "the form", nil })
 	pane := sockRequest{Kind: "hook", Pane: "w1:p1"}
-	n.state.put("s1", sessionState{TaskInstructions: closeout.MarkdownExample("English")})
+	recordtest.Put(n.state, "s1", recordtest.Row{TaskInstructions: closeout.MarkdownExample("English")})
 	if out := n.closeoutStart(t.Context(), pane, startHook("s1")); out != nil || asked.Load() != 0 {
 		t.Fatalf("first message already supplies the form: %v (%d calls)", out, asked.Load())
 	}
