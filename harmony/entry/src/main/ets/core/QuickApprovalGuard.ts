@@ -116,10 +116,20 @@ export function interactionOutwardCard(payload: Record<string, Object> | null | 
   const root = asRecord(payload);
   if (!root) return false;
   if (recordIsOutwardCard(root)) return true;
-  const nested = asRecord(root['interaction']);
-  if (nested && recordIsOutwardCard(nested)) return true;
+  const interaction = asRecord(root['interaction']);
+  if (interaction && recordIsOutwardCard(interaction)) return true;
   const data = asRecord(root['data']);
   if (data && recordIsOutwardCard(data)) return true;
+  const nestedInteraction = data ? asRecord(data['interaction']) : null;
+  if (nestedInteraction && recordIsOutwardCard(nestedInteraction)) return true;
+  const card = asRecord(root['card']);
+  if (card && recordIsOutwardCard(card)) return true;
+  const interactionCard = interaction ? asRecord(interaction['card']) : null;
+  if (interactionCard && recordIsOutwardCard(interactionCard)) return true;
+  const dataCard = data ? asRecord(data['card']) : null;
+  if (dataCard && recordIsOutwardCard(dataCard)) return true;
+  const nestedInteractionCard = nestedInteraction ? asRecord(nestedInteraction['card']) : null;
+  if (nestedInteractionCard && recordIsOutwardCard(nestedInteractionCard)) return true;
   return false;
 }
 

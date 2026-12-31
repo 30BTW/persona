@@ -2973,8 +2973,17 @@ export struct InteractionDecisionForm {
                 .select(this.currentAckTruncatedReview())
                 .selectedColor(Colors.needs)
                 .unselectedColor(Colors.secondary)
-                .hitTestBehavior(HitTestMode.None)
-                .accessibilityLevel('no')
+                .accessibilityText(tr('permission_body_truncated_review'))
+                .accessibilitySelected(this.currentAckTruncatedReview())
+                .responseRegion({ x: -Tokens.fine, y: -Tokens.fine, width: Tokens.touch, height: Tokens.touch })
+                .enabled(this.canRespond())
+                .onChange((checked: boolean) => {
+                  if (!this.canRespond()) return;
+                  Haptics.selection();
+                  this.ensureOccurrenceScoped();
+                  this.ackTruncatedReview = checked;
+                })
+                .id('interaction.permission.truncated_review')
               Text(tr('permission_body_truncated_review'))
                 .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
@@ -2992,16 +3001,7 @@ export struct InteractionDecisionForm {
             .alignItems(VerticalAlign.Center)
             .opacity(this.canRespond() ? 1 : 0.58)
             .enabled(this.canRespond())
-            .accessibilityGroup(true)
-            .accessibilitySelected(this.currentAckTruncatedReview())
-            .accessibilityText(tr('permission_body_truncated_review'))
-            .onClick(() => {
-              if (!this.canRespond()) return;
-              Haptics.selection();
-              this.ensureOccurrenceScoped();
-              this.ackTruncatedReview = !this.currentAckTruncatedReview();
-            })
-            .id('interaction.permission.truncated_review')
+            .id('interaction.permission.truncated_review_row')
           }
         }
         .width('100%')
