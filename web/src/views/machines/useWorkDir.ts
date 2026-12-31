@@ -66,7 +66,13 @@ export function classifyWorkDirError(err: unknown): WorkDirProblemKind {
     if (code === "assistant_offline") return "manager_offline";
     if (code === "machine_offline" || err.status === 503) return "offline";
     if (code === "unknown_machine") return "unknown_machine";
-    if (code === "node_outdated" || (!code && (err.status === 404 || err.status === 405 || err.status === 501))) {
+    // A hub or manager without this route answers a generic JSON 404 not_found; the node's
+    // missing-folder not_found is relayed as 400, so only the status tells them apart.
+    if (
+      code === "node_outdated" ||
+      (code === "not_found" && err.status === 404) ||
+      (!code && (err.status === 404 || err.status === 405 || err.status === 501))
+    ) {
       return "unsupported";
     }
     if (code === "read_only" || err.status === 403) return "read_only";
