@@ -1742,7 +1742,7 @@ internal fun SlotRow(
                 ).joinToString(" / ").takeIf { it.isNotBlank() }?.let { add(RowFact(it)) }
                 // The model it runs on (#4338 A9): the session's model, else its launcher's, by its short name, never the raw id.
                 session.rowModel?.let { add(RowFact(it)) }
-                session.todo?.let { add(RowFact(stringResource(R.string.agents_row_todo, it.title))) }
+                session.todo?.title?.takeIf(String::isNotBlank)?.let { add(RowFact(stringResource(R.string.agents_row_todo, it))) }
                 if (primaryTab == null) slotLabel?.let { add(RowFact(it)) }
             }
             if (session.hiddenByDirectory) add(RowFact(stringResource(R.string.agents_hidden_badge)))

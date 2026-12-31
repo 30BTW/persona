@@ -134,6 +134,62 @@ class OrcaOnlyBookTest {
         assertTrue(book.state.isEmpty)
     }
 
+    /** Its own row says whose chat it is, and offers it only once the bot was said to be free: the row may be from before the block. */
+    @Test fun aRefusedChatIsBackByItsOwnRowOnceItsBotIsFree() {
+        val loose = SessionKey("studio", "loose")
+        val book = book().apply { blocked(loose) }
+        assertEquals(listOf(loose), book.waiting())
+        book.found(loose, bot, book.ask())
+        assertEquals("nobody has said that its bot is free", setOf(loose), book.state.chats)
+        book.read(row(blocked = true))
+        assertEquals("not while its bot is blocked", emptyList<SessionKey>(), book.waiting())
+        book.found(loose, bot, book.ask())
+        assertTrue(loose in book.state.chats)
+        book.read(row(blocked = false))
+        assertTrue(loose in book.state.chats && loose in book.waiting())
+        val early = book.ask()
+        book.blocked(loose, bot)
+        book.read(row(blocked = false))
+        book.found(loose, bot, early)
+        assertTrue("an answer from before it was refused again", loose in book.state.chats)
+        book.found(loose, bot, book.ask())
+        assertFalse(loose in book.state.chats)
+        book.read(row(blocked = true))
+        assertTrue("whose it is stays known", loose in book.state.chats)
+    }
+
+    /** A bot that was entered by hand: its row has a bot only while that is blocked. */
+    @Test fun theRowThatSaidItIsBlockedSaysThatItIsFree() {
+        val held = book().apply { read(row(blocked = true)) }
+        assertEquals(setOf("row-studio"), held.heldRows)
+        held.read(emptyList(), held.ask(), setOf("another row"))
+        held.read(row(blocked = true, machine = "laptop"))
+        assertEquals(setOf(helper, BotRef("laptop", "b-1")), held.state.bots)
+        for (book in listOf(held, OrcaOnlyBook(held.kept))) {
+            val asked = book.ask()
+            book.blocked(helper)
+            book.read(emptyList(), asked, setOf("row-studio"))
+            assertTrue("an answer from before the last word", helper in book.state.bots)
+            book.read(emptyList(), book.ask(), setOf("row-studio"))
+            assertEquals(setOf(BotRef("laptop", "b-1")), book.state.bots)
+            assertEquals(setOf("row-laptop"), book.heldRows)
+        }
+    }
+
+    /** A bot that is found and entered by hand as well has two rows, and for a moment only one of them says it. */
+    @Test fun oneOfTwoRowsThatSaysItIsEnough() {
+        val byHand = row(blocked = true).copy(id = "by-hand")
+        for (answer in listOf(listOf(byHand, row(blocked = false, chat = "home")), listOf(row(blocked = false, chat = "home"), byHand))) {
+            val book = book()
+            book.read(answer, book.ask())
+            assertEquals(setOf(helper) to setOf(home, side), book.state.bots to book.state.chats)
+            book.read(listOf(row(blocked = true)), book.ask(), setOf("by-hand"))
+            assertEquals("the other row still says it", setOf(helper), book.state.bots)
+            book.read(listOf(row(blocked = false, chat = "home")), book.ask(), setOf("by-hand"))
+            assertTrue(book.state.isEmpty)
+        }
+    }
+
     /**
      * A hub that blocks and unblocks two bots at random. Its pushes come in order, its answers whenever they do, each as the
      * hub was at some moment between question and answer. Whatever overtook what: after the hub's last words both agree.

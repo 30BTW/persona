@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.datastore.core.DataStore
@@ -274,8 +275,12 @@ class ShellTasksPaneTest {
                     }
                 }
             }
-            rule.waitForIdle()
-            rule.onNodeWithText("Hello from agent A").assertIsDisplayed()
+            // The transcript is worked out off the main thread, which being idle does not wait for.
+            fun shows(words: String) {
+                rule.waitUntil(10_000) { rule.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithText(words).assertIsDisplayed()
+            }
+            shows("Hello from agent A")
             rule.onNodeWithTag("tasks-toggle-detail").assertIsDisplayed().assertIsNotSelected().performClick()
             rule.waitForIdle()
             assertEquals(1, toggles)
@@ -287,8 +292,7 @@ class ShellTasksPaneTest {
             assertTrue("Expected markSeen for sessionA, got $markedSeen", markedSeen.any { it.first == sessionA.key })
 
             rule.runOnIdle { currentKey = sessionB.key }
-            rule.waitForIdle()
-            rule.onNodeWithText("Hello from agent B").assertIsDisplayed()
+            shows("Hello from agent B")
         }
     }
 }

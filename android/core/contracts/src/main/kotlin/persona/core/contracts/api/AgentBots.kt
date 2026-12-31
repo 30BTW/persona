@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -83,9 +84,14 @@ data class AgentBot(
          * which this app does not list; a bot without a name or a computer is left out alone. Anything but a JSON object is
          * not the hub's answer (a proxy's sign-in page) and is thrown, so it never reads as a hub without bots.
          */
-        fun decodeList(body: String): List<AgentBot> {
+        fun decodeList(body: String): List<AgentBot> = decodeRows(body).bots
+
+        /** The same list with the rows that name no bot, or the one row of `GET /api/v1/agents/sessions/{id}`. */
+        fun decodeRows(body: String): AgentBotRows {
             val answer = JsonCodec.parseToJsonElement(body) as? JsonObject ?: throw SerializationException("Not a session list")
-            return (answer["sessions"] as? JsonArray).orEmpty().mapNotNull(::of).distinctBy { it.machineId to it.id }
+            val rows = (answer["sessions"] as? JsonArray) ?: listOfNotNull(answer["session"])
+            return AgentBotRows(rows.mapNotNull(::of).distinctBy { it.machineId to it.id },
+                rows.mapNotNullTo(LinkedHashSet()) { row -> (row as? JsonObject)?.takeIf { (it["bot"] ?: JsonNull) == JsonNull }?.text("id") })
         }
 
         private fun of(element: JsonElement): AgentBot? {
@@ -130,9 +136,15 @@ data class AgentBot(
     }
 }
 
+/** What a hub answered of its rows: the [bots], and by their ids the [others], which are there and name no bot. */
+data class AgentBotRows(val bots: List<AgentBot> = emptyList(), val others: Set<String> = emptySet())
+
 /** Reads the bots one hub lists; none from a hub that has no such list. */
 fun interface AgentBotsApi {
-    suspend fun read(): List<AgentBot>
+    suspend fun read(): AgentBotRows
+
+    /** One row by its [id], also one that the list leaves out because the user took it off; nothing where there is none. */
+    suspend fun row(id: String): AgentBotRows = AgentBotRows()
 
     /** The rows the user pinned (`GET /api/v1/agents/prefs`), by [AgentBot.id]. */
     suspend fun pins(): Set<String> = emptySet()

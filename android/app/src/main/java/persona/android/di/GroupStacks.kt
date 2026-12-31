@@ -146,9 +146,11 @@ class GroupStacks @Inject constructor(
             override fun send(message: JsonObject) = connection.send(message)
         }
         val botChats = HttpBotChats(connection) { current() }
+        val exactRows = HttpChatActions(connection)
         val agentBots = AgentBotsRepository(HttpAgentBots(connection) { current() }, view, data.coroutineScope, repositories.snapshots,
             outbox = data.messages.outbox, sessions = repositories.sessions.sinceRestored, cards = repositories.interactions.pending,
-            refusals = connection.http.refusedBotChats, chats = botChats)
+            refusals = connection.http.refusedBotChats, chats = botChats,
+            owner = { chat -> exactRows.completeRow(Session(chat.machineId, chat.sessionId))?.bot })
         repositories.connectBots(agentBots)
         data.messages.connectBots(agentBots.orcaOnly, agentBots::refused)
         val plain = createChatWiring(data, repositories, connection, view, ::current,

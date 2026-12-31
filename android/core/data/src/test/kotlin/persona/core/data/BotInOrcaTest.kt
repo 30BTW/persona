@@ -34,6 +34,30 @@ class BotInOrcaTest {
 
     private suspend fun failure(block: suspend () -> Unit): Throwable? = try { block(); null } catch (failure: Exception) { failure }
 
+    // Lists
+
+    @Test fun aListShowsNoWordOfItFromTheFirstRowOnAndAfterTheBlockOnlyWhatTheHubSaysNow() = runTest {
+        val old = Session("studio", "side", title = "Paint", state = "needs_you", lastText = "Old words", failureReason = "Old failure", pendingInteractions = 2,
+            hiddenByDirectory = true, bot = bot, work = persona.core.contracts.WorkState("blocked", needsYou = 1, line = "Old line"))
+        val twin = old.copy(machineId = "laptop")
+        val rows = MutableStateFlow(listOf(old, twin))
+        val held = MutableStateFlow<OrcaOnly?>(null)
+        val shown = mutableListOf<List<Session>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { shownInOrcaOnly(rows, held).collect { shown += it } }
+        assertEquals("nothing before it is known what is blocked", emptyList<List<Session>>(), shown)
+        held.value = blocked
+        val row = shown.last().first()
+        assertEquals(listOf("Helper", null, null, null), listOf(row.title, row.lastText, row.failureReason, row.work?.line))
+        assertEquals("its state, counts and place stay", listOf("needs_you", 2, 1, true), listOf(row.state, row.pendingInteractions, row.work?.needsYou, row.hiddenByDirectory))
+        // The row is brought up to date where it is, first while the bot is blocked.
+        rows.value = listOf(old.copy(lastText = "New words", failureReason = null, work = null), twin)
+        assertFalse(shown.any { list -> listOf("Old", "New", "Paint").any { it in list.first().toString() } })
+        held.value = OrcaOnly()
+        assertEquals("New words", shown.last().first().lastText)
+        assertFalse(shown.any { "Old" in it.first().toString() })
+        assertTrue("the other computer's is as it was", shown.all { it.last() == twin })
+    }
+
     // Cards
 
     @Test fun aWaitingCardIsLockedWhereItIsAndOpensWithTheHubsNextWord() = runTest {

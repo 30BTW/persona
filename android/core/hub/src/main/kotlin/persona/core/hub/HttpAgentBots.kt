@@ -4,8 +4,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.HttpUrl
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.AgentBot
+import persona.core.contracts.api.AgentBotRows
 import persona.core.contracts.api.AgentBotsApi
 
 /**
@@ -16,7 +18,14 @@ class HttpAgentBots(
     private val connection: OkHttpHubConnection,
     private val isCurrent: () -> Boolean = { true },
 ) : AgentBotsApi {
-    override suspend fun read(): List<AgentBot> = get(PATH)?.let(AgentBot::decodeList).orEmpty()
+    override suspend fun read(): AgentBotRows = get(PATH)?.let(AgentBot::decodeRows) ?: AgentBotRows()
+
+    override suspend fun row(id: String): AgentBotRows {
+        val path = HttpUrl.Builder().scheme("https").host("example.com").encodedPath("$PATH/").addPathSegment(id).build().encodedPath
+        val row = get(path)?.let(AgentBot::decodeRows) ?: return AgentBotRows()
+        if (row.bots.any { it.id != id } || row.others.any { it != id }) throw HubFailure(HubError.Protocol)
+        return row
+    }
 
     override suspend fun pins(): Set<String> {
         val answer = JsonCodec.parseToJsonElement(get(PREFS) ?: return emptySet()) as? JsonObject ?: throw HubFailure(HubError.Protocol)

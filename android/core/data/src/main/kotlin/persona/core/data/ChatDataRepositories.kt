@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
@@ -97,16 +99,16 @@ class ChatDataRepositories private constructor(
         }
     }
     val interactions = HubInteractionCenter(transport, connection, scope, snapshots, sessions.sessions)
-    private val orcaOnly = MutableStateFlow(OrcaOnly())
+    /** Null while this phone still reads what it kept of it. */
+    private val orcaOnly = MutableStateFlow<OrcaOnly?>(OrcaOnly())
     /** Pairing-scoped settlement tracker for recorded to-do answers (`todo_send_state`, #25289 / #25446). */
     val todoSendReceipts = TodoSendStateRepository(connection, scope)
     /**
      * [sessions] as the pages show them: an agent whose card was just answered here is at work (#4525), and a chat that is
-     * handled in Orca only, while the list still has it, is without its words.
+     * handled in Orca only, while the list still has it, is without its words. The kept list waits until that is known.
      */
-    val shownSessions: StateFlow<List<Session>> = agentViewedSessions(answeredSessions(sessions.sessions, interactions),
-        interactions.pending, preferences?.preferences?.map { it.mutes } ?: flowOf(persona.core.contracts.api.HubPreferenceSet()))
-        .combine(orcaOnly) { list, held -> if (held.isEmpty) list else list.map { if (held.holds(it.key, it.bot)) it.inOrcaOnly() else it } }
+    val shownSessions: StateFlow<List<Session>> = shownInOrcaOnly(agentViewedSessions(answeredSessions(sessions.sessions, interactions),
+        interactions.pending, preferences?.preferences?.map { it.mutes } ?: flowOf(persona.core.contracts.api.HubPreferenceSet())), orcaOnly)
         .stateIn(scope, SharingStarted.Eagerly, sessions.sessions.value)
     /** [sessions] with [shownSessions] as its list, for the pages that take a repository (the Persona tab). */
     val shownRepository = sessions.showing(shownSessions)
@@ -120,7 +122,11 @@ class ChatDataRepositories private constructor(
     fun connectBots(bots: AgentBotsRepository) {
         chats.connectBots(bots.orcaOnly)
         interactions.connectBots(bots.orcaOnly, bots::refused)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { bots.orcaOnly.collect { orcaOnly.value = it } }
+        orcaOnly.value = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            bots.restored.first { it }
+            bots.orcaOnly.collect { orcaOnly.value = it }
+        }
     }
 
     suspend fun close(discard: Boolean = false) = withContext(NonCancellable + Dispatchers.IO) {
@@ -142,6 +148,10 @@ class ChatDataRepositories private constructor(
         }
     }
 }
+
+/** [sessions] without the words of what is [held]; none of them before that is known. */
+internal fun shownInOrcaOnly(sessions: Flow<List<Session>>, held: Flow<OrcaOnly?>): Flow<List<Session>> =
+    sessions.combine(held) { list, known -> known?.let(list::inOrcaOnly) }.filterNotNull()
 
 /**
  * The chat page's scroll read receipt (the newest reply settled on screen): a look, not the user's Mark as read, so it

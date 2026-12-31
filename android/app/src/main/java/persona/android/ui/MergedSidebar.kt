@@ -45,6 +45,9 @@ internal fun mergedSidebar(
                 (!it.isBotmux || GroupKeys.namespaceOf(it.machineId) !in preferences.hiddenBotmuxHubs)
         }
     }
+    val wiring by session.agentsWiring.state.collectAsStateWithLifecycle()
+    val inOrca by remember(wiring.bots) { wiring.bots?.orcaOnly ?: kotlinx.coroutines.flow.flowOf(persona.core.contracts.OrcaOnly()) }
+        .collectAsStateWithLifecycle(persona.core.contracts.OrcaOnly())
     val machines by session.sessions.machines.collectAsStateWithLifecycle()
     val machineNames = remember(machines) { machines.associate { it.id to it.displayName } }
     val searchAgentSessions: suspend (String, Int) -> AgentSearchResult? =
@@ -76,6 +79,7 @@ internal fun mergedSidebar(
             persona.core.moduleapi.LocalModulePlaces.current.serves(persona.core.navigation.KnowledgeRoute::class),
         herdrTabNameHubs = preferences.herdrTabNameHubs,
         searchAgentSessions = searchAgentSessions,
+        agentsInOrca = inOrca,
         onSearchAgentSession = { picked ->
             val known = knownAgents.firstOrNull { it.key == picked.key }
             if (picked.isArchivedAgent || known == null) {

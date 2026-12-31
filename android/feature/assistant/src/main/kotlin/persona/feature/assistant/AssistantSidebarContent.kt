@@ -72,6 +72,8 @@ class MergedSidebarContent(
     val herdrTabNameHubs: Set<String?> = emptySet(),
     val searchAgentSessions: (suspend (query: String, limit: Int) -> persona.core.contracts.api.AgentSearchResult?)? = null,
     val onSearchAgentSession: ((Session) -> Unit)? = null,
+    /** What is handled in Orca only, for the answers a search has already. */
+    val agentsInOrca: persona.core.contracts.OrcaOnly = persona.core.contracts.OrcaOnly(),
 )
 
 /** Stable latest-value holders for archive callbacks that outlive the click-time composition (#33698 P1-1). */
@@ -507,6 +509,7 @@ fun AssistantSidebarContent(
                 if (merged != null) merged.onSearchAgent(key) else onOpenAgent?.invoke(key)
             }),
             agentSearch = merged?.searchAgentSessions,
+            agentsInOrca = merged?.agentsInOrca ?: persona.core.contracts.OrcaOnly(),
             onOpenAgentSession = merged?.onSearchAgentSession?.let { open ->
                 { session ->
                     fullSearchOpen = false

@@ -41,9 +41,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import persona.core.contracts.ExternalDirection
 import persona.core.contracts.GroupKeys
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.archiveReason
+import persona.core.contracts.inOrcaOnly
 import persona.core.contracts.localizedArchiveLabel
 import persona.core.contracts.api.AgentSearchResult
 import persona.core.contracts.api.AssistantManagement
@@ -197,6 +199,7 @@ internal fun AssistantFullSearch(
     onOpenAgent: ((SessionKey) -> Unit)? = null,
     agentSearch: (suspend (query: String, limit: Int) -> AgentSearchResult?)? = null,
     onOpenAgentSession: ((Session) -> Unit)? = null,
+    agentsInOrca: OrcaOnly = OrcaOnly(),
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     var agentScope by remember(agentsFirst) { mutableStateOf(agentsFirst) }
@@ -221,7 +224,10 @@ internal fun AssistantFullSearch(
         }
         rankedAgents = result?.let { trimmedAgentQuery to it }
     }
-    val activeRanked = rankedAgents?.takeIf { it.first == trimmedAgentQuery }?.second
+    // The answer stays while the query does, also when a bot in it is handled in Orca only from now on.
+    val activeRanked = remember(rankedAgents, trimmedAgentQuery, agentsInOrca) {
+        rankedAgents?.takeIf { it.first == trimmedAgentQuery }?.second?.let { it.copy(sessions = it.sessions.inOrcaOnly(agentsInOrca)) }
+    }
     val agentRows = remember(searchingAgents, agents, query, activeRanked, agentMachines, pinnedAgents) {
         if (!searchingAgents) emptyList() else mergeUnifiedAgentSearchRows(
             query = query,

@@ -1,6 +1,7 @@
 package persona.core.data
 
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
+import persona.core.contracts.api.AgentBotRows
 import persona.core.contracts.api.AgentBotStatus
 import persona.core.contracts.api.AgentBotsApi
 import persona.core.contracts.api.BotChat
@@ -60,7 +62,11 @@ class AgentBotsRepositoryTest {
     private class Api(@Volatile var answer: suspend () -> List<AgentBot>) : AgentBotsApi {
         val reads = AtomicInteger()
         @Volatile var pinned: suspend () -> Set<String> = { emptySet() }
-        override suspend fun read(): List<AgentBot> { reads.incrementAndGet(); return answer() }
+        override suspend fun read(): AgentBotRows { reads.incrementAndGet(); return AgentBotRows(answer(), others()) }
+        @Volatile var others: () -> Set<String> = { emptySet() }
+        val alone = CopyOnWriteArrayList<String>()
+        @Volatile var one: suspend (String) -> AgentBotRows = { AgentBotRows() }
+        override suspend fun row(id: String): AgentBotRows { alone += id; return one(id) }
         override suspend fun pins() = pinned()
     }
 
@@ -102,9 +108,9 @@ class AgentBotsRepositoryTest {
         connection.events.emit(ManagersEvent)
         api.answer = { gate.await(); answer }
         answer = listOf(asking)
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         api.awaitReads(2)
-        repeat(20) { connection.events.emit(AgentsChangedEvent) }
+        repeat(20) { connection.events.emit(AgentsChangedEvent()) }
         connection.events.emit(ManagersEvent) // The last of the burst has been dealt with.
         gate.complete(Unit)
         repository.awaitBots(listOf(asking))
@@ -120,7 +126,7 @@ class AgentBotsRepositoryTest {
         scope.launch { repository.follow() }
         repository.awaitBots(listOf(idle))
         api.answer = { throw IOException("offline") }
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         api.awaitReads(2)
         delay(50)
         assertEquals(listOf(idle), repository.bots.first())
@@ -129,7 +135,7 @@ class AgentBotsRepositoryTest {
         repository.awaitBots(listOf(asking))
         // A hub that has no bots any more says so with an answer, not a failure.
         api.answer = { emptyList() }
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         repository.awaitBots(emptyList())
     }
 
@@ -148,7 +154,7 @@ class AgentBotsRepositoryTest {
         val following = scope.launch { repository.follow() }
         repository.awaitBots(named); onDisk(named)
         api.answer = { kept }
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         repository.awaitBots(kept); onDisk(kept)
         api.answer = { named }
         connection.events.emit(Hello(resumed = false))
@@ -173,10 +179,10 @@ class AgentBotsRepositoryTest {
         repository.awaitBots(listOf(idle.copy(pinned = true)))
         api.pinned = { throw IOException("offline") }
         api.answer = { listOf(asking) }
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         repository.awaitBots(listOf(asking.copy(pinned = true)))
         api.pinned = { emptySet() }
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         repository.awaitBots(listOf(asking))
     }
 
@@ -187,7 +193,7 @@ class AgentBotsRepositoryTest {
         val following = scope.launch { repository.follow() }
         repository.awaitBots(listOf(idle))
         following.cancelAndJoin()
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         delay(100)
         assertEquals(1, api.reads.get())
         scope.launch { repository.follow() }
@@ -237,9 +243,9 @@ class AgentBotsRepositoryTest {
         val following = scope.launch { first.follow() }
         first.awaitHeld(OrcaOnly(setOf(helper), setOf(home)))
         api.answer = { throw IOException("offline") }
-        connection.events.emit(AgentsChangedEvent); api.awaitReads(2)
+        connection.events.emit(AgentsChangedEvent()); api.awaitReads(2)
         api.answer = { emptyList() }
-        connection.events.emit(AgentsChangedEvent); first.awaitBots(emptyList())
+        connection.events.emit(AgentsChangedEvent()); first.awaitBots(emptyList())
         assertEquals(OrcaOnly(setOf(helper), setOf(home)), first.orcaOnly.value)
         withTimeout(5_000) { while (disk.read(AgentBotsRepository.ORCA_ONLY_KEY) == null) delay(5) }
         following.cancelAndJoin()
@@ -262,7 +268,7 @@ class AgentBotsRepositoryTest {
         connection.events.emit(ErrorEvent("studio", "home", "This Bot is handled in Orca only.", BotBlockedCode, retryable = false, delivered = "none"))
         repository.awaitBots(listOf(held(blocked = false, chat = "home", chats = true).inOrcaOnly()))
         // Free again, and refused by an answer to a request of its own.
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         repository.awaitHeld(OrcaOnly())
         withTimeout(5_000) { while (repository.orcaOnly.value.chats.isEmpty()) { refusals.emit(home); delay(5) } }
         assertEquals(setOf(helper), repository.orcaOnly.value.bots)
@@ -288,13 +294,86 @@ class AgentBotsRepositoryTest {
         api.awaitReads(1); delay(50)
         assertEquals("not while it is blocked", 0, listed.get())
         api.answer = { listOf(held(blocked = false, chat = "home", chats = true)) }
-        connection.events.emit(AgentsChangedEvent)
+        connection.events.emit(AgentsChangedEvent())
         repository.awaitHeld(OrcaOnly())
         assertEquals(1, listed.get())
         // The card this phone still has with its mark is no new word on the bot.
         cards.value = cards.value + Interaction("ix-2", "studio", "other", kind = "question")
         delay(50)
         assertEquals(OrcaOnly(), repository.orcaOnly.value)
+    }
+
+    /** A chat that no list here has was refused, so nobody knows whose it is. Its own row says so, and that it is back after the block. */
+    @Test fun aRefusedChatOfAnUnknownBotIsBackAfterTheBlock() = scoped { scope ->
+        val far = SessionKey("studio", "far")
+        val connection = Connection()
+        val api = Api { listOf(held(blocked = true)) }
+        val asked = AtomicInteger()
+        var own: suspend () -> SessionBot? = { SessionBot("b-1", "Helper") }
+        val repository = AgentBotsRepository(api, connection, scope, gapMillis = 0, owner = { assertEquals(far, it); asked.incrementAndGet(); own() })
+        repository.refused(far)
+        scope.launch { repository.follow() }
+        repository.awaitHeld(OrcaOnly(setOf(helper), setOf(far)))
+        withTimeout(5_000) { while (asked.get() < 1) delay(5) }
+        delay(50)
+        assertEquals("its row can be older than the refusal", OrcaOnly(setOf(helper), setOf(far)), repository.orcaOnly.value)
+        own = { throw IOException("offline") }
+        api.answer = { listOf(held(blocked = false)) }
+        connection.events.emit(AgentsChangedEvent())
+        repository.awaitHeld(OrcaOnly(chats = setOf(far)))
+        own = { SessionBot("b-1", "Helper") }
+        connection.events.emit(AgentsChangedEvent())
+        repository.awaitHeld(OrcaOnly())
+        val before = asked.get()
+        connection.events.emit(AgentsChangedEvent()); api.awaitReads(4)
+        delay(50)
+        assertEquals("asked only while it is needed", before, asked.get())
+    }
+
+    /** The user took the bot off the list. The event names its row all the same, also while no page follows. */
+    @Test fun aRowThatTheListLeavesOutIsReadByItself() = scoped { scope ->
+        val connection = Connection()
+        val api = Api { listOf(idle) }.apply { others = { setOf("lark:one") } }
+        api.one = { throw IOException("away") }
+        val repository = AgentBotsRepository(api, connection, scope, gapMillis = 0)
+        connection.events.emit(AgentsChangedEvent(setOf("bot_a:endpoint", "lark:one", "bot_off:endpoint")))
+        assertEquals("nobody looks", 0, api.reads.get())
+        scope.launch { repository.follow() }
+        withTimeout(5_000) { while (api.alone.isEmpty()) delay(5) }
+        api.one = { AgentBotRows(listOf(held(blocked = true).copy(id = it))) }
+        connection.events.emit(AgentsChangedEvent())
+        repository.awaitHeld(OrcaOnly(setOf(helper)))
+        assertEquals("it stays off the list", listOf(idle), repository.bots.first())
+        // The list still says nothing of it, and its row is gone for a moment.
+        api.one = { AgentBotRows() }
+        val asked = api.alone.size
+        connection.events.emit(AgentsChangedEvent())
+        withTimeout(5_000) { while (api.alone.size == asked) delay(5) }
+        delay(50)
+        assertEquals(OrcaOnly(setOf(helper)), repository.orcaOnly.value)
+        api.one = { AgentBotRows(listOf(held(blocked = false).copy(id = it))) }
+        connection.events.emit(Hello())
+        repository.awaitHeld(OrcaOnly())
+        assertEquals("no other row is asked for", setOf("bot_off:endpoint"), api.alone.toSet())
+        val settled = api.alone.size
+        connection.events.emit(AgentsChangedEvent()); api.awaitReads(5)
+        delay(50)
+        assertEquals(settled, api.alone.size)
+    }
+
+    /** A bot that was entered by hand is free again: its row is in the list and names no bot any more. */
+    @Test fun aBotEnteredByHandIsFreeWhenItsRowNamesNoBot() = scoped { scope ->
+        val connection = Connection()
+        val api = Api { listOf(held(blocked = true)) }
+        val repository = AgentBotsRepository(api, connection, scope, gapMillis = 0)
+        scope.launch { repository.follow() }
+        repository.awaitHeld(OrcaOnly(setOf(helper)))
+        api.answer = { emptyList() }
+        connection.events.emit(AgentsChangedEvent()); repository.awaitBots(emptyList())
+        assertEquals("a row that is missing says nothing", OrcaOnly(setOf(helper)), repository.orcaOnly.value)
+        api.others = { setOf("bot_a:endpoint") }
+        connection.events.emit(AgentsChangedEvent())
+        repository.awaitHeld(OrcaOnly())
     }
 
     /** Two pages read at once: the one asked for last counts, whichever answers last. */

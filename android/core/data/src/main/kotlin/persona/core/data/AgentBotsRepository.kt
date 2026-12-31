@@ -29,8 +29,10 @@ import persona.core.contracts.Hello
 import persona.core.contracts.Interaction
 import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Session
+import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
+import persona.core.contracts.api.AgentBotRows
 import persona.core.contracts.api.AgentBots
 import persona.core.contracts.api.AgentBotsApi
 import persona.core.contracts.api.BotChat
@@ -58,6 +60,8 @@ class AgentBotsRepository(
     refusals: Flow<SessionKey> = emptyFlow(),
     /** Lists a bot's chats, to see that one is open again which is outside the list of sessions. */
     private val chats: BotChatsApi? = null,
+    /** The bot on a session's own row, for a chat that no list here has; null while the hub does not have that row. */
+    private val owner: suspend (SessionKey) -> SessionBot? = { null },
 ) : AgentBots {
     private val state = MutableStateFlow<List<AgentBot>>(emptyList())
     override val bots: Flow<List<AgentBot>> = state.asStateFlow()
@@ -71,6 +75,13 @@ class AgentBotsRepository(
     /** The rows as the hub last gave them, and which question they answered: a slower answer to an earlier one is dropped. */
     private var rows = emptyList<AgentBot>()
     private var answered = 0L
+
+    /** The rows that changed since they were last read, by their ids. */
+    private val changed = LinkedHashSet<String>()
+    private fun changed(rows: Set<String>) = synchronized(changed) {
+        changed += rows
+        while (changed.size > CHANGED) changed.remove(changed.first())
+    }
 
     private val reopeningState = MutableStateFlow<Set<SessionKey>>(emptySet())
     override val reopening: Flow<Set<SessionKey>> = reopeningState.asStateFlow()
@@ -114,7 +125,11 @@ class AgentBotsRepository(
         }
         val _ = scope.launch { refusals.collect(::refused) }
         val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            connection.events.collect { event -> if (event is ErrorEvent && event.code == BotBlockedCode) event.sessionKey?.let { refused(it) } }
+            connection.events.collect { event ->
+                if (event is ErrorEvent && event.code == BotBlockedCode) event.sessionKey?.let { refused(it) }
+                // Also while no page follows: the next one that does asks for them.
+                if (event is AgentsChangedEvent) changed(event.rows)
+            }
         }
     }
 
@@ -146,7 +161,10 @@ class AgentBotsRepository(
             // A burst of changes is one more read, not one each; one that comes during a read is read after it.
             val due = Channel<Unit>(Channel.CONFLATED).apply { trySend(Unit) }
             launch(start = CoroutineStart.UNDISPATCHED) {
-                connection.events.collect { if (it === AgentsChangedEvent || it is Hello) due.trySend(Unit) }
+                connection.events.collect { event ->
+                    if (event is AgentsChangedEvent) changed(event.rows)
+                    if (event is AgentsChangedEvent || event is Hello) due.trySend(Unit)
+                }
             }
             for (request in due) {
                 quietly { read() }
@@ -156,30 +174,48 @@ class AgentBotsRepository(
     }
 
     private suspend fun read() {
+        val named = synchronized(changed) { changed.toSet().also { changed.clear() } }
         val asked = lock.withLock { book.ask() }
-        val read = api.read()
+        val read = try { api.read() } catch (failure: Exception) { changed(named); throw failure }
         // Pins only order the rows: one that cannot be read keeps the order as it was, and never the rows themselves.
         val known = lock.withLock { rows.filter(AgentBot::pinned).mapTo(HashSet(), AgentBot::id) }
         var pins: Set<String> = known
-        if (read.isNotEmpty()) quietly { pins = api.pins() }
-        val listed = read.map { it.copy(pinned = it.id in pins) }
-        val awaited = lock.withLock {
-            if (asked < answered) return
-            answered = asked
-            val before = book.kept
-            book.read(listed, asked)
-            val changed = listed != rows
-            rows = listed
-            show()
-            if (changed) snapshots.save(SNAPSHOT_KEY, listed)
-            if (book.kept != before) snapshots.save(ORCA_ONLY_KEY, book.kept)
-            book.awaited()
+        if (read.bots.isNotEmpty()) quietly { pins = api.pins() }
+        val listed = read.bots.map { it.copy(pinned = it.id in pins) }
+        val alone = lock.withLock {
+            if (asked >= answered) {
+                answered = asked
+                val before = book.kept
+                book.read(listed, asked, read.others)
+                val changed = listed != rows
+                rows = listed
+                show()
+                if (changed) snapshots.save(SNAPSHOT_KEY, listed)
+                if (book.kept != before) snapshots.save(ORCA_ONLY_KEY, book.kept)
+            }
+            named + book.heldRows
+        } - listed.mapTo(HashSet(), AgentBot::id) - read.others
+        // The list leaves out what the user took off it; a chat of such a bot can be open all the same.
+        for (id in alone) {
+            val since = lock.withLock { book.ask() }
+            var row: AgentBotRows? = null
+            quietly { row = api.row(id) }
+            row?.let { note { read(it.bots, since, it.others) } } ?: changed(setOf(id))
         }
-        // The list of sessions need not have every chat of a bot that is free again; the bot's own list has.
+        reopen(listed)
+    }
+
+    /** The list of sessions need not have every chat of a bot that is free again: the bot's own list has it, or the chat's own row. */
+    private suspend fun reopen(listed: List<AgentBot>) {
+        val awaited = lock.withLock { book.awaited() }
         for (target in listed.filter { it.ref in awaited }.mapNotNull(AgentBot::target)) quietly {
             val since = lock.withLock { book.ask() }
             val offered = chats?.list(target)?.chats.orEmpty().mapNotNull(BotChat::sessionId)
             note { offered(BotRef(target.machineId, target.botId), offered, since) }
+        }
+        for (chat in lock.withLock { book.waiting() }) quietly {
+            val since = lock.withLock { book.ask() }
+            owner(chat)?.let { bot -> note { found(chat, bot, since) } }
         }
     }
 
@@ -188,5 +224,6 @@ class AgentBotsRepository(
         const val ORCA_ONLY_KEY = "bots-in-orca"
         /** The least time between two reads while changes keep coming. */
         const val READ_GAP_MILLIS = 1_000L
+        private const val CHANGED = 500
     }
 }

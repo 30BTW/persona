@@ -429,7 +429,8 @@ internal class AgentsViewModel(
             }.distinctBy { it.key }
             emit(hits)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.combine(botService?.orcaOnly ?: flowOf(OrcaOnly()), List<Session>::inOrcaOnly) // the answer stays while the query does, also over a block
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val botsPageInputs: Flow<BotsPageInputs> = bots?.let { state ->
         combine(state.snapshot, botsShownFlow, ::BotsPageInputs)
     } ?: flowOf(BotsPageInputs())

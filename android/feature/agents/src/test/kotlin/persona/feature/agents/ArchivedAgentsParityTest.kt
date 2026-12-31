@@ -1,5 +1,11 @@
 package persona.feature.agents
 
+import persona.core.contracts.BotRef
+import persona.core.contracts.OrcaOnly
+import persona.core.contracts.SessionBot
+import persona.core.contracts.inOrcaOnly
+import persona.core.contracts.api.AgentBot
+import persona.core.contracts.api.AgentBots
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -11,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -217,6 +225,58 @@ class ArchivedAgentsParityTest {
         rule.onNodeWithTag("archived-search-hit:${archived.key.path}").performClick()
         rule.waitForIdle()
         assertEquals(ChatRoute(archived.machineId, archived.sessionId), navKeys.lastOrNull())
+    }
+
+    /** The query stays in the box over the block (#51008): what it found stays there without the words, and nothing is asked again. */
+    @Test fun anArchivedHitLosesTheWordsOfABotThatIsBlockedNow() {
+        val bot = SessionBot("b-1", "Helper")
+        val hit = Session("mac-1", "old", title = "Quarterly plan", lastText = "Quarterly words", archived = true, bot = bot, updatedAt = "2026-12-01T10:00:00Z")
+        val twin = hit.copy(machineId = "mac-2")
+        var asked = 0
+        val held = MutableStateFlow(OrcaOnly())
+        val model = AgentsViewModel(
+            repository = object : SessionsRepository {
+                override val sessions = MutableStateFlow(emptyList<Session>())
+                override val machines = MutableStateFlow(listOf(Machine("mac-1", "MacBook Pro", online = true), Machine("mac-2", "Work Mac", online = true)))
+                override suspend fun refresh() = Unit
+                override suspend fun searchAgentSessions(query: String, limit: Int, includeArchived: Boolean): AgentSearchResult { asked++; return AgentSearchResult(listOf(hit, twin), setOf(null)) }
+            },
+            interactions = object : InteractionCenter {
+                override val pending = MutableStateFlow(emptyList<Interaction>())
+                override suspend fun refresh() = Unit
+                override suspend fun resolve(id: String, resolution: Resolution) = Unit
+            },
+            connection = object : HubConnection {
+                override val state = MutableStateFlow(ConnectionState.Online)
+                override val events = MutableSharedFlow<ServerEvent>()
+                override val lastHello = Hello(serverVersion = "1.0.0", protocol = 1, features = listOf("sessions_search", "agent_session_archives"))
+                override fun reconnect() = Unit
+                override fun send(message: JsonObject) = true
+            },
+            sender = object : MessageSender {
+                override val outbox = MutableStateFlow(emptyList<OutboxMessage>())
+                override suspend fun send(session: SessionKey, text: String, clientMessageId: String, clearDraft: String?) = Unit
+            },
+            preferences = testPreferences(),
+            botService = object : AgentBots {
+                override val bots = MutableStateFlow(emptyList<AgentBot>())
+                override val orcaOnly = held
+                override suspend fun follow() = Unit
+            },
+        )
+        model.query("Quarterly")
+        val navigator = object : Navigator {
+            override fun navigate(key: NavKey) = Unit
+            override fun back() = Unit
+            override fun selectTab(tab: AppTab) = Unit
+        }
+        rule.setContent { PersonaTheme(style = AppStyle.Glass) { Box(Modifier.width(360.dp).height(700.dp)) { AgentsScreen(model = model, navigator = navigator, metadata = AgentsMetadata()) } } }
+        rule.waitUntil(5_000L) { model.archivedSearchHits.value == listOf(hit, twin) }
+        held.value = OrcaOnly(setOf(BotRef("mac-1", "b-1")))
+        rule.waitUntil(5_000L) { model.archivedSearchHits.value == listOf(hit.inOrcaOnly(), twin) }
+        rule.waitUntil(5_000L) { rule.onAllNodesWithText("Helper").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("Quarterly plan").assertCountEquals(1)
+        assertEquals(1, asked)
     }
 
     @Test fun archivedSearchHitsExcludesHiddenBotmuxSessions() {

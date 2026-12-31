@@ -111,8 +111,19 @@ class AgentBotsContractTest {
     }
 
     @Test fun theHubsAgentsEventIsKnown() {
-        for (frame in listOf("""{"type":"agents.prefs"}""", """{"type":"agents","session_ids":["bot_a:endpoint"]}""", """{"type":"agents","session_ids":[]}""", """{"type":"agents"}"""))
-            assertEquals(frame, AgentsChangedEvent, ServerEvent.decode(frame))
-        assertTrue("agents" in JsonCodec.encodeToString(ServerEventSerializer, AgentsChangedEvent))
+        for (frame in listOf("""{"type":"agents.prefs"}""", """{"type":"agents","session_ids":[]}""", """{"type":"agents"}""", """{"type":"agents","session_ids":[4,"",null]}"""))
+            assertEquals(frame, AgentsChangedEvent(), ServerEvent.decode(frame))
+        val named = AgentsChangedEvent(setOf("bot_a:endpoint", "bot_b:endpoint"))
+        assertEquals(named, ServerEvent.decode("""{"type":"agents","session_ids":["bot_a:endpoint","bot_b:endpoint"]}"""))
+        for (event in listOf(AgentsChangedEvent(), named)) assertEquals(event, ServerEvent.decode(JsonCodec.encodeToString(ServerEventSerializer, event)))
+    }
+
+    /** A bot that was entered by hand is a row without a bot while it is free. A row whose bot cannot be read is neither. */
+    @Test fun aRowThatNamesNoBotIsToldApartFromOneThatCannotBeRead() {
+        val rows = """{"id":"by-hand","title":"Helper"},{"id":"lark:one","title":"Somebody","bot":null},{"id":"broken","title":"Helper","bot":{}},{"id":"odd","title":"Helper","bot":"yes"}"""
+        assertEquals(AgentBotRows(AgentBot.decodeList("""{"sessions":[$full]}"""), setOf("by-hand", "lark:one")), AgentBot.decodeRows("""{"sessions":[$full,$rows]}"""))
+        assertEquals(AgentBotRows(AgentBot.decodeList("""{"sessions":[$full]}""")), AgentBot.decodeRows("""{"session":$full}"""))
+        assertEquals(AgentBotRows(others = setOf("by-hand")), AgentBot.decodeRows("""{"session":{"id":"by-hand","title":"Helper"}}"""))
+        for (body in listOf("{}", """{"session":null}""", """{"sessions":null}""")) assertEquals(body, AgentBotRows(), AgentBot.decodeRows(body))
     }
 }

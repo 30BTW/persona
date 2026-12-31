@@ -26,8 +26,11 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.ArchiveSource
+import persona.core.contracts.BotRef
 import persona.core.contracts.GroupKeys
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Session
+import persona.core.contracts.SessionBot
 import persona.core.contracts.api.AgentSearchResult
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
@@ -123,6 +126,34 @@ class UnifiedAgentSearchArchivedTest {
         rule.onNodeWithText("Quarterly release retro").performClick()
         rule.waitForIdle()
         assertEquals(archived.key, openedSession?.key)
+    }
+
+    /** The answer is there, and then the bot is handled in Orca only (#51008): the row stays, without its words. */
+    @Test fun anAnswerThatIsThereLosesTheWordsOfABotThatIsBlockedNow() {
+        val bot = SessionBot("b-1", "Helper")
+        val hit = Session("mac-1", "live-1", title = "Quarterly rollout", updatedAt = "2026-12-01T10:00:00Z", bot = bot)
+        val twin = hit.copy(machineId = "mac-2", title = "Quarterly retro")
+        var asked = 0
+        var held by mutableStateOf(OrcaOnly())
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass) {
+                Box(Modifier.width(360.dp).height(640.dp)) {
+                    AssistantFullSearch(chats = emptyList(), known = emptyList(), searchOn = false, management = null, hubKey = "test-hub",
+                        words = ConversationWords("Chat", "Hand to Persona", "Hand to Persona: %1\$s"), onOpen = {}, onDismiss = {}, initialQuery = "Quarterly",
+                        overlay = false, agents = emptyList(), agentsFirst = true, onOpenAgentSession = {}, agentsInOrca = held,
+                        agentSearch = { _, _ -> asked++; AgentSearchResult(listOf(hit, twin), setOf(null)) })
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.onNodeWithText("Quarterly rollout").assertIsDisplayed()
+        rule.runOnIdle { held = OrcaOnly(setOf(BotRef("mac-1", "b-1"))) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Quarterly rollout").assertDoesNotExist()
+        rule.onNodeWithText("Helper").assertIsDisplayed()
+        rule.onNodeWithText("Quarterly retro").assertIsDisplayed()
+        assertEquals(1, asked)
     }
 
     @Test fun recompositionWithFreshAgentSearchLambdaDoesNotRetriggerSearch() {

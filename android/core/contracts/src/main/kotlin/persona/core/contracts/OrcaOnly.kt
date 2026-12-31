@@ -48,10 +48,25 @@ fun Interaction.inOrcaOnly(): Interaction = Interaction(
     mirrorOf = mirrorOf, terminalOnly = true, answerIn = "orca", bot = (bot ?: SessionBot()).copy(blocked = true),
 )
 
-/** The session as a list may show it then: the bot's chat with its state, without its words and with nothing to do in it. */
+/**
+ * The session as a list may show it then: the bot's chat with its state, place and counts, without its words, whoever wrote them,
+ * and with nothing to do in it. OrcaOnlyContractTest fills every field of a session and names the few texts that may stay.
+ */
 fun Session.inOrcaOnly(): Session = copy(
-    title = bot?.name?.takeIf(String::isNotEmpty) ?: title, bot = (bot ?: SessionBot()).copy(blocked = true, untitled = false),
-    lastText = null, asks = null, activity = null, attentionReason = null, suggestion = null, queued = null, queuedRelayed = null,
-    background = null, backgroundEnded = null, workflows = null, workflowProgress = null, subagents = null, loop = null, goal = null,
-    plan = null, compaction = null, canFork = false,
+    title = bot?.name.orEmpty(), bot = (bot ?: SessionBot()).copy(blocked = true, untitled = false), agentName = null, slotName = null,
+    lastText = null, asks = null, activity = null, activityAt = null, attentionReason = null, failureReason = null,
+    suggestion = null, suggestionRisky = false, queued = null, queuedRelayed = null, undelivered = null,
+    turnError = null, turnErrorKind = null, turnErrorResetsAt = null, turnErrorResumes = null, turnErrorCode = null,
+    startError = null, startErrorCode = null, startErrorArgs = null,
+    work = work?.let { WorkState(phase = it.phase, running = it.running, needsYou = it.needsYou, failed = it.failed, doneRecent = it.doneRecent,
+        justFinished = it.justFinished, deferred = it.deferred) },
+    todo = todo?.copy(title = ""), background = null, backgroundEnded = null, workflows = null, workflowProgress = null, subagents = null,
+    loop = null, goal = null, plan = null, compaction = null, modelFallback = null, modelRestore = null, pendingSwitch = null, pendingModel = null,
+    codexRouteNote = null, runtimeFallback = null, ultracodeNote = null, archiveSource = archiveSource?.copy(reason = null),
+    // Still says that the chat is to read only, not why: an archived chat has the reason it was put away for here.
+    readOnlyReason = readOnlyReason?.let { "" }, externalUrl = null, ports = null, canFork = false,
 )
+
+/** These rows as a list or a search may show them while [held] is handled in Orca only. */
+fun List<Session>.inOrcaOnly(held: OrcaOnly): List<Session> =
+    if (held.isEmpty) this else map { if (held.holds(it.key, it.bot)) it.inOrcaOnly() else it }

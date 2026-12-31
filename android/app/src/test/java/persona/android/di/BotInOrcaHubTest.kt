@@ -8,6 +8,7 @@ import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
 import androidx.test.core.app.ApplicationProvider
 import java.security.Security
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,17 +43,24 @@ import persona.android.PersonaApp
 import persona.core.contracts.BotInOrcaException
 import persona.core.contracts.BotRef
 import persona.core.contracts.GroupKeys
+import persona.core.contracts.Interaction
 import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Resolution
+import persona.core.contracts.Session
+import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBots
 import persona.core.contracts.api.DeliveryState
 import persona.core.contracts.api.InteractionCenter
+import persona.core.contracts.inOrcaOnly
 import persona.core.contracts.isInOrcaOnly
 import persona.core.data.HubCredentials
 import persona.core.data.HubDataStore
 import persona.core.data.StoredScope
 import persona.core.data.addPairedHub
+import persona.core.domain.answer.rowLine
+import persona.core.domain.sort.AgentQuery
+import persona.core.domain.sort.admits
 import persona.core.domain.sort.waitsForYou
 
 /**
@@ -89,23 +97,32 @@ class BotInOrcaHubTest {
         app.scope.cancel()
     }
 
-    private class Hub(val id: String) : AutoCloseable {
+    /** [far]: the bot has a second chat, which is on no loaded page of the list; its own row never says that the bot is blocked. */
+    private class Hub(val id: String, val far: Boolean) : AutoCloseable {
         /** The rule is set on the bot's computer; what the hub pushes of it, the test says. */
         @Volatile var blocked = false
         /** What the row says of it, which may come first or last. */
         @Volatile var marked: Boolean? = null
         /** Whether the card is put up: not again by a hub or a computer that has started anew meanwhile. */
         @Volatile var asks = true
+        /** The user took the bot off the list: its row is there by its id alone. */
+        @Volatile var off = false
+        /** The hub sends no content for a card while its bot is blocked; one before #51007 does. */
+        @Volatile var bare = false
         /** Reading the chat fails for a reason of its own. */
         @Volatile var broken = false
         val asked = CopyOnWriteArrayList<String>()
         private val sockets = CopyOnWriteArrayList<WebSocket>()
         private val bot get() = """{"id":"b-1","name":"Helper","home":true${if (blocked) ""","blocked":true""" else ""}}"""
-        val session get() = """{"machine_id":"studio","session_id":"home","title":"Helper","status":"idle","state":"idle","last_text":"Newest words","bot":$bot}"""
-        val card get() = """{"id":"ix-1","machine_id":"studio","session_id":"home","kind":"question","created_at":"2030-01-01T00:00:00Z","summary":"Which color?",
-            "questions":[{"question":"Which color?","options":[{"label":"Blue"}]}]${if (blocked) ""","terminal_only":true,"answer_in":"orca"""" else ""},"bot":$bot}"""
+        val session get() = row("Newest")
+        /** The chat in the list with a [word] in every place that a list, a search or a line under it could show. */
+        fun row(word: String) = """{"machine_id":"studio","session_id":"home","title":"$word title","status":"idle","state":"unread","last_text":"$word words","asks":"$word ask",
+            "failure_reason":"$word failure","turn_error":"$word error","start_error":"$word start","activity":"$word step","pending_interactions":1,"updated_at":"2030-01-01T00:00:00Z",
+            "work":{"phase":"blocked","on":"user","needs_you":1,"line":"$word line","closeout":{"summary":"$word closeout"}},"undelivered":[{"id":"u-1","text":"$word held"}],"bot":$bot}"""
+        val card get() = """{"id":"ix-1","machine_id":"studio","session_id":"home","kind":"question","created_at":"2030-01-01T00:00:00Z"${if (blocked && bare) "" else ""","summary":"Which color?",
+            "questions":[{"question":"Which color?","options":[{"label":"Blue"}]}]"""}${if (blocked) ""","terminal_only":true,"answer_in":"orca"""" else ""},"bot":$bot}"""
         private val row get() = (marked ?: blocked).let { blocked -> """{"id":"bot_a:endpoint","title":"Helper","rankTimeMs":5,${if (blocked) "" else """"previewText":"Newest words","""}"bot":{"botId":"b-1","machineId":"studio",
-            "status":"needs_you","needsYou":1${if (blocked) ""","blocked":true,"waiting":[{"id":"q1","terminalOnly":true}]""" else ""","sessionId":"home","waiting":[{"id":"q1","sessionId":"home","ask":"Which color?"}]"""}}}""" }
+            "status":"needs_you","needsYou":1${if (far && !blocked) ""","chatsAvailable":true""" else ""}${if (blocked) ""","blocked":true,"waiting":[{"id":"q1","terminalOnly":true}]""" else ""","sessionId":"home","waiting":[{"id":"q1","sessionId":"home","ask":"Which color?"}]"""}}}""" }
         fun restart() = sockets.toList().forEach { sockets -= it; it.close(1001, "restarting") }
         fun push(frame: String) = sockets.forEach { it.send(frame.replace("\n", "")) }
         private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
@@ -114,13 +131,15 @@ class BotInOrcaHubTest {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.requestUrl!!.encodedPath
-                    if ("/sessions/studio/" in path || "/interactions/" in path) asked += "${request.method} $path"
+                    if ("/sessions/studio/" in path || "/interactions" in path) asked += "${request.method} $path"
+                    if (far && request.requestUrl!!.queryParameter("session_id") == "far")
+                        return json("""{"sessions":[{"machine_id":"studio","session_id":"far","title":"Handover list","status":"idle","state":"idle","bot":{"id":"b-1","name":"Helper"}}]}""")
                     return when (path) {
                         "/api/v1/health" -> json("""{"ok":true,"hub_id":"$id"}""")
                         "/api/v1/ws" -> MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                             override fun onOpen(webSocket: WebSocket, response: Response) {
                                 sockets += webSocket
-                                webSocket.send("""{"type":"hello","hub_id":"$id","features":["client_ops"],"endpoints":[]}""")
+                                webSocket.send("""{"type":"hello","hub_id":"$id","features":["client_ops"${if (far) ""","sessions_lookup"""" else ""}],"endpoints":[]}""")
                             }
                             override fun onMessage(webSocket: WebSocket, text: String) {
                                 if (blocked && "\"subscribe\"" in text && "\"home\"" in text) webSocket.send("""{"type":"error","machine_id":"studio","session_id":"home","backlog":true,""" +
@@ -130,9 +149,11 @@ class BotInOrcaHubTest {
                         "/api/v1/machines" -> json("""{"machines":[{"id":"studio","name":"Studio","online":true}]}""")
                         "/api/v1/sessions" -> json("""{"sessions":[${if (blocked) "" else session}]}""")
                         "/api/v1/interactions" -> json("""{"interactions":[${if (asks) card else ""}]}""")
-                        "/api/v1/agents/sessions" -> json("""{"sessions":[$row]}""")
+                        "/api/v1/agents/sessions" -> json("""{"sessions":[${if (off) "" else row}]}""")
+                        "/api/v1/agents/sessions/bot_a:endpoint" -> json("""{"session":$row}""")
                         "/api/v1/sessions/studio/home/items" -> if (broken) MockResponse().setResponseCode(503) else if (blocked) refusal else json("""{"items":[{"id":"i-1","kind":"text","role":"assistant","text":"The plan is ready.","seq":1}],"has_more":false}""")
-                        "/api/v1/sessions/studio/home/messages" -> if (blocked) refusal else json("""{"ok":true,"delivered":"yes"}""")
+                        "/api/v1/agents/sessions/bot_a:endpoint/chats" -> if (blocked) refusal else json("""{"machineId":"studio","botId":"b-1","chats":[{"chatId":"c-1","sessionId":"far"}]}""")
+                        "/api/v1/sessions/studio/far/messages", "/api/v1/sessions/studio/home/messages" -> if (blocked) refusal else json("""{"ok":true,"delivered":"yes"}""")
                         "/api/v1/interactions/ix-1/resolve" -> if (blocked) refusal else json("{}")
                         else -> MockResponse().setResponseCode(404)
                     }
@@ -141,6 +162,8 @@ class BotInOrcaHubTest {
             start()
         }
         fun posted(tail: String) = asked.count { it == "POST /api/v1/$tail" }
+        /** How often it was asked, once nothing is under way any more: what was sent before the phone knew may arrive after. */
+        suspend fun quiet(): Int { while (true) { val before = asked.size; delay(300); if (asked.size == before) return before } }
         override fun close() = server.shutdown()
     }
 
@@ -157,8 +180,8 @@ class BotInOrcaHubTest {
         suspend fun row() = bots.bots.first().single { it.machineId == theirs.machineId }
     }
 
-    private fun phone(block: suspend Phone.() -> Unit) = runBlocking {
-        Hub("home-hub").use { home -> Hub("work-hub").use { work ->
+    private fun phone(far: Boolean = false, block: suspend Phone.() -> Unit) = runBlocking {
+        Hub("home-hub", far).use { home -> Hub("work-hub", far).use { work ->
             val parent = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val store = HubDataStore(app, parent) { _, _ -> error("The fixture only writes pairing data") }
             try {
@@ -201,7 +224,10 @@ class BotInOrcaHubTest {
         assertEquals("the other hub's of the same ids is as it was", "Which color?", card(mine)?.summary)
         until("one row of two") { bots.bots.first().map { it.blocked to it.needsYou } == listOf(false to 1, true to 1) }
 
-        val before = work.asked.size
+        val before = work.quiet()
+        // Another request of the open page may have been refused before the message went.
+        val tries = work.posted("sessions/studio/home/messages")
+        assertTrue("$tries", tries <= 1)
         val answer = Resolution(answers = mapOf("Which color?" to "Blue"))
         assertTrue(runCatching { interactions.resolve("ix-1~$WORK", answer) }.exceptionOrNull() is BotInOrcaException)
         runtime.messages.send(theirs, "One more thing", "m-2")
@@ -226,9 +252,9 @@ class BotInOrcaHubTest {
         until("the chat is offered again") { bots.orcaOnly.first().isEmpty }
         until("and opens where it was") { seen.last() == "The plan is ready." }
         delay(300)
-        assertEquals("nothing goes by itself", 1, work.posted("sessions/studio/home/messages"))
+        assertEquals("nothing goes by itself", tries, work.posted("sessions/studio/home/messages"))
         assertTrue(runtime.messages.retry("m-1"))
-        until("the user sends it") { work.posted("sessions/studio/home/messages") == 2 }
+        until("the user sends it") { work.posted("sessions/studio/home/messages") == tries + 1 }
         assertEquals(DeliveryState.Refused, message("m-2")?.state)
     }
 
@@ -241,14 +267,56 @@ class BotInOrcaHubTest {
         assertTrue(bots.orcaOnly.first().isEmpty)
         assertEquals("The plan is ready.", seen.last())
         work.blocked = true
-        val before = work.asked.size
         work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
         until("the block") { bots.orcaOnly.first() == held }
         until("the open chat shows nothing") { seen.last() == "" }
         until("nor does the card") { card(theirs)?.isInOrcaOnly == true }
         assertEquals("Which color?", card(mine)?.summary)
+        val before = work.quiet()
+        work.push("""{"type":"revs","machine_id":"studio","revs":{"home":10}}""")
         delay(300)
         assertEquals("without asking for the chat once more", before, work.asked.size)
+    }
+
+    /**
+     * As a real hub tells it of a chat that is on no loaded page and has no card (#51041): the open subscription falls silent, the
+     * chat's own row comes without the mark, and the bot's row alone has it. Refused meanwhile, the chat still opens again after the block.
+     */
+    @Test fun aChatOnNoLoadedPageClosesByTheBotsRowAndIsBackAfterTheBlock() = phone(far = true) {
+        val far = SessionKey(theirs.machineId, "far")
+        val helper = SessionBot("b-1", "Helper")
+        suspend fun held(chat: SessionKey) = bots.orcaOnly.first().holds(chat, helper)
+        work.blocked = true
+        work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+        until("its page closes") { held(far) }
+        assertFalse("the other hub's chat of the same ids", held(SessionKey(mine.machineId, "far")))
+        // The reply in a notification from before the block. Only the hub's refusal tells this phone of the chat, and not whose it is.
+        runtime.messages.send(far, "Hand it over", "m-far")
+        until("it is refused") { message("m-far")?.state == DeliveryState.Refused }
+        until("the chat is known") { far in bots.orcaOnly.first().chats }
+        work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+        delay(1_500)
+        assertTrue("its own row frees nothing", held(far))
+        work.blocked = false
+        work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+        until("it opens again") { !held(far) }
+        delay(300)
+        assertEquals("nothing goes by itself", 1, work.posted("sessions/studio/far/messages"))
+        assertEquals("Hand it over" to DeliveryState.Refused, message("m-far")?.let { it.text to it.state })
+        assertEquals(0, home.posted("sessions/studio/far/messages"))
+
+        // The same once the user has taken the bot off the list: the event names a row that the list does not have.
+        work.off = true
+        work.push("""{"type":"agents.prefs"}""")
+        until("it is off the list") { bots.bots.first().none { it.machineId == far.machineId } }
+        assertFalse(held(far))
+        work.blocked = true
+        work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+        until("its page closes") { held(far) }
+        assertFalse("the other hub's chat of the same ids", held(SessionKey(mine.machineId, "far")))
+        work.blocked = false
+        work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+        until("it opens again") { !held(far) }
     }
 
     /** A chat opened from a link gets the frame of a failed backlog with the code, before any row says so. */
@@ -260,6 +328,88 @@ class BotInOrcaHubTest {
         until("the block, by the frame alone") { bots.orcaOnly.first() == held }
         until("the open chat shows nothing") { seen.last() == "" }
         assertEquals("the other hub's is another chat", "Which color?", card(mine)?.summary)
+    }
+
+    /** Only that the bot waits and how much is left of a card, in the place of the one that is there, over a lost connection too. */
+    @Test fun aCardWithoutItsContentTakesThePlaceOfTheOneThatIsThere() = phone {
+        val before = interactions.pending.value
+        val open = card(theirs)!!
+        val seen = CopyOnWriteArrayList<List<Interaction>>()
+        val watching = CoroutineScope(Dispatchers.IO).launch { interactions.pending.collect(seen::add) }
+        try {
+            work.bare = true
+            work.blocked = true
+            work.push("""{"type":"interaction","interaction":${work.card}}""")
+            until("it is to read only") { card(theirs) == open.inOrcaOnly() }
+            work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+            until("its row says it as well") { row().blocked }
+            assertEquals("each where it was", before.map { it.id to it.createdAt }, interactions.pending.value.map { it.id to it.createdAt })
+            val from = seen.size
+            work.restart()
+            until("it is asked for again") { work.asked.count { it == "GET /api/v1/interactions" } > 1 }
+            until("both are there") { card(theirs) != null && card(mine) != null }
+            delay(300)
+            // One that an older hub, or an answer that is late, still sends with everything in it.
+            work.bare = false
+            work.push("""{"type":"interaction","interaction":${work.card}}""")
+            delay(300)
+            assertEquals(open.inOrcaOnly(), card(theirs))
+            assertFalse("no word of it in between", seen.drop(from).flatten().any { it.sessionKey == theirs && "Which color?" in it.toString() })
+            assertTrue("never twice", seen.all { list -> list.count { it.sessionKey == theirs } <= 1 })
+            assertEquals("it counts as it did", 1 to true, row().let { it.needsYou to it.waitsForYou })
+            val scope = stacks.of(theirs.machineId)!!.data.scope.path
+            until("nor on the disk") { app.noBackupFilesDir.walk().filter { it.isFile && scope in it.path }.none { "Which color?" in it.readText() } }
+            assertEquals("Which color?", card(mine)?.summary)
+            work.blocked = false
+            work.push("""{"type":"interaction","interaction":${work.card}}""")
+            work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+            until("the same card, open") { card(theirs) == open }
+            delay(200)
+            assertEquals("nobody answered it", 0, work.posted("interactions/ix-1/resolve"))
+        } finally { watching.cancel() }
+    }
+
+    // The chat stays in the list, since a refusal, a card, a frame or the bot's row are often first. Whichever says it, no list and no
+    // search has a word of it from then on; after the block the hub's present row counts, not the one from before.
+
+    @Test fun aRowLosesItsWordsByARefusal() = rowLosesItsWords { runtime.messages.send(theirs, "Is it done?", "m-1") }
+    @Test fun aRowLosesItsWordsByItsCard() = rowLosesItsWords { work.push("""{"type":"interaction","interaction":${work.card}}""") }
+    @Test fun aRowLosesItsWordsByItsBotsRow() = rowLosesItsWords { work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""") }
+    @Test fun aRowLosesItsWordsByItsOwnMark() = rowLosesItsWords { work.push("""{"type":"sessions","machine_id":"studio","sessions":[${work.row("Middle")}]}""") }
+    @Test fun aRowLosesItsWordsByARefusedSubscription() = rowLosesItsWords {
+        work.push("""{"type":"error","machine_id":"studio","session_id":"home","backlog":true,"incomplete":true,"code":"bot_blocked","retryable":false,"delivered":"none","error":"Blocked"}""")
+    }
+
+    private fun rowLosesItsWords(say: suspend Phone.() -> Unit) = phone {
+        val list = mergedSessions(stacks)
+        fun row(key: SessionKey) = list.sessions.value.firstOrNull { it.key == key }
+        fun words(of: Session?) = of.toString().contains(Regex("Newest|Middle"))
+        until("both rows") { words(row(mine)) && words(row(theirs)) }
+        val twin = row(mine)
+        val seen = CopyOnWriteArrayList<Session>()
+        val watching = CoroutineScope(Dispatchers.IO).launch { list.sessions.collect { rows -> rows.firstOrNull { it.key == theirs }?.let(seen::add) } }
+        try {
+            work.blocked = true
+            say()
+            until("the row is without words") { row(theirs)?.bot?.blocked == true }
+            val shown = row(theirs)!!
+            assertFalse("$shown", words(shown))
+            assertEquals("Helper", shown.displayTitle)
+            assertFalse("a search", AgentQuery.parse("Newest").admits(shown, false, null, Instant.now()))
+            assertEquals("no line under it", null, shown.rowLine(null, Instant.now()))
+            assertEquals("its counts and state", listOf("unread", 1, 1), listOf(shown.state, shown.pendingInteractions, shown.work?.needsYou))
+            assertEquals("the other hub's", twin, row(mine))
+            until("whoever looks has seen that") { seen.lastOrNull()?.bot?.blocked == true }
+            val from = seen.size
+            work.push("""{"type":"sessions","machine_id":"studio","sessions":[${work.row("Middle")}]}""")
+            until("it is brought up to date") { stacks.of(theirs.machineId)!!.repositories.sessions.sessions.value.single().bot?.blocked == true }
+            work.blocked = false
+            work.push("""{"type":"agents","session_ids":["bot_a:endpoint"]}""")
+            work.push("""{"type":"sessions","machine_id":"studio","sessions":[${work.row("After")}]}""")
+            until("the hub's present row") { row(theirs)?.lastText == "After words" }
+            delay(100)
+            assertFalse("nothing from before in between", seen.drop(from).any(::words))
+        } finally { watching.cancel() }
     }
 
     /** The hub starts again while the bot is blocked and does not put the card up any more. */
